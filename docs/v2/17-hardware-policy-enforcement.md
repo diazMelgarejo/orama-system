@@ -276,7 +276,9 @@ rule is about the host, whatever the model or engine:
 
 1. A host holds at most one local model, across every engine, embeddings included.
 2. Nothing loads without a person's approval for that model, which expires.
-3. Nothing is unloaded except by a swap that a person confirms in a terminal.
+3. A model is replaced only by a swap that a person confirms in a terminal. The one other unload is the
+   engine's own: it drops a model left idle for five minutes, which replaces nothing and needs no
+   confirmation.
 4. Whatever cannot be determined is a refusal.
 5. No test may reach a model engine.
 
@@ -300,8 +302,9 @@ with nobody's approval, all on 2026-11-28.
 
 The gate waits five seconds and looks again. If the host is still held, the caller runs without a local
 model (memory search answers from keywords, and the event stays pending). A later successful embedding
-retries a bounded batch of pending events. While a request is in flight the gate stays held, so a swap
-waits for it. A person who wants the other model runs `swap` and types the phrase it asks for.
+retries a bounded batch of pending events, at most five times each. While a request is in flight the
+gate stays held, so a swap waits for it. A person who wants the other model runs `swap` and types the
+phrase it asks for.
 
 ### Not covered
 

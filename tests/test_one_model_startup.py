@@ -134,6 +134,10 @@ def test_windows_start_sets_the_limits_for_the_process_and_the_account() -> None
     for needle in ("OLLAMA_MAX_LOADED_MODELS = '1'", "OLLAMA_NUM_PARALLEL = '1'", "OLLAMA_KEEP_ALIVE = '5m'",
                    "'Process'", "'User'"):
         assert needle in body
+    # Saved account values say nothing about the process already running, so the warning must not depend on a change.
+    # (Off Windows the account scope is empty, so only this source check can see that.)
+    condition = next(line for line in body.splitlines() if "Get-Process" in line)
+    assert "$changed" not in condition
     calls = [m.start() for m in re.finditer(r"^Set-OllamaOneModelLimits\s*$", text, re.M)]
     assert len(calls) == 1 and calls[0] > text.index("if ($Status) {"), "status runs must not write settings"
 
@@ -142,9 +146,40 @@ def test_windows_start_sets_the_limits_for_the_process_and_the_account() -> None
 def test_windows_limit_function_runs_and_sets_this_process() -> None:
     text = (ROOT / "platform/windows/start.ps1").read_text(encoding="utf-8")
     body = re.search(r"^function Set-OllamaOneModelLimits \{.*?^\}", text, re.M | re.S).group()
-    script = body + '\nSet-OllamaOneModelLimits\n"$env:OLLAMA_MAX_LOADED_MODELS $env:OLLAMA_NUM_PARALLEL $env:OLLAMA_KEEP_ALIVE"'
+    script = _restoring_account_settings(
+        body + '\nSet-OllamaOneModelLimits\n"$env:OLLAMA_MAX_LOADED_MODELS $env:OLLAMA_NUM_PARALLEL $env:OLLAMA_KEEP_ALIVE"')
 
-    done = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", script],
-                          capture_output=True, text=True, check=True, timeout=90)
+    assert _powershell(script).strip().splitlines()[-1] == "1 1 5m"
 
-    assert done.stdout.strip().splitlines()[-1] == "1 1 5m"
+
+def _powershell(script: str) -> str:
+    return subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", script],
+                          capture_output=True, text=True, check=True, timeout=90).stdout
+
+
+def _restoring_account_settings(script: str) -> str:
+    """On Windows the function writes the account's environment: put back exactly what was there, unset included."""
+    return f"""
+$names = 'OLLAMA_MAX_LOADED_MODELS', 'OLLAMA_NUM_PARALLEL', 'OLLAMA_KEEP_ALIVE'
+$saved = @{{}}
+foreach ($n in $names) {{ $saved[$n] = [Environment]::GetEnvironmentVariable($n, 'User') }}
+try {{
+{script}
+}} finally {{
+    foreach ($n in $names) {{ [Environment]::SetEnvironmentVariable($n, $saved[$n], 'User') }}
+}}
+"""
+
+
+@pytest.mark.skipif(shutil.which("pwsh") is None, reason="PowerShell is not installed")
+@pytest.mark.parametrize("running, expected", [(True, 2), (False, 0)])
+def test_windows_start_keeps_warning_while_ollama_is_running(running: bool, expected: int) -> None:
+    text = (ROOT / "platform/windows/start.ps1").read_text(encoding="utf-8")
+    body = re.search(r"^function Set-OllamaOneModelLimits \{.*?^\}", text, re.M | re.S).group()
+    stub = "function Get-Process { %s }\n" % ("'ollama'" if running else "")
+    # The second launch finds the account values already set; the same process still needs reopening.
+    script = _restoring_account_settings(
+        stub + body + "\n$all = @(& { Set-OllamaOneModelLimits; Set-OllamaOneModelLimits } 3>&1)\n"
+        "@($all | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }).Count")
+
+    assert _powershell(script).strip().splitlines()[-1] == str(expected)

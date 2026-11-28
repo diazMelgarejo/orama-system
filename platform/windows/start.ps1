@@ -1994,16 +1994,15 @@ function Set-OllamaOneModelLimits {
         already running picks them up only after it is quit and reopened; nothing is restarted here.
     #>
     $limits = [ordered]@{ OLLAMA_MAX_LOADED_MODELS = '1'; OLLAMA_NUM_PARALLEL = '1'; OLLAMA_KEEP_ALIVE = '5m' }
-    $changed = $false
     foreach ($name in $limits.Keys) {
         [Environment]::SetEnvironmentVariable($name, $limits[$name], 'Process')
         if ([Environment]::GetEnvironmentVariable($name, 'User') -ne $limits[$name]) {
             [Environment]::SetEnvironmentVariable($name, $limits[$name], 'User')
-            $changed = $true
         }
     }
-    if ($changed -and (Get-Process -Name 'ollama*' -ErrorAction SilentlyContinue)) {
-        Write-Warning 'Ollama is running without the one-model limit: quit and reopen it.'
+    # Saved account values do not show what a running Ollama started with, so warn whenever one is running.
+    if (Get-Process -Name 'ollama*' -ErrorAction SilentlyContinue) {
+        Write-Warning 'Ollama is running and may predate the one-model limit: quit and reopen it if unsure.'
     }
 }
 
