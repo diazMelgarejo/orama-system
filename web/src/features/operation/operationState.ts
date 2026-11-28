@@ -381,6 +381,16 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
+/** Primitives, arrays and plain objects: the only values a copy can fully detach. Shared memory survives a clone. */
+function isPlainData(value: unknown, seen: Set<object> = new Set()): boolean {
+  if (typeof value === "function" || typeof value === "symbol") return false;
+  if (typeof value !== "object" || value === null || seen.has(value)) return true;
+  const prototype = Object.getPrototypeOf(value) as unknown;
+  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) return false;
+  seen.add(value);
+  return Object.values(value).every((item) => isPlainData(item, seen));
+}
+
 /** A frozen copy of an event-owned value, so the producer keeps its own object and cannot reach ours. */
 function snapshot<T>(value: T): T {
   return deepFreeze(structuredClone(value));
@@ -403,6 +413,10 @@ export function operationReducer(
   state: OperationState,
   event: OperationEvent,
 ): OperationState {
+  // An event whose data cannot be detached from its producer is ignored.
+  if (!isPlainData(event)) {
+    return state;
+  }
   switch (event.type) {
     case "REQUEST_PREVIEW": {
       // In flight or executing states cannot be re-previewed directly.

@@ -1179,3 +1179,29 @@ describe("operationReducer - Detached Snapshots, Timestamps and Request Binding"
     expect(timed.status === "LATE_VERIFIED_RECEIPT" && timed.executedAt).toBe(2000);
   });
 });
+
+describe("operationReducer - event data that cannot be detached", () => {
+  const request = (payload: Record<string, unknown>): OperationEvent => ({
+    type: "REQUEST_PREVIEW",
+    payload: { operationId: "op-100", params: { ...mockParams, payload } },
+  });
+
+  it.each([
+    ["shared memory", { buffer: new SharedArrayBuffer(4) }],
+    ["a view over memory", { bytes: new Uint8Array(4) }],
+    ["a map", { lookup: new Map([["a", 1]]) }],
+    ["a function", { run: () => 1 }],
+    ["a class instance", { when: new Date(0) }],
+  ])("ignores an event that carries %s", (_label, payload) => {
+    expect(operationReducer(INITIAL_OPERATION_STATE, request(payload))).toBe(INITIAL_OPERATION_STATE);
+  });
+
+  it("accepts plain nested data, shared references and objects without a prototype", () => {
+    const shared = { n: 1 };
+    const bare = Object.assign(Object.create(null) as Record<string, unknown>, { a: [shared, shared, null, true, "x"] });
+
+    const next = operationReducer(INITIAL_OPERATION_STATE, request({ bare, shared }));
+
+    expect(next.status).toBe("PREVIEWING");
+  });
+});
