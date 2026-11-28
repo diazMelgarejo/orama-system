@@ -70,6 +70,10 @@ cannot tell a human from an agent. `[Rspend]` `[P]` `GOSSIP_SHARED_SECRET` has b
 "visible in env dumps" `[Rmem]`, and a `KeyProvider` port (Section 6) was **not found** in the
 files read. `[U]`
 
+A later change in Perpetua-Tools makes an attestation record count only while its revocation epoch is
+live. That ends races between writing and revoking; it does not stop forgery by a same-user
+process. `[U]`
+
 ## 3. Proposed model
 
 **3.1 One user record, authoritative in Perpetua-Tools.** Single `operator` record: `user_id`,
