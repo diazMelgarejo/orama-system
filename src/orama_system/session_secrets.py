@@ -117,15 +117,18 @@ def key_provider_from_environment(env: Mapping[str, str], token_source: Callable
     raise SessionSecretsError("unknown ORAMA_SESSION_KEY_MODE; the only built-in mode is %s" % DEV_MODE)
 
 
-def _quote(value: str) -> str:
-    return "'" + value.replace("'", "'\\''") + "'"
+def _quote(name: str, value: str) -> str:
+    """Wrap a value so that every ``.env`` reader gets it back.
 
-
-def _unquote(raw: str) -> str:
-    raw = raw.strip()
-    if len(raw) >= 2 and raw[0] == "'" and raw[-1] == "'":
-        return raw[1:-1].replace("'\\''", "'")
-    return raw
+    Those readers strip one pair of surrounding quotes and decode no shell escapes, so the quote used must not
+    occur in the value. What some reader would expand, run or rewrite is refused rather than written wrongly.
+    """
+    quote = "'" if "'" not in value else '"'
+    # Inside double quotes a shell expands "$", runs backticks and reads backslashes; python-dotenv decodes them too.
+    unsafe = ('"', "\\", "$", "`") if quote == '"' else ("\\\\",)
+    if "${" in value or value != value.strip() or any(text in value for text in unsafe):
+        raise SessionSecretsError("the value of %s cannot be written so that every .env reader gets it back" % name)
+    return quote + value + quote
 
 
 def _write_private(path: Path, data: bytes, *, exclusive: bool) -> None:
@@ -163,6 +166,55 @@ def _has_filled_value(text: str) -> bool:
         if _EMPTY_ASSIGNMENT.fullmatch(stripped) is None:
             return True
     return False
+
+
+def _holds_content(path: Path) -> bool:
+    """Fail closed: anything that is not a readable file with no filled value counts as content."""
+    try:
+        return not path.is_file() or _has_filled_value(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return True
+
+
+def _link_exclusively(source: Path, target: Path) -> bool:
+    """Give ``source`` the name ``target`` only if nothing has that name. False if something does."""
+    try:
+        os.link(source, target)
+    except FileExistsError:
+        return False
+    except OSError:  # no hard links on this filesystem: an exclusive create refuses an existing file just the same
+        try:
+            _write_private(target, source.read_bytes(), exclusive=True)
+        except SessionSecretsError:
+            return False
+    return True
+
+
+def _publish_env(target: Path, staged: Path) -> bool:
+    """Put ``staged`` at ``target`` only if ``target`` holds no filled value; False means another's file stands.
+
+    The existing file is first renamed aside, so what is judged is exactly what gets replaced, and the new file is
+    then created exclusively: a file that appears in between wins. A set-aside file that holds anything is put back,
+    or kept under its claim name if the target is taken. (A process that already holds the old file open and writes
+    to it later is outside what a rename can protect.)
+    """
+    claimed: Path | None = target.with_name("%s.claim-%s" % (target.name, secrets.token_hex(6)))
+    try:
+        os.rename(target, claimed)
+    except FileNotFoundError:
+        claimed = None
+    except OSError:
+        return False
+    published = False
+    try:
+        if claimed is None or not _holds_content(claimed):
+            published = _link_exclusively(staged, target)
+        return published
+    finally:
+        if claimed is not None:
+            restored = not published and _link_exclusively(claimed, target)
+            if restored or not _holds_content(claimed):
+                claimed.unlink(missing_ok=True)
 
 
 class SessionSecrets:
@@ -249,6 +301,7 @@ class SessionSecrets:
             target, kind = env_path.with_name("%s.%s" % (env_path.name, self.session_id)), "session-env"
         else:
             target, kind = env_path, "env"
+        quoted = {name: _quote(name, value) for name, value in values.items()}
         lines: list[str] = []
         used: set[str] = set()
         template = Path(example_path) if example_path else None
@@ -258,33 +311,20 @@ class SessionSecrets:
                 if match and not line.lstrip().startswith("#"):
                     key = match.group(1)
                     used.add(key)
-                    lines.append("%s=%s" % (key, _quote(values[key])) if key in values else "%s=" % key)
+                    lines.append("%s=%s" % (key, quoted[key]) if key in quoted else "%s=" % key)
                 else:
                     lines.append(line)
-        lines.extend("%s=%s" % (key, _quote(val)) for key, val in sorted(values.items()) if key not in used)
+        lines.extend("%s=%s" % (key, val) for key, val in sorted(quoted.items()) if key not in used)
         payload = ("\n".join(lines) + "\n").encode("utf-8")
         if kind == "env":
-            tmp = target.with_name("%s.tmp-%d" % (target.name, os.getpid()))
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(payload)
-            os.chmod(tmp, 0o600)
+            staged = target.with_name("%s.tmp-%s" % (target.name, secrets.token_hex(6)))
+            _write_private(staged, payload, exclusive=True)
             try:
-                # Re-verify immediately before replacement that target was not concurrently populated
-                target_populated = (
-                    target.is_file() and _has_filled_value(target.read_text(encoding="utf-8"))
-                ) or (target.exists() and not target.is_file())
-                if target_populated:
-                    tmp.unlink(missing_ok=True)
-                    target = target.with_name("%s.%s" % (target.name, self.session_id))
-                    kind = "session-env"
-                    _write_private(target, payload, exclusive=True)
-                else:
-                    os.replace(tmp, target)
-            except Exception:
-                tmp.unlink(missing_ok=True)
-                raise
-        else:
-            # A session-env target must be new and never overwrite an existing file.
-            _write_private(target, payload, exclusive=True)
+                if _publish_env(target, staged):
+                    return target, kind
+            finally:
+                staged.unlink(missing_ok=True)
+            target, kind = target.with_name("%s.%s" % (target.name, self.session_id)), "session-env"
+        # A session-env target must be new and never overwrite an existing file.
+        _write_private(target, payload, exclusive=True)
         return target, kind

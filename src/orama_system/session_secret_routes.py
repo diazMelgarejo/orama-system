@@ -54,8 +54,8 @@ _SET_REFUSED = (
     "or the existing session file cannot be opened"
 )
 _SAVE_REFUSED = (
-    "nothing was written: no key is set in this session, the target file already exists, or the folder is not "
-    "writable"
+    "nothing was written: no key is set in this session, the target file already exists, the folder is not "
+    "writable, or a value cannot be written to a .env file unchanged (for example both kinds of quote)"
 )
 _UNREADABLE = "the session file cannot be opened with the current key; keys entered before a key change are lost"
 _TOO_MANY = "too many session key requests; wait a minute and try again"

@@ -7,8 +7,12 @@ provider that returns each authenticated user's own key.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import stat
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -343,3 +347,122 @@ def test_an_env_that_is_strictly_empty_may_be_filled(tmp_path, content):
     store = _store(tmp_path)
     store.set("WANDB_API_KEY", SECRET)
     assert store.save(env, None) == (env, "env")
+
+
+# ---------------------------------------------------------------- publication of .env is one protected step
+
+
+def _race_store(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("# empty\n", encoding="utf-8")
+    store = _store(tmp_path, "sess1234abcd")
+    store.set("WANDB_API_KEY", SECRET)
+    return env, store
+
+
+@pytest.mark.parametrize("step", ["rename", "link"])
+def test_a_writer_that_arrives_between_check_and_publish_keeps_its_file(tmp_path, monkeypatch, step):
+    env, store = _race_store(tmp_path)
+    real = getattr(os, step)
+
+    def writer_first(src, dst, *args, **kwargs):
+        if (step == "rename" and Path(src) == env) or (step == "link" and Path(dst) == env):
+            monkeypatch.setattr(os, step, real)
+            env.write_text("CONCURRENT_KEY=super-secret\n", encoding="utf-8")
+        return real(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, step, writer_first)
+
+    path, kind = store.save(env, None)
+
+    assert (path.name, kind) == (".env.sess1234abcd", "session-env")
+    assert env.read_text(encoding="utf-8") == "CONCURRENT_KEY=super-secret\n"
+    assert sorted(p.name for p in tmp_path.glob(".env*")) == [".env", ".env.sess1234abcd"]
+
+
+def test_an_empty_env_is_still_replaced_and_nothing_is_left_behind(tmp_path):
+    env, store = _race_store(tmp_path)
+
+    path, kind = store.save(env, None)
+
+    assert (path, kind) == (env, "env") and "WANDB_API_KEY=" in env.read_text(encoding="utf-8")
+    assert _mode(env) == 0o600
+    assert [p.name for p in tmp_path.glob(".env*")] == [".env"]
+
+
+def test_a_filesystem_without_hard_links_still_publishes(tmp_path, monkeypatch):
+    env, store = _race_store(tmp_path)
+    env.unlink()
+
+    def unsupported(*_args, **_kwargs):
+        raise OSError("hard links are not supported here")
+
+    monkeypatch.setattr(os, "link", unsupported)
+
+    path, kind = store.save(env, None)
+
+    assert (path, kind) == (env, "env") and "WANDB_API_KEY=" in env.read_text(encoding="utf-8")
+    assert [p.name for p in tmp_path.glob(".env*")] == [".env"]
+
+
+# ---------------------------------------------------------------- every .env reader gets the exported value back
+
+
+def _readers(env: Path) -> dict:
+    root = Path(__file__).resolve().parents[1]
+
+    def module(name, rel):
+        spec = importlib.util.spec_from_file_location(name, root / rel)
+        loaded = importlib.util.module_from_spec(spec)
+        sys.modules[name] = loaded
+        spec.loader.exec_module(loaded)
+        return loaded
+
+    from dotenv import dotenv_values
+
+    from orama_system.portal_server import _parse_env_file
+
+    merge = module("dotenv_merge_under_test", "scripts/mesh/dotenv_merge.py")
+    probe = module("probe_lan_peer_under_test", "bin/orama-system/skills/hermes-harness/scripts/probe_lan_peer.py")
+    line = next(l for l in env.read_text(encoding="utf-8").splitlines() if l.startswith("TOKEN_X="))
+    found = {
+        "python-dotenv": dotenv_values(env).get("TOKEN_X"),
+        "portal": _parse_env_file(env).get("TOKEN_X"),
+        "mesh merge": merge.read_dotenv_key(env, "TOKEN_X"),
+        "peer probe": probe._parse_env_line(line)[1],
+    }
+    if os.name != "nt":
+        script = 'source "$1" >/dev/null 2>&1; printf %s "${TOKEN_X-}"'
+        found["load-local.sh"] = subprocess.run(
+            ["/bin/bash", "-c", script, "bash", str(root / "scripts/env/load-local.sh")], capture_output=True,
+            text=True, timeout=30, env={"PATH": os.environ["PATH"], "HOME": str(env.parent), "REPO_ROOT": str(env.parent)},
+        ).stdout
+    return found
+
+
+@pytest.mark.parametrize("value", [
+    "plain-token", "it's-valid", 'say "hi"', "a#b", "a #b", "p$HOME", "back\\slash", "sp ace", "x`y`", "\u00e9\u20ac",
+])
+def test_an_exported_value_is_read_back_by_every_consumer(tmp_path, value):
+    env = tmp_path / ".env"
+    store = _store(tmp_path, "sess1234abcd")
+    store.set("TOKEN_X", value)
+
+    store.save(env, None)
+
+    assert _readers(env) == dict.fromkeys(_readers(env), value)
+
+
+@pytest.mark.parametrize("value", [
+    "both'\"quotes", "it's $HOME", "it's `x`", "it's\\n", "two\\\\slashes", "${HOME}x", " lead", "trail ",
+])
+def test_a_value_no_reader_could_decode_is_refused_without_echoing_it(tmp_path, value):
+    env = tmp_path / ".env"
+    store = _store(tmp_path, "sess1234abcd")
+    store.set("TOKEN_X", value)
+
+    with pytest.raises(SessionSecretsError) as err:
+        store.save(env, None)
+
+    assert "TOKEN_X" in str(err.value) and value.strip() not in str(err.value)
+    assert not list(tmp_path.glob(".env*"))
