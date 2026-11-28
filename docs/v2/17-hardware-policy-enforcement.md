@@ -287,11 +287,11 @@ with nobody's approval, all on 2026-11-28.
 
 | Layer | Where | What it does |
 |-------|-------|--------------|
-| Config | `config/local-model-gate.json` | Fixes the rule; a loosened value makes the gate refuse all |
+| Config | `src/perpetua_tools/local-model-gate.json` | Fixes the rule; a loosened value makes the gate refuse all |
 | Gate | `src/perpetua_tools/local_model_gate.py` | `ensure`, `approve`, `swap`; locks, checks, verifies |
 | Engine limits | Ollama server environment | One loaded model, one parallel request, idle unload at 5 min |
 | LM Studio | gate config | Manual use only on the Mac; Auto-Evict required |
-| Call sites | every PT sender to a local endpoint | Ask the gate first; a test fails if one does not |
+| Call sites | every PT sender to a local endpoint | Send inside `local_slot`; a test fails if one does not |
 | Startup | `start.sh`, bootstrap (orama) | Load only through the gate, or not at all |
 | Defaults | `openclaw_defaults.validate` | Routes may name only one local model |
 | Tests | root `conftest.py` in both repos | Engine ports refused; real engines refuse under test |
@@ -299,8 +299,9 @@ with nobody's approval, all on 2026-11-28.
 ### When two models are wanted at once
 
 The gate waits five seconds and looks again. If the host is still held, the caller runs without a local
-model (memory search answers from keywords, and the event stays pending for later). A person who wants
-the other model runs `swap` and types the phrase it asks for.
+model (memory search answers from keywords, and the event stays pending). A later successful embedding
+retries a bounded batch of pending events. While a request is in flight the gate stays held, so a swap
+waits for it. A person who wants the other model runs `swap` and types the phrase it asks for.
 
 ### Not covered
 
