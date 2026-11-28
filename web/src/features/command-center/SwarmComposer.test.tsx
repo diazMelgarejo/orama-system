@@ -175,3 +175,31 @@ describe("SwarmComposer effect controls", () => {
     expect(row.className).toMatch(/flex-wrap/);
   });
 });
+
+describe("SwarmComposer live generation", () => {
+  it.each([
+    ["delivers a preview answered under the same live generation", 0, 1],
+    ["drops a preview requested before live data was lost", 1, 0],
+  ])("%s", async (_label, advance, delivered) => {
+    let generation = 4;
+    let answer: (value: SwarmPreview) => void = () => {};
+    vi.mocked(previewSwarm).mockReset().mockImplementation(
+      () => new Promise<SwarmPreview>((resolve) => { answer = resolve; }),
+    );
+    const onPreview = vi.fn();
+    const client = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <SwarmComposer onPreview={onPreview} getLiveGeneration={() => generation} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /preview plan/i }));
+    await waitFor(() => expect(previewSwarm).toHaveBeenCalledOnce());
+
+    generation += advance;
+    answer(approvedPreview);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /preview plan/i })).toBeEnabled());
+    expect(onPreview).toHaveBeenCalledTimes(delivered);
+  });
+});

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
 import { CommandCenter } from "./CommandCenter";
+import type { SwarmPreview } from "@/api/swarm";
 
 vi.mock("@/api/appState", () => ({
   fetchAppState: vi.fn(() => Promise.reject(new Error("unreachable"))),
@@ -9,6 +10,11 @@ vi.mock("@/api/appState", () => ({
 
 vi.mock("@/api/sessionSecrets", () => ({
   listSessionSecrets: vi.fn(() => Promise.resolve({ names: [], status: {} })),
+}));
+
+vi.mock("@/api/swarm", () => ({
+  previewSwarm: vi.fn(),
+  launchSwarm: vi.fn(),
 }));
 
 vi.mock("@/api/artifacts", () => ({
@@ -21,10 +27,11 @@ vi.mock("./usePortalNotifications", () => ({
 
 import { usePortalNotifications } from "./usePortalNotifications";
 
-function renderCommandCenter() {
-  const client = new QueryClient({
+function renderCommandCenter(
+  client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
-  });
+  }),
+) {
   return render(
     <QueryClientProvider client={client}>
       <CommandCenter />
@@ -163,5 +170,111 @@ describe("CommandCenter settings page", () => {
     clickNav("Settings");
     expect(screen.getByRole("heading", { name: "Session Keys" })).toBeInTheDocument();
     expect(screen.queryByText("Swarm Composer")).not.toBeInTheDocument();
+  });
+});
+
+describe("CommandCenter approval invalidation", () => {
+  const APPROVAL: SwarmPreview = {
+    preview_id: "preview-live-1",
+    approval_token: "approval-token-1",
+    objective:
+      "Analyze the attached financial report and produce key risk factors, opportunities, and a 1-page executive summary.",
+    task_type: "reasoning",
+    optimize_for: "quality",
+    preferred_device: "auto",
+    hardware_policy: { ok: true, violations: [] },
+    assignments: [],
+    strict_mode: true,
+  };
+
+  async function liveConsole() {
+    const { fetchAppState } = await import("@/api/appState");
+    const { mockState } = await import("@/data/mockState");
+    const fetchState = vi.mocked(fetchAppState);
+    fetchState.mockReset().mockResolvedValue(mockState);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderCommandCenter(client);
+    await waitFor(() => expect(screen.getByRole("button", { name: /preview plan/i })).toBeEnabled());
+    const loseAndRestore = async () => {
+      fetchState.mockRejectedValue(new Error("unreachable"));
+      await act(() => client.refetchQueries({ queryKey: ["appState"] }));
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/live data unavailable/i));
+      fetchState.mockResolvedValue(mockState);
+      await act(() => client.refetchQueries({ queryKey: ["appState"] }));
+      await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    };
+    return { loseAndRestore };
+  }
+
+  it("launches an approved preview while data stays live", async () => {
+    const swarm = await import("@/api/swarm");
+    vi.mocked(swarm.previewSwarm).mockReset().mockResolvedValue(APPROVAL);
+    await liveConsole();
+
+    fireEvent.click(screen.getByRole("button", { name: /preview plan/i }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Launch Swarm" })).toBeEnabled());
+  });
+
+  it("does not revive an approval after live data was lost and restored", async () => {
+    const swarm = await import("@/api/swarm");
+    vi.mocked(swarm.previewSwarm).mockReset().mockResolvedValue(APPROVAL);
+    const { loseAndRestore } = await liveConsole();
+    fireEvent.click(screen.getByRole("button", { name: /preview plan/i }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Launch Swarm" })).toBeEnabled());
+
+    await loseAndRestore();
+
+    expect(screen.getByRole("button", { name: "Launch Swarm" })).toBeDisabled();
+  });
+
+  it("rejects a preview that was still pending when live data was lost", async () => {
+    const swarm = await import("@/api/swarm");
+    let answer: (value: SwarmPreview) => void = () => {};
+    vi.mocked(swarm.previewSwarm).mockReset().mockImplementation(
+      () => new Promise<SwarmPreview>((resolve) => { answer = resolve; }),
+    );
+    const { loseAndRestore } = await liveConsole();
+    fireEvent.click(screen.getByRole("button", { name: /preview plan/i }));
+    await waitFor(() => expect(swarm.previewSwarm).toHaveBeenCalledOnce());
+
+    await loseAndRestore();
+    await act(async () => answer(APPROVAL));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /preview plan/i })).toBeEnabled());
+    expect(screen.getByRole("button", { name: "Launch Swarm" })).toBeDisabled();
+  });
+
+  it("keeps controls off after an offline pause until the resumed fetch answers", async () => {
+    const { fetchAppState } = await import("@/api/appState");
+    const { mockState } = await import("@/data/mockState");
+    const fetchState = vi.mocked(fetchAppState);
+    fetchState.mockReset().mockResolvedValue(mockState);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderCommandCenter(client);
+    const preview = () => screen.getByRole("button", { name: /preview plan/i });
+    await waitFor(() => expect(preview()).toBeEnabled());
+    let answer: () => void = () => {};
+    try {
+      await act(async () => {
+        onlineManager.setOnline(false);
+        void client.refetchQueries({ queryKey: ["appState"] });
+      });
+      await waitFor(() => expect(preview()).toBeDisabled());
+      fetchState.mockImplementation(
+        () => new Promise((resolve) => { answer = () => resolve(mockState); }),
+      );
+      await act(async () => {
+        onlineManager.setOnline(true);
+        // The query cache notifies on a timer; let the resumed state reach the screen.
+        await new Promise((done) => setTimeout(done, 20));
+      });
+      expect(fetchState).toHaveBeenCalledTimes(2);
+      expect(preview()).toBeDisabled();
+      await act(async () => answer());
+      await waitFor(() => expect(preview()).toBeEnabled());
+    } finally {
+      onlineManager.setOnline(true);
+    }
   });
 });

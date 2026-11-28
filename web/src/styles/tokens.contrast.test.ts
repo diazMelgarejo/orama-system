@@ -320,3 +320,21 @@ describe("index.html", () => {
     expect(html).toContain('content="dark light"');
   });
 });
+
+describe("error text on its own tint", () => {
+  const WORKSPACE_CSS = readFileSync(join(SRC_ROOT, "features", "workspace", "workspace.css"), "utf8");
+  const rule = /\.workspace-error\s*\{([\s\S]*?)\n\}/.exec(WORKSPACE_CSS)?.[1] ?? "";
+  const alpha = Number(/background: rgb\(var\(--status-err\) \/ ([\d.]+)\)/.exec(rule)?.[1]);
+
+  function composite(over: string, under: string): string {
+    const top = over.split(" ").map(Number);
+    const bottom = under.split(" ").map(Number);
+    return top.map((channel, i) => channel * alpha + bottom[i] * (1 - alpha)).join(" ");
+  }
+
+  it.each(THEMES)("reaches 4.5:1 inside a workspace card in the %s theme", (theme) => {
+    const text = colour(theme, "status-err");
+    expect(alpha).toBeGreaterThan(0);
+    expect(contrast(text, composite(text, colour(theme, "canvas-raised")))).toBeGreaterThanOrEqual(MIN_TEXT);
+  });
+});

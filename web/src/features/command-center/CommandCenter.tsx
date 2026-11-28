@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Shell } from "@/components/Shell";
 import { fetchAppState } from "@/api/appState";
@@ -50,19 +50,34 @@ export function CommandCenter() {
     refetchIntervalInBackground: false,
   });
 
+  // A resumed fetch reports no pause and no error while its answer is outstanding, so remember what was on
+  // screen when it paused and stay stale until something newer arrives.
+  const [pauseMark, setPauseMark] = useState<number | null>(null);
+  const isPaused = appStateQuery.fetchStatus === "paused";
+  if (isPaused && pauseMark !== appStateQuery.dataUpdatedAt) setPauseMark(appStateQuery.dataUpdatedAt);
+
   const provenance = provenanceOf(
     {
       hasData: appStateQuery.data !== undefined,
       isError: appStateQuery.isError,
       isPending: appStateQuery.isPending,
-      isPaused: appStateQuery.fetchStatus === "paused",
+      isPaused,
+      awaitingFreshAnswer: pauseMark === appStateQuery.dataUpdatedAt,
       dataUpdatedAt: appStateQuery.dataUpdatedAt,
     },
     demo,
   );
   const offReason = effectsOffReason(provenance);
-  // A preview or approval from before live data was lost is not shown as current.
-  const shownPreview = provenance.kind === "live" || provenance.kind === "demo" ? preview : undefined;
+  // Losing live data invalidates the approval, and any preview still on its way from before the loss.
+  const previewUsable = provenance.kind === "live" || provenance.kind === "demo";
+  const liveGenerationRef = useRef(0);
+  useEffect(() => {
+    if (previewUsable) return;
+    liveGenerationRef.current += 1;
+    setPreview(undefined);
+  }, [previewUsable]);
+  const getLiveGeneration = () => liveGenerationRef.current;
+  const shownPreview = previewUsable ? preview : undefined;
   const state = resolveDisplayState(demo ? undefined : appStateQuery.data, demo ? mockState : UNAVAILABLE_STATE);
   const jobs = resolveJobs(state, demo ? mockJobs : []);
   const latestJobId = resolveLatestJobId(jobs);
@@ -100,6 +115,7 @@ export function CommandCenter() {
               <SwarmComposer
                 previewData={shownPreview}
                 effectsOffReason={offReason}
+                getLiveGeneration={getLiveGeneration}
                 onPreview={(p) => setPreview(p)}
                 onLaunch={() => { /* jobs poll picks up within 5s */ }}
               />
@@ -122,7 +138,8 @@ export function CommandCenter() {
               <div className="lg:col-span-3">
                 <SwarmComposer
                   previewData={shownPreview}
-                effectsOffReason={offReason}
+                  effectsOffReason={offReason}
+                  getLiveGeneration={getLiveGeneration}
                   onPreview={(p) => setPreview(p)}
                   onLaunch={() => { /* jobs poll picks up within 5s */ }}
                 />

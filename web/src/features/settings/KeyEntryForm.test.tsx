@@ -18,10 +18,11 @@ vi.mock("@/api/sessionSecrets", () => ({
 
 const VALUE = "fixture-value-not-a-real-key";
 
-function renderForm() {
-  const client = new QueryClient({
+function renderForm(
+  client = new QueryClient({
     defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
-  });
+  }),
+) {
   render(
     <QueryClientProvider client={client}>
       <KeyEntryForm />
@@ -126,7 +127,7 @@ describe("KeyEntryForm", () => {
     expect(screen.getByRole("group", { name: "Save targets" })).toBeInTheDocument();
     expect(screen.getByText(".env: written when .env has no filled value")).toBeInTheDocument();
     expect(screen.getByText(".env.<session>: written when .env already has values")).toBeInTheDocument();
-    expect(screen.getByText(/An existing \.env is never overwritten/)).toBeInTheDocument();
+    expect(screen.getByText(/has a filled value is never overwritten/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Save to file" }));
 
@@ -142,5 +143,65 @@ describe("KeyEntryForm", () => {
 
     await waitFor(() => expect(purgeSessionSecrets).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(liveResult()).toHaveTextContent(/Cleared every key/i));
+  });
+
+  it("claims neither set nor not set before the listing answers", () => {
+    vi.mocked(listSessionSecrets).mockReturnValue(new Promise(() => {}));
+    renderForm();
+
+    expect(screen.getByText("loading")).toBeInTheDocument();
+    expect(screen.queryByText("not set")).not.toBeInTheDocument();
+  });
+
+  it("says unavailable, not not-set, when the listing failed", async () => {
+    vi.mocked(listSessionSecrets).mockRejectedValue(new Error("401 on /api/session-secrets"));
+    renderForm();
+
+    await screen.findByText("unavailable");
+    expect(screen.queryByText("not set")).not.toBeInTheDocument();
+  });
+
+  it.each(["wandb_api_key", "A", "1KEY", "KEY-NAME"])(
+    "refuses the name %s without clearing the typed value",
+    async (name) => {
+      renderForm();
+      await screen.findByText("not set");
+      fireEvent.change(screen.getByLabelText("Name"), { target: { value: name } });
+      fireEvent.change(screen.getByLabelText("Value"), { target: { value: VALUE } });
+
+      fireEvent.click(screen.getByRole("button", { name: "Set key" }));
+
+      expect(screen.getByRole("alert")).toHaveTextContent(/capital letters/i);
+      expect(screen.getByLabelText("Value")).toHaveValue(VALUE);
+      expect(setSessionSecret).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["success", false],
+    ["failure", true],
+  ])("keeps no copy of the value in the mutation cache after %s", async (_label, fails) => {
+    if (fails) vi.mocked(setSessionSecret).mockRejectedValue(new Error("refused"));
+    const client = new QueryClient({
+      defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
+    });
+    renderForm(client);
+    await screen.findByText("not set");
+    fireEvent.change(screen.getByLabelText("Value"), { target: { value: VALUE } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Set key" }));
+
+    await waitFor(() => expect(setSessionSecret).toHaveBeenCalledOnce());
+    await waitFor(() => {
+      const held = client.getMutationCache().getAll().map((m) => m.state.variables);
+      expect(JSON.stringify(held)).not.toContain(VALUE);
+    });
+  });
+
+  it("says when a .env is replaced and when it is left alone", async () => {
+    renderForm();
+    await screen.findByText("not set");
+
+    expect(screen.getByText(/only blank lines, comments or empty entries is replaced/)).toBeInTheDocument();
   });
 });

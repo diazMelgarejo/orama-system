@@ -44,6 +44,16 @@ describe("NavTopBar (compact navigation below 768 px)", () => {
     expect(toggle).toHaveFocus();
   });
 
+  it("closes on Escape pressed while focus is still on the Sections button", () => {
+    render(<NavTopBar active="command" onSelect={() => {}} />);
+    const toggle = screen.getByRole("button", { name: "Sections" });
+    toggle.focus();
+    fireEvent.click(toggle);
+    fireEvent.keyDown(toggle, { key: "Escape" });
+    expect(screen.queryByRole("list", { name: "Sections" })).not.toBeInTheDocument();
+    expect(toggle).toHaveFocus();
+  });
+
   it("gives every control a touch target of at least 44 px", () => {
     render(<NavTopBar active="command" onSelect={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "Sections" }));

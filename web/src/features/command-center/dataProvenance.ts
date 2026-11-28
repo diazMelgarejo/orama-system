@@ -14,6 +14,8 @@ interface QueryFacts {
   isPending: boolean;
   /** A paused fetch (browser offline) cannot refresh, so the data must not be presented as current. */
   isPaused?: boolean;
+  /** A fetch that resumed after a pause has not answered yet: the data is still the pre-pause data. */
+  awaitingFreshAnswer?: boolean;
   dataUpdatedAt?: number;
 }
 
@@ -25,7 +27,8 @@ export function isDemoMode(): boolean {
 export function provenanceOf(query: QueryFacts, demo: boolean): Provenance {
   if (demo) return { kind: "demo" };
   if (query.hasData) {
-    return query.isError || query.isPaused ? { kind: "stale", lastGoodAt: query.dataUpdatedAt ?? 0 } : { kind: "live" };
+    const outdated = query.isError || query.isPaused || query.awaitingFreshAnswer;
+    return outdated ? { kind: "stale", lastGoodAt: query.dataUpdatedAt ?? 0 } : { kind: "live" };
   }
   return query.isError ? { kind: "unavailable" } : { kind: "loading" };
 }

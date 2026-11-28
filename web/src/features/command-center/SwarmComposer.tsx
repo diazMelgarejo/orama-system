@@ -16,6 +16,8 @@ interface SwarmComposerProps {
   previewData?: SwarmPreview;
   /** When set, preview and launch are off and this reason is shown beside them. */
   effectsOffReason?: string;
+  /** Changes whenever live data is lost; a preview requested under an earlier value is dropped. */
+  getLiveGeneration?: () => number;
 }
 
 const TASK_TYPES: { value: TaskType; label: string }[] = [
@@ -76,7 +78,13 @@ function SegmentedControl<T extends string>({
   );
 }
 
-export function SwarmComposer({ onPreview, onLaunch, previewData, effectsOffReason }: SwarmComposerProps) {
+export function SwarmComposer({
+  onPreview,
+  onLaunch,
+  previewData,
+  effectsOffReason,
+  getLiveGeneration,
+}: SwarmComposerProps) {
   const [objective, setObjective] = useState(
     "Analyze the attached financial report and produce key risk factors, opportunities, and a 1-page executive summary.",
   );
@@ -94,7 +102,9 @@ export function SwarmComposer({ onPreview, onLaunch, previewData, effectsOffReas
         optimize_for: optimize,
         preferred_device: device,
       }),
-    onSuccess: (data) => {
+    onMutate: () => ({ generation: getLiveGeneration?.() }),
+    onSuccess: (data, _variables, requested) => {
+      if (requested?.generation !== getLiveGeneration?.()) return;
       setLaunchedPreviewId(null);
       onPreview?.(data);
     },

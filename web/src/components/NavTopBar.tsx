@@ -30,15 +30,16 @@ export function NavTopBar({ active = "command", onSelect }: NavTopBarProps) {
     close();
   }
 
-  function onKeyDown(event: KeyboardEvent<HTMLUListElement>) {
-    if (event.key === "Escape") {
+  // Handled on the shared ancestor: focus is still on the toggle right after the menu opens.
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (open && event.key === "Escape") {
       event.stopPropagation();
       close();
     }
   }
 
   return (
-    <div className="order-1 border-b border-line bg-canvas-surface md:hidden">
+    <div onKeyDown={onKeyDown} className="order-1 border-b border-line bg-canvas-surface md:hidden">
       <nav aria-label="Console sections (compact)" className="flex items-center gap-3 px-3">
         <span className="font-mono text-sm font-bold tracking-tight text-accent">orama</span>
         <span data-current-section className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
@@ -56,7 +57,7 @@ export function NavTopBar({ active = "command", onSelect }: NavTopBarProps) {
         </button>
       </nav>
       {open && (
-        <ul id="compact-sections-menu" aria-label="Sections" onKeyDown={onKeyDown} className="border-t border-line py-1">
+        <ul id="compact-sections-menu" aria-label="Sections" className="border-t border-line py-1">
           {DESTINATIONS.map(({ id, label, Icon }) => {
             const selected = id === active;
             return (

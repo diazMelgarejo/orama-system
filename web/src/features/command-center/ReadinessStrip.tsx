@@ -13,13 +13,36 @@ interface ReadinessTile {
   statusLabel: string;
 }
 
+/** Policy words that report a clean result. Anything else that is not a warning is no result at all. */
+const CLEAR_POLICY = ["ok", "online", "pass"];
+
+function hardwarePolicyTile(runtime: Record<string, unknown>, portalOnline: boolean): ReadinessTile {
+  const violations = runtime.hw_violations;
+  const policy = runtime.hardware_policy;
+  const blocked = policy === "warn" || Boolean(violations);
+  const clear = !blocked && (violations === 0 || CLEAR_POLICY.includes(policy as string));
+  if (blocked) {
+    return {
+      label: "Hardware Policy",
+      detail: `${violations ? String(violations) : "2"} rules blocked`,
+      status: "warn",
+      statusLabel: "Warning",
+    };
+  }
+  return {
+    label: "Hardware Policy",
+    detail: clear ? "all rules pass" : "no policy result",
+    status: clear && portalOnline ? "online" : "unknown",
+    statusLabel: clear ? "OK" : "Unknown",
+  };
+}
+
 function readinessFromState(state: AppState | undefined): ReadinessTile[] {
   const runtime = (state?.runtime?.data ?? {}) as Record<string, string>;
   const portal = state?.portal?.data as { version?: string } | undefined;
 
   const ptStatus = runtime.ollama_mac ?? "unknown";
   const portalStatus = state?.portal?.available ? "online" : "offline";
-  const hwStatus = runtime.hardware_policy ?? "unknown";
 
   return [
     {
@@ -40,14 +63,7 @@ function readinessFromState(state: AppState | undefined): ReadinessTile[] {
       status: runtime.gateway ?? (state?.portal?.available ? "online" : "unknown"),
       statusLabel: state?.portal?.available ? "Ready" : "Unknown",
     },
-    {
-      label: "Hardware Policy",
-      detail: runtime.hw_violations
-        ? `${runtime.hw_violations} rules blocked`
-        : (hwStatus === "warn" ? "2 rules blocked" : "all rules pass"),
-      status: hwStatus === "warn" || runtime.hw_violations ? "warn" : (portalStatus === "online" ? "online" : "unknown"),
-      statusLabel: hwStatus === "warn" || runtime.hw_violations ? "Warning" : "OK",
-    },
+    hardwarePolicyTile(runtime, portalStatus === "online"),
   ];
 }
 

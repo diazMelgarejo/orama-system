@@ -10,6 +10,8 @@ import {
 
 const DEFAULT_NAME = "WANDB_API_KEY";
 const LISTING_KEY = ["session-secrets"] as const;
+/** The same rule the portal applies to a key name. */
+const NAME_PATTERN = /^[A-Z][A-Z0-9_]{1,63}$/;
 
 const SAVE_TARGETS = [
   { file: ".env", when: "written when .env has no filled value" },
@@ -40,6 +42,8 @@ export function KeyEntryForm() {
 
   const setMutation = useMutation({
     mutationFn: (input: { name: string; value: string }) => setSessionSecret(input.name, input.value),
+    // The variables hold the plain-text value: drop them as soon as nothing observes the request.
+    gcTime: 0,
     onSuccess: async (saved) => {
       setResult(`${saved.name} is set for this session.`);
       await queryClient.invalidateQueries({ queryKey: LISTING_KEY });
@@ -88,17 +92,23 @@ export function KeyEntryForm() {
       setError("Enter the key name.");
       return;
     }
+    if (!NAME_PATTERN.test(name.trim())) {
+      setError("Use 2 to 64 capital letters, digits or underscores for the name, starting with a letter.");
+      return;
+    }
     if (!submitted) {
       setError("Enter the key value before submitting.");
       return;
     }
     // Clear the field at submit time: the value must not stay in the page while the request is in flight.
     setValue("");
-    setMutation.mutate({ name: name.trim(), value: submitted });
+    setMutation.mutate({ name: name.trim(), value: submitted }, { onSettled: () => setMutation.reset() });
   }
 
   const names = listing.data?.names ?? [];
   const isSet = names.includes(name.trim());
+  // Only a successful listing can say whether a name is set.
+  const keyState = listing.isError ? "unavailable" : !listing.isSuccess ? "loading" : isSet ? "set" : "not set";
   const busy = setMutation.isPending || saveMutation.isPending || purgeMutation.isPending;
 
   return (
@@ -108,7 +118,7 @@ export function KeyEntryForm() {
           Session Keys
         </h2>
         <span aria-live="polite" className="text-xs font-mono uppercase tracking-wider text-ink-subtle">
-          {isSet ? "set" : "not set"}
+          {keyState}
         </span>
       </header>
 
@@ -188,7 +198,10 @@ export function KeyEntryForm() {
               {target.file}: {target.when}
             </p>
           ))}
-          <p className="mt-1">An existing .env is never overwritten; a new file is refused if it already exists.</p>
+          <p className="mt-1">
+            A .env that has a filled value is never overwritten; the keys go to .env.&lt;session&gt; instead. A .env with
+            only blank lines, comments or empty entries is replaced. A new session file is refused if it already exists.
+          </p>
         </div>
       </form>
     </section>

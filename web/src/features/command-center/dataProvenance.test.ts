@@ -29,6 +29,12 @@ describe("provenanceOf: where the numbers on screen came from", () => {
     });
   });
 
+  it("stays stale after a pause until a fresh answer arrives", () => {
+    const resumed = { hasData: true, isError: false, isPending: false, isPaused: false, dataUpdatedAt: 5 };
+    expect(provenanceOf({ ...resumed, awaitingFreshAnswer: true }, false)).toEqual({ kind: "stale", lastGoodAt: 5 });
+    expect(provenanceOf({ ...resumed, awaitingFreshAnswer: false }, false)).toEqual({ kind: "live" });
+  });
+
   it("is demo only when demo mode is switched on explicitly, whatever the API did", () => {
     expect(provenanceOf({ hasData: false, isError: true, isPending: false }, true)).toEqual({ kind: "demo" });
     expect(provenanceOf({ hasData: true, isError: false, isPending: false }, true)).toEqual({ kind: "demo" });

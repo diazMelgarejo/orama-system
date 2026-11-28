@@ -231,7 +231,8 @@
 .workspace-error {
   margin-top: 18px; padding: 12px; border-radius: 8px; font-size: 13px;
   border: 1px solid rgb(var(--status-err) / 0.5);
-  background: rgb(var(--status-err) / 0.12); color: rgb(var(--status-err));
+  /* 0.08 keeps the text at 4.5:1 or better on the tinted card in the dark theme. */
+  background: rgb(var(--status-err) / 0.08); color: rgb(var(--status-err));
   line-height: 1.6;
 }
 

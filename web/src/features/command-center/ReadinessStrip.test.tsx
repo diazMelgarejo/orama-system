@@ -19,4 +19,35 @@ describe("ReadinessStrip", () => {
     }
     expect(screen.getByText("Offline")).toBeInTheDocument();
   });
+
+  const hardwareTile = () => screen.getByText("Hardware Policy").closest("div")?.parentElement as HTMLElement;
+  const withRuntime = (data: Record<string, unknown> | null) => ({
+    ...UNAVAILABLE_STATE,
+    portal: { available: true, source: "test", data: {} },
+    runtime: { available: data !== null, source: "test", data },
+  });
+
+  it.each([
+    ["no runtime data", null],
+    ["runtime data without a policy result", { ollama_mac: "online" }],
+    ["a policy value it cannot read", { hardware_policy: { ok: false } }],
+  ])("reports the hardware policy as Unknown with %s", (_label, data) => {
+    render(<ReadinessStrip state={withRuntime(data)} />);
+
+    expect(hardwareTile()).toHaveTextContent("Unknown");
+    expect(hardwareTile()).toHaveTextContent("no policy result");
+    expect(hardwareTile()).not.toHaveTextContent("all rules pass");
+  });
+
+  it.each([
+    ["a clean result", { hardware_policy: "ok" }, "OK", "all rules pass"],
+    ["zero violations", { hw_violations: 0 }, "OK", "all rules pass"],
+    ["a warning", { hardware_policy: "warn" }, "Warning", "2 rules blocked"],
+    ["counted violations", { hw_violations: 3 }, "Warning", "3 rules blocked"],
+  ])("keeps the label for %s", (_label, data, status, detail) => {
+    render(<ReadinessStrip state={withRuntime(data)} />);
+
+    expect(hardwareTile()).toHaveTextContent(status);
+    expect(hardwareTile()).toHaveTextContent(detail);
+  });
 });
