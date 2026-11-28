@@ -256,3 +256,50 @@ describe('Host Authenticator Disparity Handling', () => {
     expect(unknownCaps.disparityNotice).toContain('Unknown host environment');
   });
 });
+
+describe('authority proof relay hardening', () => {
+  const proof = {
+    rawProof: 'opaque-proof',
+    proofType: 'webauthn_security_key',
+    issuedAt: '2026-11-27T10:00:00.000Z',
+    expiresAt: '2026-11-27T10:05:00.000Z',
+    deviceId: 'device-1',
+  } as const;
+
+  it.each([
+    'Fri, 27 Nov 2026 10:00:00 GMT',
+    'November 27, 2026',
+    '2026/11/27 10:00:00',
+    ' 2026-11-27T10:00:00Z',
+    '2026-11-27T10:00:00',
+  ])('rejects the non-ISO or zone-less timestamp %s', (value) => {
+    expect(isValidIsoTimestamp(value)).toBe(false);
+  });
+
+  it.each(['2026-11-27', '2026-11-27T10:00Z', '2026-11-27T10:00:00+08:00', '2026-11-27T10:00:00.123456Z'])(
+    'accepts the ISO timestamp %s',
+    (value) => {
+      expect(isValidIsoTimestamp(value)).toBe(true);
+    },
+  );
+
+  it.each(['not-a-date', ''])('fails closed on the reference time "%s"', (nowIso) => {
+    const result = validateAuthorityProofRelay(proof, nowIso);
+
+    expect(result.ok).toBe(false);
+    expect(isAuthorityProofExpired(proof, nowIso)).toBe(true);
+  });
+
+  it('returns a frozen snapshot that later changes to the candidate cannot reach', () => {
+    const candidate = { ...proof, rawProof: 'opaque-proof', extra: 'dropped' };
+    const result = validateAuthorityProofRelay(candidate, '2026-11-27T10:01:00.000Z');
+
+    candidate.rawProof = '';
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.proof).toEqual(proof);
+      expect(Object.isFrozen(result.proof)).toBe(true);
+    }
+  });
+});

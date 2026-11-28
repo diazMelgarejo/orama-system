@@ -207,18 +207,17 @@ export function getIntentConfirmationCopy(operation: SensitiveOperation): Intent
   return copy;
 }
 
+/** An ISO 8601 calendar date, or a date-time that names its zone. */
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2}))?$/;
+
 /**
  * Validates ISO 8601 timestamp string format.
  */
 export function isValidIsoTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string' || value.trim().length === 0) {
+  if (typeof value !== 'string' || !ISO_TIMESTAMP.test(value)) {
     return false;
   }
-  const parsed = Date.parse(value);
-  if (Number.isNaN(parsed)) {
-    return false;
-  }
-  return !Number.isNaN(new Date(value).getTime());
+  return !Number.isNaN(Date.parse(value));
 }
 
 /**
@@ -254,9 +253,13 @@ export function isValidAuthorityProof(candidate: unknown): candidate is Authorit
 
 /**
  * Checks whether an authority proof has expired relative to a reference time.
+ * A reference time that cannot be read counts as expired.
  */
 export function isAuthorityProofExpired(proof: AuthorityProof, nowIso?: string): boolean {
-  const referenceTime = nowIso ? Date.parse(nowIso) : Date.now();
+  if (nowIso !== undefined && !isValidIsoTimestamp(nowIso)) {
+    return true;
+  }
+  const referenceTime = nowIso === undefined ? Date.now() : Date.parse(nowIso);
   const expiresAtTime = Date.parse(proof.expiresAt);
   return expiresAtTime <= referenceTime;
 }
@@ -277,16 +280,19 @@ export function validateAuthorityProofRelay(candidate: unknown, nowIso?: string)
       error: 'Invalid authority proof structure: missing required fields or invalid timestamps.',
     };
   }
-  if (isAuthorityProofExpired(candidate, nowIso)) {
+  if (nowIso !== undefined && !isValidIsoTimestamp(nowIso)) {
+    return { ok: false, error: 'Invalid reference time: the proof cannot be checked for expiry.' };
+  }
+  // Validate and publish one detached copy, so later changes to the candidate cannot reach the result.
+  const { rawProof, proofType, issuedAt, expiresAt, deviceId } = candidate;
+  const proof: AuthorityProof = Object.freeze({ rawProof, proofType, issuedAt, expiresAt, deviceId });
+  if (isAuthorityProofExpired(proof, nowIso)) {
     return {
       ok: false,
-      error: `Authority proof expired at ${candidate.expiresAt}.`,
+      error: `Authority proof expired at ${proof.expiresAt}.`,
     };
   }
-  return {
-    ok: true,
-    proof: candidate,
-  };
+  return { ok: true, proof };
 }
 
 /**

@@ -8,6 +8,9 @@
  * - Explicit Invariant: UNKNOWN_COMPLETION never allows automatic retry.
  * - Explicit Invalidation: preview changes or expirations invalidate apply.
  * - Explicit Distinction: REFUSED (policy/permission denial) vs FAILED (execution diagnostic error).
+ * - Snapshots: every object an event hands over is copied and frozen before it is published.
+ * - Time: the reducer never reads the clock; authority events must carry the time they are judged at.
+ * - Binding: an authority answer counts only for the request id the state is waiting on.
  */
 
 export type OperationStatus =
@@ -111,6 +114,7 @@ export interface WaitingForAuthorityState {
   readonly operationId: string;
   readonly params: OperationParams;
   readonly preview: PreviewData;
+  readonly requestId: string;
   readonly requestedAt: number;
 }
 
@@ -189,7 +193,8 @@ export interface LateVerifiedReceiptState {
   readonly preview: PreviewData;
   readonly authority: AuthorityProof;
   readonly receipt: OperationReceipt;
-  readonly executedAt: number;
+  /** Absent when the connection dropped and the receipt event carried no verified execution time. */
+  readonly executedAt?: number;
   readonly attachedAt: number;
 }
 
@@ -249,6 +254,8 @@ export interface PreviewExpiredEvent {
 export interface RequestAuthorityEvent {
   readonly type: "REQUEST_AUTHORITY";
   readonly payload?: {
+    /** Unique per request; the answer must repeat it. Required, as is one of the two timestamps. */
+    readonly requestId: string;
     readonly requestedAt?: number;
     readonly currentTimestamp?: number;
   };
@@ -258,6 +265,8 @@ export interface AuthorityGrantedEvent {
   readonly type: "AUTHORITY_GRANTED";
   readonly payload: {
     readonly authority: AuthorityProof;
+    readonly requestId: string;
+    /** One of the two timestamps is required. */
     readonly queuedAt?: number;
     readonly currentTimestamp?: number;
   };
@@ -266,6 +275,7 @@ export interface AuthorityGrantedEvent {
 export interface AuthorityRefusedEvent {
   readonly type: "AUTHORITY_REFUSED";
   readonly payload: {
+    readonly requestId: string;
     readonly refusal: RefusalInfo;
     readonly refusedAt?: number;
   };
@@ -325,6 +335,8 @@ export interface AttachReceiptEvent {
   readonly payload: {
     readonly receipt: OperationReceipt;
     readonly attachedAt?: number;
+    /** The verified execution time, used when reconciling an unknown completion. */
+    readonly executedAt?: number;
   };
 }
 
@@ -361,6 +373,28 @@ export type OperationEvent =
    Pure Reducer Function
    ========================================================================= */
 
+function deepFreeze<T>(value: T): T {
+  if (typeof value === "object" && value !== null) {
+    Object.values(value).forEach(deepFreeze);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+/** A frozen copy of an event-owned value, so the producer keeps its own object and cannot reach ours. */
+function snapshot<T>(value: T): T {
+  return deepFreeze(structuredClone(value));
+}
+
+/** The time an authority event is judged at: the latest finite timestamp it carries, if any. */
+function comparisonTime(...candidates: readonly (number | undefined)[]): number | undefined {
+  if (candidates.some((value) => value !== undefined && !Number.isFinite(value))) {
+    return undefined;
+  }
+  const present = candidates.filter((value): value is number => value !== undefined);
+  return present.length > 0 ? Math.max(...present) : undefined;
+}
+
 /**
  * Pure reducer for the operation lifecycle state machine.
  * Guaranteed to have zero side effects, zero network calls, and strict immutability.
@@ -393,7 +427,7 @@ export function operationReducer(
       return Object.freeze({
         status: "PREVIEWING",
         operationId,
-        params,
+        params: snapshot(params),
       });
     }
 
@@ -403,12 +437,13 @@ export function operationReducer(
       }
       return Object.freeze({
         ...state,
-        preview: event.payload.preview,
+        preview: snapshot(event.payload.preview),
       });
     }
 
     case "PARAMS_CHANGED": {
-      const { updatedParams, reason = "Parameters changed" } = event.payload;
+      const { reason = "Parameters changed" } = event.payload;
+      const updatedParams = snapshot(event.payload.updatedParams);
 
       switch (state.status) {
         case "PREVIEWING": {
@@ -495,7 +530,11 @@ export function operationReducer(
         return state;
       }
 
-      const now = event.payload?.currentTimestamp ?? 0;
+      const requestId = event.payload?.requestId;
+      const now = comparisonTime(event.payload?.currentTimestamp, event.payload?.requestedAt);
+      if (!requestId?.trim() || now === undefined) {
+        return state;
+      }
       const requestedAt = event.payload?.requestedAt ?? now;
 
       // Invalidation check: if preview expired by timestamp
@@ -526,16 +565,20 @@ export function operationReducer(
         operationId: state.operationId,
         params: state.params,
         preview: state.preview,
+        requestId,
         requestedAt,
       });
     }
 
     case "AUTHORITY_GRANTED": {
-      if (state.status !== "WAITING_FOR_AUTHORITY") {
+      if (state.status !== "WAITING_FOR_AUTHORITY" || event.payload.requestId !== state.requestId) {
         return state;
       }
 
-      const now = event.payload.currentTimestamp ?? 0;
+      const now = comparisonTime(event.payload.currentTimestamp, event.payload.queuedAt);
+      if (now === undefined) {
+        return state;
+      }
       const queuedAt = event.payload.queuedAt ?? now;
 
       // Guard: if preview expired while waiting for authority
@@ -554,13 +597,13 @@ export function operationReducer(
         operationId: state.operationId,
         params: state.params,
         preview: state.preview,
-        authority: event.payload.authority,
+        authority: snapshot(event.payload.authority),
         queuedAt,
       });
     }
 
     case "AUTHORITY_REFUSED": {
-      if (state.status !== "WAITING_FOR_AUTHORITY") {
+      if (state.status !== "WAITING_FOR_AUTHORITY" || event.payload.requestId !== state.requestId) {
         return state;
       }
 
@@ -569,7 +612,7 @@ export function operationReducer(
         operationId: state.operationId,
         params: state.params,
         preview: state.preview,
-        refusal: event.payload.refusal,
+        refusal: snapshot(event.payload.refusal),
         refusedAt: event.payload.refusedAt ?? 0,
       });
     }
@@ -600,7 +643,7 @@ export function operationReducer(
         operationId: state.operationId,
         params: state.params,
         preview: state.preview,
-        refusal: event.payload.refusal,
+        refusal: snapshot(event.payload.refusal),
         refusedAt: event.payload.refusedAt ?? 0,
       });
     }
@@ -616,7 +659,7 @@ export function operationReducer(
         params: state.params,
         preview: state.preview,
         authority: state.authority,
-        receipt: event.payload.receipt,
+        receipt: snapshot(event.payload.receipt),
         executedAt: event.payload.executedAt ?? 0,
       });
     }
@@ -647,7 +690,7 @@ export function operationReducer(
         operationId: state.operationId,
         params: state.params,
         preview: state.preview,
-        failure: event.payload.failure,
+        failure: snapshot(event.payload.failure),
         failedAt: event.payload.failedAt ?? 0,
       });
     }
@@ -666,12 +709,12 @@ export function operationReducer(
         params: state.params,
         preview: state.preview,
         authority: state.authority,
-        unknownCompletion: {
+        unknownCompletion: Object.freeze({
           reason: event.payload.reason,
           disconnectedAt,
           lastKnownStage,
           details: event.payload.details,
-        },
+        }),
         lastAttemptedAt: disconnectedAt,
       });
     }
@@ -684,7 +727,7 @@ export function operationReducer(
           params: state.params,
           preview: state.preview,
           authority: state.authority,
-          receipt: event.payload.receipt,
+          receipt: snapshot(event.payload.receipt),
           executedAt: state.executedAt,
           attachedAt: event.payload.attachedAt ?? 0,
         });
@@ -698,8 +741,8 @@ export function operationReducer(
           params: state.params,
           preview: state.preview,
           authority: state.authority,
-          receipt: event.payload.receipt,
-          executedAt: state.lastAttemptedAt,
+          receipt: snapshot(event.payload.receipt),
+          executedAt: event.payload.executedAt,
           attachedAt: event.payload.attachedAt ?? 0,
         });
       }
@@ -792,5 +835,5 @@ export function isWaitingForAuthority(state: OperationState): boolean {
  * Checks whether authority can be requested from the current state.
  */
 export function canRequestAuthority(state: OperationState): boolean {
-  return state.status === "PREVIEWING" && state.preview !== undefined;
+  return state.status === "PREVIEWING" && state.preview?.paramHash === state.params.paramHash;
 }

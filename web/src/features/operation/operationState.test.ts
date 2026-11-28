@@ -171,7 +171,7 @@ describe("operationReducer - Complete Table-Driven Transitions", () => {
       },
       event: {
         type: "REQUEST_AUTHORITY",
-        payload: { requestedAt: 1200, currentTimestamp: 1200 },
+        payload: { requestId: "req-1", requestedAt: 1200, currentTimestamp: 1200 },
       },
       expectedStatus: "WAITING_FOR_AUTHORITY",
       assertion: (state) => {
@@ -190,11 +190,12 @@ describe("operationReducer - Complete Table-Driven Transitions", () => {
         operationId: "op-100",
         params: mockParams,
         preview: mockPreview,
+        requestId: "req-1",
         requestedAt: 1200,
       },
       event: {
         type: "AUTHORITY_GRANTED",
-        payload: { authority: mockAuthority, queuedAt: 1300, currentTimestamp: 1300 },
+        payload: { requestId: "req-1", authority: mockAuthority, queuedAt: 1300, currentTimestamp: 1300 },
       },
       expectedStatus: "QUEUED",
       assertion: (state) => {
@@ -213,11 +214,12 @@ describe("operationReducer - Complete Table-Driven Transitions", () => {
         operationId: "op-100",
         params: mockParams,
         preview: mockPreview,
+        requestId: "req-1",
         requestedAt: 1200,
       },
       event: {
         type: "AUTHORITY_REFUSED",
-        payload: { refusal: mockRefusal, refusedAt: 1250 },
+        payload: { requestId: "req-1", refusal: mockRefusal, refusedAt: 1250 },
       },
       expectedStatus: "REFUSED",
       assertion: (state) => {
@@ -237,6 +239,7 @@ describe("operationReducer - Complete Table-Driven Transitions", () => {
         operationId: "op-100",
         params: mockParams,
         preview: mockPreview,
+        requestId: "req-1",
         requestedAt: 1200,
       },
       event: {
@@ -260,11 +263,12 @@ describe("operationReducer - Complete Table-Driven Transitions", () => {
         operationId: "op-100",
         params: mockParams,
         preview: { ...mockPreview, expiresAt: 2000 },
+        requestId: "req-1",
         requestedAt: 1200,
       },
       event: {
         type: "AUTHORITY_GRANTED",
-        payload: { authority: mockAuthority, currentTimestamp: 2500 },
+        payload: { requestId: "req-1", authority: mockAuthority, currentTimestamp: 2500 },
       },
       expectedStatus: "PREVIEW_EXPIRED",
       assertion: (state) => {
@@ -625,7 +629,7 @@ describe("operationReducer - Invalidation on Preview Change / Expiry", () => {
 
     const nextState = operationReducer(state, {
       type: "REQUEST_AUTHORITY",
-      payload: { currentTimestamp: 2001, requestedAt: 2001 },
+      payload: { requestId: "req-1", currentTimestamp: 2001, requestedAt: 2001 },
     });
 
     expect(nextState.status).toBe("PREVIEW_EXPIRED");
@@ -648,7 +652,7 @@ describe("operationReducer - Invalidation on Preview Change / Expiry", () => {
 
     const nextState = operationReducer(state, {
       type: "REQUEST_AUTHORITY",
-      payload: { currentTimestamp: 1000 },
+      payload: { requestId: "req-1", currentTimestamp: 1000 },
     });
 
     expect(nextState.status).toBe("PREVIEW_CHANGED");
@@ -675,7 +679,7 @@ describe("operationReducer - Invalidation on Preview Change / Expiry", () => {
     // Attempt authority grant from expired state
     const attemptGrant = operationReducer(expiredState, {
       type: "AUTHORITY_GRANTED",
-      payload: { authority: mockAuthority },
+      payload: { requestId: "req-1", authority: mockAuthority },
     });
     expect(attemptGrant.status).toBe("PREVIEW_EXPIRED");
 
@@ -706,7 +710,7 @@ describe("operationReducer - Invalidation on Preview Change / Expiry", () => {
     // Attempt authority grant from changed state
     const attemptGrant = operationReducer(changedState, {
       type: "AUTHORITY_GRANTED",
-      payload: { authority: mockAuthority },
+      payload: { requestId: "req-1", authority: mockAuthority },
     });
     expect(attemptGrant.status).toBe("PREVIEW_CHANGED");
 
@@ -762,12 +766,13 @@ describe("operationReducer - Refusal vs Failure Distinction", () => {
       operationId: "op-100",
       params: mockParams,
       preview: mockPreview,
+      requestId: "req-1",
       requestedAt: 1200,
     };
 
     const refused = operationReducer(waitingState, {
       type: "AUTHORITY_REFUSED",
-      payload: { refusal: mockRefusal, refusedAt: 1250 },
+      payload: { requestId: "req-1", refusal: mockRefusal, refusedAt: 1250 },
     });
 
     expect(refused.status).toBe("REFUSED");
@@ -818,7 +823,7 @@ describe("operationReducer - Explicit Invariant: UNKNOWN_COMPLETION Strict Refus
   it("strictly refuses AUTHORITY_GRANTED or ACCEPT_OPERATION", () => {
     const grantedAttempt = operationReducer(unknownCompletionState, {
       type: "AUTHORITY_GRANTED",
-      payload: { authority: mockAuthority },
+      payload: { requestId: "req-1", authority: mockAuthority },
     });
     expect(grantedAttempt.status).toBe("UNKNOWN_COMPLETION");
 
@@ -867,7 +872,7 @@ describe("operationReducer - Immutability and Pure Reducer Discipline", () => {
 
     const next = operationReducer(initial, {
       type: "REQUEST_AUTHORITY",
-      payload: { currentTimestamp: 1000, requestedAt: 1000 },
+      payload: { requestId: "req-1", currentTimestamp: 1000, requestedAt: 1000 },
     });
 
     expect(next).not.toBe(initial);
@@ -1002,8 +1007,175 @@ describe("State Query Helpers", () => {
         operationId: "op-1",
         params: mockParams,
         preview: mockPreview,
+        requestId: "req-1",
         requestedAt: 500,
       }),
     ).toBe(true);
+  });
+});
+
+describe("operationReducer - Detached Snapshots, Timestamps and Request Binding", () => {
+  const waiting = (requestId: string): OperationState => ({
+    status: "WAITING_FOR_AUTHORITY",
+    operationId: "op-100",
+    params: mockParams,
+    preview: mockPreview,
+    requestId,
+    requestedAt: 1200,
+  });
+  const previewing: OperationState = {
+    status: "PREVIEWING",
+    operationId: "op-100",
+    params: mockParams,
+    preview: mockPreview,
+  };
+
+  it("keeps published params and preview unchanged when the producer mutates its objects", () => {
+    const params = { ...mockParams, payload: { target: "prod-cluster-01", replicas: 3 } };
+    const preview = { ...mockPreview };
+    const requested = operationReducer(INITIAL_OPERATION_STATE, {
+      type: "REQUEST_PREVIEW",
+      payload: { operationId: "op-100", params },
+    });
+    const ready = operationReducer(requested, { type: "PREVIEW_READY", payload: { preview } });
+
+    params.payload.replicas = 5;
+    preview.expiresAt = 999999;
+
+    expect(ready.status).toBe("PREVIEWING");
+    if (ready.status === "PREVIEWING") {
+      expect(ready.params.payload.replicas).toBe(3);
+      expect(ready.preview?.expiresAt).toBe(5000);
+      expect(Object.isFrozen(ready.params.payload)).toBe(true);
+    }
+    expect(Object.isFrozen(params.payload)).toBe(false);
+  });
+
+  it("detaches the authority proof, receipt, refusal and failure it is handed", () => {
+    const authority = { ...mockAuthority };
+    const queued = operationReducer(waiting("req-a"), {
+      type: "AUTHORITY_GRANTED",
+      payload: { authority, requestId: "req-a", currentTimestamp: 1300 },
+    });
+    const accepted = operationReducer(queued, { type: "ACCEPT_OPERATION" });
+    const receipt = { ...mockReceipt, details: { deploymentId: "dep-001" } };
+    const done = operationReducer(accepted, { type: "EXECUTION_SUCCEEDED", payload: { receipt } });
+    const refusal = { ...mockRefusal };
+    const refused = operationReducer(accepted, { type: "REFUSE_OPERATION", payload: { refusal } });
+    const failure = { ...mockFailure };
+    const failed = operationReducer(accepted, { type: "EXECUTION_FAILED", payload: { failure } });
+
+    authority.proofId = "changed";
+    receipt.details.deploymentId = "changed";
+    refusal.code = "changed";
+    failure.code = "changed";
+
+    expect(done.status === "EXECUTED" && done.authority.proofId).toBe("proof-42");
+    expect(done.status === "EXECUTED" && done.receipt.details?.deploymentId).toBe("dep-001");
+    expect(refused.status === "REFUSED" && refused.refusal.code).toBe("POLICY_VIOLATION");
+    expect(failed.status === "FAILED" && failed.failure.code).toBe("CONTAINER_CRASH");
+  });
+
+  it("detaches updated params on PARAMS_CHANGED", () => {
+    const updatedParams = { ...mockUpdatedParams, payload: { replicas: 5 } };
+    const changed = operationReducer(previewing, { type: "PARAMS_CHANGED", payload: { updatedParams } });
+
+    updatedParams.payload.replicas = 9;
+
+    expect(changed.status === "PREVIEW_CHANGED" && changed.updatedParams.payload.replicas).toBe(5);
+  });
+
+  it.each([
+    ["no timestamp", { requestId: "req-a" }],
+    ["a timestamp that is not a number", { requestId: "req-a", currentTimestamp: Number.NaN }],
+    ["no request id", { currentTimestamp: 1000 }],
+    ["a blank request id", { requestId: "  ", currentTimestamp: 1000 }],
+  ])("ignores REQUEST_AUTHORITY with %s", (_label, payload) => {
+    const event = { type: "REQUEST_AUTHORITY", payload } as unknown as OperationEvent;
+
+    expect(operationReducer(previewing, event)).toBe(previewing);
+  });
+
+  it("expires a preview from requestedAt or queuedAt when that is the only timestamp", () => {
+    const requested = operationReducer(previewing, {
+      type: "REQUEST_AUTHORITY",
+      payload: { requestId: "req-a", requestedAt: 6000 },
+    });
+    const granted = operationReducer(waiting("req-a"), {
+      type: "AUTHORITY_GRANTED",
+      payload: { authority: mockAuthority, requestId: "req-a", queuedAt: 6100 },
+    });
+
+    expect(requested.status).toBe("PREVIEW_EXPIRED");
+    expect(granted.status).toBe("PREVIEW_EXPIRED");
+  });
+
+  it("uses the later of two timestamps for the expiry check", () => {
+    const requested = operationReducer(previewing, {
+      type: "REQUEST_AUTHORITY",
+      payload: { requestId: "req-a", currentTimestamp: 4000, requestedAt: 6000 },
+    });
+
+    expect(requested.status).toBe("PREVIEW_EXPIRED");
+  });
+
+  it("ignores AUTHORITY_GRANTED that carries no timestamp", () => {
+    const state = waiting("req-a");
+    const event = {
+      type: "AUTHORITY_GRANTED",
+      payload: { authority: mockAuthority, requestId: "req-a" },
+    } as unknown as OperationEvent;
+
+    expect(operationReducer(state, event)).toBe(state);
+  });
+
+  it("never lets the answer to an invalidated request move a later wait forward", () => {
+    const state = waiting("req-b");
+
+    const lateGrant = operationReducer(state, {
+      type: "AUTHORITY_GRANTED",
+      payload: { authority: mockAuthority, requestId: "req-a", currentTimestamp: 1300 },
+    });
+    const lateRefusal = operationReducer(state, {
+      type: "AUTHORITY_REFUSED",
+      payload: { refusal: mockRefusal, requestId: "req-a" },
+    });
+
+    expect(lateGrant).toBe(state);
+    expect(lateRefusal).toBe(state);
+  });
+
+  it("records the request id while waiting", () => {
+    const next = operationReducer(previewing, {
+      type: "REQUEST_AUTHORITY",
+      payload: { requestId: "req-a", currentTimestamp: 1000 },
+    });
+
+    expect(next.status === "WAITING_FOR_AUTHORITY" && next.requestId).toBe("req-a");
+  });
+
+  it("does not offer an authority request for a preview of other parameters", () => {
+    expect(canRequestAuthority({ ...previewing, preview: { ...mockPreview, paramHash: "other" } } as OperationState)).toBe(false);
+  });
+
+  it("keeps the execution time unknown after a disconnect unless the receipt event carries it", () => {
+    const unknown: OperationState = {
+      status: "UNKNOWN_COMPLETION",
+      operationId: "op-100",
+      params: mockParams,
+      preview: mockPreview,
+      authority: mockAuthority,
+      unknownCompletion: { reason: "drop", disconnectedAt: 1800, lastKnownStage: "ACCEPTED" },
+      lastAttemptedAt: 1800,
+    };
+
+    const bare = operationReducer(unknown, { type: "ATTACH_RECEIPT", payload: { receipt: mockReceipt, attachedAt: 2500 } });
+    const timed = operationReducer(unknown, {
+      type: "ATTACH_RECEIPT",
+      payload: { receipt: mockReceipt, attachedAt: 2500, executedAt: 2000 },
+    });
+
+    expect(bare.status === "LATE_VERIFIED_RECEIPT" && bare.executedAt).toBeUndefined();
+    expect(timed.status === "LATE_VERIFIED_RECEIPT" && timed.executedAt).toBe(2000);
   });
 });
