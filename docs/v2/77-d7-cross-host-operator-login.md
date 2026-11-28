@@ -90,13 +90,22 @@ rotated by login. Kept only as N wraps, one per credential, each AEAD with AAD b
 credentials and unwraps only against a fresh assertion. No unwrapped DEK is on disk or in any
 config. `[P]`
 
-**3.4 PRF wrapping, with a per-machine fallback.** Preferred: the WebAuthn PRF extension returns
-a stable 32-byte secret per credential, and the KEK is derived with a salt bound to the
-challenge, so the KEK is never stored. Fallback where PRF is unsupported: a per-machine key in
-the OS keystore (Keychain item, DPAPI blob, Secret Service entry). It resists file copy and
+**3.4 PRF wrapping, with a per-machine fallback.** Preferred: the WebAuthn PRF extension is
+evaluated over a **stable per-credential input**, fixed at enrolment and stored beside the wrap
+(a domain-separated value over `user_id`, `credential_id` and `wrap_version`). The same input
+yields the same secret at every ceremony, so the KEK derived from it unwraps what it wrapped and
+is never stored. Freshness is a separate check: the assertion signs the server's new challenge,
+which is never an input to the wrap. `[P]` Fallback where PRF is unsupported: a per-machine key
+in the OS keystore (Keychain item, DPAPI blob, Secret Service entry). It resists file copy and
 backup extraction, not a same-user process (Section 9), so `kek_source = prf | os-keystore` is
 recorded per wrap and weak wraps stay auditable. `[P]` PRF availability on the operator's real
 browsers and authenticators is unverified. `[U]`
+
+**3.5 Recovery must survive the loss of a host.** An `os-keystore` wrap dies with its machine, so
+it never counts as a recovery path, whichever authenticator it belongs to. The roaming credential
+is accepted as the recovery credential only if it supports PRF; one without PRF is refused for
+that role, and the operator must then hold the sealed recovery code (Section 5, step 7) before a
+DEK is created. `[P]`
 
 ## 4. The relying-party-id problem
 
@@ -107,11 +116,14 @@ the raw IP"), so today's addresses cannot carry a credential at all. `[Rsem]` `[
 
 **4.2 One stable shared name.** All hosts must serve one stable DNS name the browser can reach
 on every host (hosts file, split-horizon DNS, or mDNS -- the resolution choice is an operator
-decision). `[P]` The enrolment origin is fixed once: scheme + shared name + port. Port is not
-part of the RP ID check, so `8443` / `8002` / `8001` can all serve one RP ID; only the host must
-match. `[P]` Every leaf must then carry the shared name as a **DNS SAN** beside the IP SAN the
-peer mesh requires; hostname binding already fails this way in practice ("certificate is not
-valid for the previous Mac host"). `[P]` `[Rmem]`
+decision). `[P]` The port is not part of the RP ID, but it **is** part of the origin, and an
+assertion is verified against exact origins. The registry therefore holds an explicit allowlist
+of `https` origins (scheme + shared name + port). It starts with one canonical entry, the TLS
+front end on `8443`; any other port is offered the ceremony only after the operator adds its
+exact origin. A plain-HTTP origin, a wildcard and an unlisted port are refused. `[P]` Every leaf
+must then carry the shared name as a **DNS SAN** beside the IP SAN the peer mesh requires;
+hostname binding already fails this way in practice ("certificate is not valid for the previous
+Mac host"). `[P]` `[Rmem]`
 
 **4.3 What that means for the pinned CA.** Still one CA, one pin, one custody host; the pinning
 discipline does not change. `[P]` But CA authority grows: it can now mint a leaf asserting the
@@ -131,7 +143,7 @@ valid leaf will mean "this transport reached an authorised host", nothing more. 
 | 3 | Browser calls `navigator.credentials.create` with `rpId` = shared name, user verification required, PRF requested. `[P]` | `rpId` is the one shared name (Section 4) |
 | 4 | Perpetua-Tools verifies the attestation, refuses duplicate credential ids, stores public key, `aaguid`, transports, `prf_supported`. `[P]` | Registry `revision` bumps |
 | 5 | The first credential generates the DEK; later ones need a second assertion from an existing credential to unwrap and re-wrap it. `[P]` | No usable credential means refusal, never a guess |
-| 6 | Revoke one credential: set `revoked_at`, delete its wrap, bump `revision`. The DEK is untouched, so siblings keep working. Revoking the user disables every credential and the key provider returns nothing. `[P]` | Immediate, checked at assertion time -- unlike leaf revocation, which has no CRL/OCSP path today `[Rsem]` |
+| 6 | Revoke one credential: set `revoked_at`, delete its wrap, bump `revision`; siblings keep working. If that wrap is the last way to unwrap the DEK (no other wrap and no recovery code), the revoke is refused until a recovery wrap exists, or the operator confirms it as DEK loss in so many words. Revoking the user disables every credential and the key provider returns nothing; the wraps are kept unless DEK loss is confirmed. `[P]` | Immediate, checked at assertion time -- unlike leaf revocation, which has no CRL/OCSP path today `[Rsem]` |
 | 7 | Total credential loss: a sealed one-time recovery code over a memory-hard KDF, or accepted DEK loss (Section 12). Each step writes an audit row and one GossipBus `identity.enrolment` event. `[P]` | A missing receipt is `unknown`, never permission to retry |
 
 ## 6. Interaction with the session key store
@@ -154,13 +166,21 @@ valid leaf will mean "this transport reached an authorised host", nothing more. 
 - Proposed: Perpetua-Tools mints an arming challenge bound to the exact preview -- a canonical
   JSON digest over provider, seat, mode, model, projected amount, budget window and expiry --
   plus a nonce, a short TTL, and single-use state. `[P]`
-- Only the browser relays the assertion. The PRF eval salt is derived from
-  `challenge_id || preview_digest`, so one ceremony proves presence and releases the DEK wrap,
-  and the PRF output is useless for any other preview. `[P]`
-- Perpetua-Tools verifies signature, user-verification flag, RP ID, origin, TTL, single use
-  and digest equality, then stores the arming record `preflight()` consumes. Absent, expired,
-  consumed, or preview-changed challenges all refuse, and a consumed challenge is never
-  licence to mint a replacement automatically. `[P]`
+- Only the browser relays the assertion. The signed challenge carries `challenge_id` and
+  `preview_digest`, which is what binds the proof to one preview. A ceremony that must also
+  release the DEK evaluates PRF over the stable per-credential input of Section 3.4; that output
+  is the same for every preview, so it authorises nothing and is never accepted as a proof. `[P]`
+- The verifier checks signature, user-verification flag, RP ID, exact origin, TTL, single use
+  and digest equality, then stores the arming record. Absent, expired, consumed, or
+  preview-changed challenges all refuse, and a consumed challenge is never licence to mint a
+  replacement automatically. `[P]`
+- **Trust boundary of the arming record.** It lives with the verifier, under a separate operating
+  system account or on a separate host, in storage that no agent process can write. `preflight()`
+  does not read a file for it: it asks the verifier to consume the arm, and the verifier checks
+  the verification result, the bound challenge, the preview digest, the expiry and the unused
+  state in one atomic step at that moment. A record found anywhere else, including any file the
+  operator account can write, is ignored. Where no such boundary exists, spend is not armed this
+  way and `preflight()` keeps refusing. `[P]`
 - Presence is the WebAuthn user-verification gesture, not a long press: hold-to-confirm is not
   identity. `[P]` This matches the framing already stated: "No irreversible action without a
   server-issued, time-limited approval that binds the reviewed preview to the launch", and
@@ -182,6 +202,9 @@ valid leaf will mean "this transport reached an authorised host", nothing more. 
 
 ## 9. Threat model: a same-user local agent
 
+- A same-user agent can write any file the operator account owns, so it could forge an arming
+  record kept there, as it can the attestation file of Section 2.5. The boundary of Section 7 is
+  the defence: forged records are never consulted. `[P]`
 - Private keys are non-exportable, so an agent can only ask a browser to use them, and user
   verification needs the operator; PRF wraps derive the KEK per assertion and store nothing. `[P]`
 - OS-keystore wraps are the soft spot: DPAPI is per-user (so a same-user process can decrypt)
@@ -200,15 +223,19 @@ valid leaf will mean "this transport reached an authorised host", nothing more. 
 - Grandfathered, never forced: bearer stays registered and last in priority, exactly as doc 49
   specifies. `[R49]`
 - M-D7-0 is today (machine identity only). M-D7-1 is opt-in: user record, credentials, and
-  `KeyProvider`, while users with no credentials keep the bearer path and the legacy provider
-  stays enabled wherever the old token exists -- zero change for existing installs. `[P]`
+  `KeyProvider`, while users with no credentials keep the bearer path unchanged: neither the
+  mesh nor portal access depends on the key store. The legacy **key provider** is different: the
+  old token alone never enables it. It answers only where the operator has set the explicit flag
+  of Section 6; an existing install without the flag gets a refusal that names it, and no upgrade
+  step sets it. `[P]`
 - M-D7-2 covers new surfaces only: the presence path is required for new installs and new
   sensitive actions, while existing installs keep the old path with a warning row. M-D7-3 is an
   operator decision per action, with no global cutover date and no forced re-enrolment. `[P]`
 - Never, at any stage: rotate the shared token as a side effect, require the presence path on the
   peer mesh, or move the CA key off its custody host. `[R49]` `[Rsem]` `[P]`
-- Rollback: deleting credentials never deletes the DEK; a user with zero credentials falls back to
-  legacy only if the legacy key is present, otherwise refuses. `[P]`
+- Rollback: removing credentials never silently destroys the DEK, because the last wrap goes only
+  by confirmed DEK loss (Section 5, step 6). A user with zero credentials falls back to legacy
+  only if the legacy key is present and the explicit flag is set, otherwise refuses. `[P]`
 
 ## 11. Test plan
 
@@ -220,9 +247,14 @@ Each test file lands with the source file it pins; no library version is pinned 
   wrong origin, IP-literal origin, sign-count regression, malformed key.
 - Wraps: AAD mismatch across `user_id` / `credential_id` / `wrap_version`, tampered ciphertext,
   substituted wrap from another user, and a PRF-less authenticator that must not silently take
-  the PRF path.
+  the PRF path. Two ceremonies with different challenges unwrap the same DEK; a PRF-less
+  credential is refused as the recovery credential; revoking the last wrap is refused without
+  recovery or a confirmed DEK loss.
+- Arming boundary: a record forged by a same-user process is ignored; consumption re-checks the
+  result, challenge, digest, expiry and single use; no boundary means refusal.
 - Cross-host and CA: the shared name accepted on two hosts, a different host name refused, a leaf
-  without the DNS SAN refused, an off-roster SAN refused at sign time, pin mismatch still refused.
+  without the DNS SAN refused, an off-roster SAN refused at sign time, pin mismatch still refused,
+  and an origin on an unlisted port or over plain HTTP refused.
 - `KeyProvider`: new install returns `None`, legacy mode needs token and flag, no implicit
   default, and every consumer refuses on `None`.
 - Spend arming and migration: a preview edit or expiry invalidates, a second use refuses, success
@@ -236,8 +268,9 @@ Each test file lands with the source file it pins; no library version is pinned 
 3. Is one roaming key enough, or is a second held off-site? `[P]`
 4. All authenticators lost: sealed recovery code, or accepted DEK loss and re-enrolment? `[P]`
 5. Attestation policy: accept "none", or require vendor attestation for the roaming key? `[P]`
-6. Where does the verifier run -- same host, separate account, separate process? Doc 71's Level 1
-   gate requires an isolated signer and a seed-free server. `[R71]`
+6. Where does the verifier run -- a separate account on the same host, or a separate host? The
+   answer names the arming record's boundary (Section 7); the operator's own account does not
+   qualify. Doc 71's Level 1 gate requires an isolated signer and a seed-free server. `[R71]`
 7. Which actions become presence-required first: spend arming only, or Class-3/4 from doc 70's
    portal table? `[R70]`
 8. Is the browser the only relay, or is a headless-host fallback required? Doc 51 leaves "single
