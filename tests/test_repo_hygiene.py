@@ -963,6 +963,10 @@ def test_scan_tracked_secrets_blocks_real_looking_phone_numbers(tmp_path):
         "channel_joined.md": "whatsapp:+" + "447700" + " " + "900123",
         "paren.md": "Call +" + "44(7700)" + " " + "900123",
         "channel_paren.md": "whatsapp:+" + "44(7700)" + " " + "900123",
+        # A number stays a number when more digits follow it on the line.
+        "listed.md": "tel:" + digits + " " + digits,
+        "trailing.md": "+" + digits + " 2026",
+        "double.md": "Call +" + "44" + "  (7700)  " + "900123",
     }
     allowed = {
         "env.json": '{"allowFrom": ["${env:OPENCLAW_OWNER_ID}"]}',
