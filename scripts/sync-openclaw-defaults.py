@@ -36,8 +36,11 @@ def _resolver():
 
 
 def _payload(text: str) -> str:
-    obj = json.loads(text)
-    obj.pop("_vendor", None)
+    try:
+        obj = json.loads(text)
+        obj.pop("_vendor", None)
+    except (ValueError, TypeError, AttributeError):
+        return text  # a damaged copy is shown as it is
     return json.dumps(obj, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
@@ -83,9 +86,13 @@ def main(argv: list[str] | None = None) -> int:
         print("cannot sync: Perpetua-Tools is not reachable, so there is nothing to compare with")
         return 2
     live_json, live_module = live
-    module = resolver._import(live_module, "perpetua_tools_openclaw_defaults_sync")
-    data = module.load(live_json)
-    problems = module.validate(data)
+    try:
+        module = resolver._import(live_module, "perpetua_tools_openclaw_defaults_sync")
+        data = module.load(live_json)
+        problems = module.validate(data)
+    except resolver.LIVE_ERRORS as exc:
+        print("cannot sync: the live Perpetua-Tools defaults cannot be read (%s)" % type(exc).__name__)
+        return 2
     if problems:
         print("refusing: the live Perpetua-Tools defaults are invalid:\n  " + "\n  ".join(problems))
         return 2
@@ -94,10 +101,11 @@ def main(argv: list[str] | None = None) -> int:
     fingerprint = module.fingerprint(data)
 
     old_json_path, old_module_path = vendored_dir / resolver.JSON_NAME, vendored_dir / resolver.MODULE_NAME
-    old_json = old_json_path.read_text(encoding="utf-8") if old_json_path.is_file() else ""
-    old_module = old_module_path.read_text(encoding="utf-8") if old_module_path.is_file() else ""
+    old_json = old_json_path.read_text(encoding="utf-8", errors="replace") if old_json_path.is_file() else ""
+    old_module = old_module_path.read_text(encoding="utf-8", errors="replace") if old_module_path.is_file() else ""
     in_sync = False
-    if old_json and old_module == module_text:
+    # A copy the resolver would reject is never "in sync", whatever its stamp claims.
+    if old_json and old_module == module_text and not resolver._gate_vendored(vendored_dir)[3]:
         try:
             stamp = json.loads(old_json)["_vendor"]
             in_sync = stamp.get("source_sha256") == fingerprint and stamp.get("module_sha256") == hashlib.sha256(module_text.encode("utf-8")).hexdigest()

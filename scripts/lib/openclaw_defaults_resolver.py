@@ -91,17 +91,30 @@ def _live(pt_root: Path | None) -> tuple[Path, Path] | None:
     return (json_path, module_path) if json_path.is_file() and module_path.is_file() else None
 
 
+#: What a broken live checkout can raise while it is imported, read or validated.
+LIVE_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError, SyntaxError)
+
+
+def _read_live(live: tuple[Path, Path]) -> tuple[ModuleType, dict[str, Any], list[str]]:
+    """The live module, its data and its own validation problems. Raises one of ``LIVE_ERRORS``."""
+    module = _import(live[1], "perpetua_tools_openclaw_defaults_live")
+    data = module.load(live[0])
+    return module, data, module.validate(data)
+
+
 def _gate_vendored(vendored_dir: Path) -> tuple[str | None, str | None, dict[str, Any] | None, str]:
     """Verify the vendored files WITHOUT importing the module. Returns (module_text, json_text, data, problem)."""
     json_path, module_path = vendored_dir / JSON_NAME, vendored_dir / MODULE_NAME
     if not json_path.is_file() or not module_path.is_file():
         return None, None, None, "no vendored copy"
-    json_text = json_path.read_text(encoding="utf-8")
-    module_text = module_path.read_text(encoding="utf-8")
     try:
+        json_text = json_path.read_text(encoding="utf-8")
+        module_text = module_path.read_text(encoding="utf-8")
         data = json.loads(json_text)
         stamp = data["_vendor"]
-    except (ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, None, None, "the vendored copy has no readable stamp"
+    if not isinstance(stamp, dict):
         return None, None, None, "the vendored copy has no readable stamp"
     if canonical_fingerprint(data) != stamp.get("source_sha256"):
         return None, None, None, "the vendored OpenClaw defaults were edited by hand (fingerprint mismatch)"
@@ -127,9 +140,10 @@ def resolve(
 
     live = _live(pt_root)
     if live is not None:
-        module = _import(live[1], "perpetua_tools_openclaw_defaults_live")
-        data = module.load(live[0])
-        problems = module.validate(data)
+        try:
+            module, data, problems = _read_live(live)
+        except LIVE_ERRORS as exc:
+            problems = ["unreadable: %s" % type(exc).__name__]
         if not problems:
             if vendored_ok:
                 verdict = module.verify_vendored(gate[1], live_fingerprint=module.fingerprint(data), now=now, module_source=gate[0])

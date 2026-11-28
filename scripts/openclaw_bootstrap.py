@@ -253,7 +253,9 @@ async def _bootstrap_inline(force: bool = False, write: bool = False) -> bool:
         print(f"[openclaw] ✓ Found gateway at {existing_url} — commandeering")
         os.environ["OPENCLAW_GATEWAY_URL"] = existing_url
         if not config_file.exists() or force:
-            _write_openclaw_config(config_dir, config_file, write=write)
+            if not _write_openclaw_config(config_dir, config_file, write=write) and write:
+                print("[openclaw] ✗ the requested openclaw.json was not written")
+                return False
         _ensure_agent_workspaces(config_dir)
         _ensure_autoresearch()
         return True
@@ -275,7 +277,9 @@ async def _bootstrap_inline(force: bool = False, write: bool = False) -> bool:
             return False
 
     if not config_file.exists() or force:
-        _write_openclaw_config(config_dir, config_file, write=write)
+        if not _write_openclaw_config(config_dir, config_file, write=write) and write:
+            print("[openclaw] ✗ the requested openclaw.json was not written, so the gateway is not started")
+            return False
     if not config_file.exists():
         print("[openclaw] ✗ there is no openclaw.json, so the gateway is not started")
         return False

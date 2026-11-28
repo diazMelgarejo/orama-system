@@ -55,7 +55,10 @@ def _vendored_copy(tmp: Path) -> Path:
 
 
 def test_the_shipped_vendored_bundle_verifies_cleanly() -> None:
-    r = res.resolve(pt_root=ABSENT_PT, vendored_dir=VENDORED, now=datetime.now(timezone.utc))
+    # A fixed distance from the copy date: the age warning has its own test and must not expire this one.
+    stamp = json.loads((VENDORED / "openclaw-defaults.json").read_text(encoding="utf-8"))["_vendor"]
+    r = res.resolve(pt_root=ABSENT_PT, vendored_dir=VENDORED,
+                    now=datetime.fromisoformat(stamp["vendored_at"]) + timedelta(days=1))
     assert r.source == "vendored" and r.warnings == ()
     assert r.module.chain_for(r.data)[0] == W_AND_B
 
@@ -163,3 +166,45 @@ def test_start_sh_reports_the_copy_status_but_never_runs_the_sync() -> None:
     assert "openclaw_defaults_resolver.py" in start and "--status" in start
     assert "sync-openclaw-defaults" not in start, "the sync needs a human; start-up may only report"
     assert subprocess.run(["/bin/bash", "-n", str(ROOT / "start.sh")], capture_output=True).returncode == 0
+
+
+def _break_stamp(folder: Path, stamp) -> Path:
+    path = folder / "openclaw-defaults.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["_vendor"] = stamp
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return folder
+
+
+@pytest.mark.parametrize("stamp", [None, "text", ["list"], 7])
+def test_a_malformed_stamp_does_not_block_valid_live_defaults(tmp_path: Path, stamp) -> None:
+    vendored = _break_stamp(_vendored_copy(tmp_path), stamp)
+
+    r = res.resolve(pt_root=_fake_pt(tmp_path / "pt"), vendored_dir=vendored)
+
+    assert r.source == "live" and any("do not use it" in w for w in r.warnings), r.warnings
+    with pytest.raises(res.DefaultsUnavailable):
+        res.resolve(pt_root=ABSENT_PT, vendored_dir=vendored)
+
+
+@pytest.mark.parametrize("content", [b"{not json", b"\xff\xfe not text", b"[]"])
+def test_live_defaults_that_cannot_be_read_fall_back_to_the_vendored_copy(tmp_path: Path, content: bytes) -> None:
+    pt = _fake_pt(tmp_path / "pt")
+    (pt / "config/openclaw-defaults.json").write_bytes(content)
+
+    r = res.resolve(pt_root=pt, vendored_dir=_vendored_copy(tmp_path))
+
+    assert r.source == "vendored" and any("live Perpetua-Tools defaults" in w for w in r.warnings), r.warnings
+
+
+def test_unreadable_live_defaults_with_no_copy_fail_closed_without_a_traceback(tmp_path: Path) -> None:
+    pt = _fake_pt(tmp_path / "pt")
+    (pt / "config/openclaw-defaults.json").write_text("{not json", encoding="utf-8")
+    absent = tmp_path / "none"
+
+    done = subprocess.run(
+        [sys.executable, "-I", str(RESOLVER), "--status", "--pt-root", str(pt), "--vendored-dir", str(absent)],
+        capture_output=True, text=True, timeout=30,
+    )
+
+    assert done.returncode == 2 and "FAIL CLOSED" in done.stdout and "Traceback" not in done.stderr

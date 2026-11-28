@@ -13,6 +13,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SYNC = ROOT / "scripts/sync-openclaw-defaults.py"
 VENDORED = ROOT / "config/vendored/openclaw-defaults"
@@ -132,3 +134,30 @@ def test_the_sync_script_has_no_yes_flag_and_no_force_flag() -> None:
     text = SYNC.read_text(encoding="utf-8")
     assert not re.search(r"--yes|--force|--assume|--non-interactive|AUTO_CONFIRM", text)
     assert "isatty" in text
+
+
+@pytest.mark.parametrize("damage", ["edit", "unreadable"])
+def test_a_damaged_copy_is_never_reported_in_sync(tmp_path: Path, damage: str) -> None:
+    pt, vend = _fake_pt(tmp_path / "pt"), _vendored(tmp_path)
+    assert _run("--check", "--pt-root", str(pt), "--vendored-dir", str(vend)).returncode == 0
+    path = vend / "openclaw-defaults.json"
+    if damage == "edit":
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["updated"] = "1999-01-01"
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    else:
+        path.write_text("{not json", encoding="utf-8")
+
+    done = _run("--check", "--pt-root", str(pt), "--vendored-dir", str(vend))
+
+    assert done.returncode == 1 and "differ" in done.stdout and "Traceback" not in done.stderr
+    assert _run("--apply", "--pt-root", str(pt), "--vendored-dir", str(vend)).returncode == 3, "repair needs a person"
+
+
+def test_unreadable_live_defaults_cannot_be_compared(tmp_path: Path) -> None:
+    pt, vend = _fake_pt(tmp_path / "pt"), _vendored(tmp_path)
+    (pt / "config/openclaw-defaults.json").write_text("{not json", encoding="utf-8")
+
+    done = _run("--check", "--pt-root", str(pt), "--vendored-dir", str(vend))
+
+    assert done.returncode == 2 and "cannot sync" in done.stdout and "Traceback" not in done.stderr
