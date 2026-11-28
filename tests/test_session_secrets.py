@@ -377,17 +377,22 @@ def test_a_writer_that_arrives_between_check_and_publish_keeps_its_file(tmp_path
 
     assert (path.name, kind) == (".env.sess1234abcd", "session-env")
     assert env.read_text(encoding="utf-8") == "CONCURRENT_KEY=super-secret\n"
-    assert sorted(p.name for p in tmp_path.glob(".env*")) == [".env", ".env.sess1234abcd"]
+    kept = [p for p in tmp_path.glob(".env.previous-*")]
+    assert sorted(p.name for p in tmp_path.glob(".env*") if p not in kept) == [".env", ".env.sess1234abcd"]
+    # a file that was set aside and could not be put back is kept, never deleted
+    assert len(kept) == (1 if step == "link" else 0)
 
 
-def test_an_empty_env_is_still_replaced_and_nothing_is_left_behind(tmp_path):
+def test_an_empty_env_is_still_replaced_and_the_old_file_is_kept(tmp_path):
     env, store = _race_store(tmp_path)
 
     path, kind = store.save(env, None)
 
     assert (path, kind) == (env, "env") and "WANDB_API_KEY=" in env.read_text(encoding="utf-8")
     assert _mode(env) == 0o600
-    assert [p.name for p in tmp_path.glob(".env*")] == [".env"]
+    [kept] = tmp_path.glob(".env.previous-*")
+    assert kept.read_text(encoding="utf-8") == "# empty\n"
+    assert len(list(tmp_path.glob(".env*"))) == 2
 
 
 def test_a_filesystem_without_hard_links_still_publishes(tmp_path, monkeypatch):
@@ -466,3 +471,15 @@ def test_a_value_no_reader_could_decode_is_refused_without_echoing_it(tmp_path, 
 
     assert "TOKEN_X" in str(err.value) and value.strip() not in str(err.value)
     assert not list(tmp_path.glob(".env*"))
+
+
+def test_a_write_through_a_handle_opened_before_the_save_is_not_lost(tmp_path):
+    env, store = _race_store(tmp_path)
+    with open(env, "a", encoding="utf-8") as earlier:
+        _, kind = store.save(env, None)
+        earlier.write("LATE_KEY=written-after-the-save\n")
+
+    assert kind == "env"
+    [kept] = tmp_path.glob(".env.previous-*")
+    assert "LATE_KEY=written-after-the-save" in kept.read_text(encoding="utf-8")
+    assert "WANDB_API_KEY=" in env.read_text(encoding="utf-8")

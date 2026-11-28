@@ -200,7 +200,8 @@ export function KeyEntryForm() {
           ))}
           <p className="mt-1">
             A .env that has a filled value is never overwritten; the keys go to .env.&lt;session&gt; instead. A .env with
-            only blank lines, comments or empty entries is replaced. A new session file is refused if it already exists.
+            only blank lines, comments or empty entries is replaced, and the old file is kept beside it. A new session file is
+            refused if it already exists.
           </p>
         </div>
       </form>

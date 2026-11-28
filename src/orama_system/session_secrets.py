@@ -9,7 +9,7 @@ Keys typed into the portal never go back to the page, the logs or a repository:
 * the page can learn only which names are set (``status``), never a value;
 * ``save`` is the one deliberate plain-text export: ``.env`` only when it is missing or has no filled value, following
   ``.env.example``; if ``.env`` is already populated the only target is ``.env.<session-id>``; an existing file is
-  never overwritten;
+  never overwritten, and an empty ``.env`` that is replaced is kept beside it as ``.env.previous-<random>``;
 * ``purge`` removes the session file.
 
 Key source. Development mode uses the control-plane token (``ControlPlaneKeyProvider``): the key is derived from the
@@ -194,27 +194,25 @@ def _publish_env(target: Path, staged: Path) -> bool:
     """Put ``staged`` at ``target`` only if ``target`` holds no filled value; False means another's file stands.
 
     The existing file is first renamed aside, so what is judged is exactly what gets replaced, and the new file is
-    then created exclusively: a file that appears in between wins. A set-aside file that holds anything is put back,
-    or kept under its claim name if the target is taken. (A process that already holds the old file open and writes
-    to it later is outside what a rename can protect.)
+    then created exclusively: a file that appears in between wins. The set-aside file is never deleted with anything
+    in it unaccounted for: a process that opened it earlier may still write to it, so it stays beside the target as
+    ``<name>.previous-<random>``. Its extra name is removed only when it is put back as the very same file.
     """
-    claimed: Path | None = target.with_name("%s.claim-%s" % (target.name, secrets.token_hex(6)))
+    aside: Path | None = target.with_name("%s.previous-%s" % (target.name, secrets.token_hex(6)))
     try:
-        os.rename(target, claimed)
+        os.rename(target, aside)
     except FileNotFoundError:
-        claimed = None
+        aside = None
     except OSError:
         return False
     published = False
     try:
-        if claimed is None or not _holds_content(claimed):
+        if aside is None or not _holds_content(aside):
             published = _link_exclusively(staged, target)
         return published
     finally:
-        if claimed is not None:
-            restored = not published and _link_exclusively(claimed, target)
-            if restored or not _holds_content(claimed):
-                claimed.unlink(missing_ok=True)
+        if aside is not None and not published and _link_exclusively(aside, target) and os.path.samefile(aside, target):
+            aside.unlink()
 
 
 class SessionSecrets:
