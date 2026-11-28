@@ -33,9 +33,9 @@ RETRY_WAIT_S = 30
 WS_FAIL_BEFORE_SSE = 2
 DEFAULT_PEER_TLS_PORT = 8443
 # The certificate trust rules the peer scripts already use: one implementation, loaded from where it lives.
-_PEER_TLS_SOURCE = (
-    Path(__file__).resolve().parents[2] / "bin" / "orama-system" / "skills" / "hermes-harness" / "scripts" / "peer_tls.py"
-)
+_PEER_SKILLS = Path("bin") / "orama-system" / "skills"
+# The harness folder, then its link names: a wheel build follows the links and may store the files under one of them.
+_PEER_HARNESS_NAMES = ("hermes-harness", "hermes-agent", "pt-orama-harness-integration")
 
 
 def local_platform() -> str:
@@ -139,10 +139,21 @@ def peer_portal_target(identity: TransportIdentity, plain_port: int) -> tuple[Tr
     return replace(identity, scheme="https"), _secure_peer_port(plain_port)
 
 
+def _peer_tls_source(module_file: Path | str = __file__) -> Path:
+    """Find the certificate helper: beside ``src`` in a checkout, beside the package in an installed wheel."""
+    here = Path(module_file).resolve()
+    for base in (here.parents[2], here.parents[1]):
+        for harness in _PEER_HARNESS_NAMES:
+            candidate = base / _PEER_SKILLS / harness / "scripts" / "peer_tls.py"
+            if candidate.is_file():
+                return candidate
+    raise ModelEndpointPolicyError("peer certificate helper is unavailable")
+
+
 @lru_cache(maxsize=1)
 def _peer_trust() -> ModuleType:
     """Load the shared peer certificate helper (operator CA file or pinned fingerprints)."""
-    spec = importlib.util.spec_from_file_location("orama_peer_tls", _PEER_TLS_SOURCE)
+    spec = importlib.util.spec_from_file_location("orama_peer_tls", _peer_tls_source())
     if spec is None or spec.loader is None:
         raise ModelEndpointPolicyError("peer certificate helper is unavailable")
     module = importlib.util.module_from_spec(spec)

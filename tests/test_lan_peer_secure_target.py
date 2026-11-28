@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 import peer_tls_fixtures as fx
+from orama_system import lan_peer_channel
 from utils.endpoint_policy_core import TransportIdentity
 from utils.model_endpoint_url import ModelEndpointPolicyError
 
@@ -236,3 +237,29 @@ def test_every_portal_peer_url_goes_through_the_secure_target() -> None:
     source = (ROOT / "src/orama_system/portal_server.py").read_text(encoding="utf-8")
 
     assert "build_peer_transport_url(" not in source
+
+
+# ------------------------------------------------------------------ the helper in every installed layout
+
+
+@pytest.mark.parametrize("harness", ["hermes-harness", "hermes-agent", "pt-orama-harness-integration"])
+@pytest.mark.parametrize("module_at", ["src/orama_system/lan_peer_channel.py", "orama_system/lan_peer_channel.py"])
+def test_the_certificate_helper_is_found_in_a_checkout_and_in_an_installed_wheel(
+        tmp_path: Path, module_at: str, harness: str) -> None:
+    helper = tmp_path / "bin/orama-system/skills" / harness / "scripts/peer_tls.py"
+    helper.parent.mkdir(parents=True)
+    helper.write_text("# helper\n", encoding="utf-8")
+
+    assert lan_peer_channel._peer_tls_source(tmp_path / module_at) == helper.resolve()
+
+
+def test_a_missing_certificate_helper_refuses_instead_of_dialling_plain(monkeypatch, tmp_path: Path) -> None:
+    real = lan_peer_channel._peer_tls_source
+    monkeypatch.setenv("PEER_PORTAL_TLS_ENABLED", "1")
+    monkeypatch.setattr(lan_peer_channel, "_peer_tls_source", lambda: real(tmp_path / "orama_system/missing.py"))
+    lan_peer_channel._peer_trust.cache_clear()
+    try:
+        with pytest.raises(ModelEndpointPolicyError, match="certificate helper is unavailable"):
+            lan_peer_channel.peer_http_target(PEER, PLAIN_PORT, "/api/peer-file")
+    finally:
+        lan_peer_channel._peer_trust.cache_clear()
