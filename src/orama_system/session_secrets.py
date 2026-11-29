@@ -39,7 +39,8 @@ KEY_LENGTH = 32
 MAGIC = b"OSS1"
 NONCE_LENGTH = 12
 _KDF_INFO = b"orama-session-secrets-v1"
-_FORBIDDEN_VALUE_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+# C0 controls, DEL, and Unicode line/paragraph separators a .env line split would treat as breaks.
+_FORBIDDEN_VALUE_CHARS = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
 _ASSIGNMENT = re.compile(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)")
 
 
@@ -126,7 +127,12 @@ def _quote(name: str, value: str) -> str:
     quote = "'" if "'" not in value else '"'
     # Inside double quotes a shell expands "$", runs backticks and reads backslashes; python-dotenv decodes them too.
     unsafe = ('"', "\\", "$", "`") if quote == '"' else ("\\\\",)
-    if "${" in value or value != value.strip() or any(text in value for text in unsafe):
+    if (
+        _FORBIDDEN_VALUE_CHARS.search(value)
+        or "${" in value
+        or value != value.strip()
+        or any(text in value for text in unsafe)
+    ):
         raise SessionSecretsError("the value of %s cannot be written so that every .env reader gets it back" % name)
     return quote + value + quote
 

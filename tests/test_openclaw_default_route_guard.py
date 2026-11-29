@@ -18,7 +18,9 @@ _ROUTE_KEYS = {"primary", "fallbacks", "provider", "default_provider", "default_
 # A fallback list may span lines: a bracketed list, or a YAML block list.
 LIST_ROUTE = re.compile(r"""["']?fallbacks["']?\s*[:=]\s*[\[(][^\])]{0,400}?["']lmstudio-mac(?:/|["'])""")
 BLOCK_ROUTE = re.compile(
-    r"""^[ \t]*["']?fallbacks["']?[ \t]*:[ \t]*\n(?:[ \t]*-[^\n]*\n)*?[ \t]*-[ \t]*["']?lmstudio-mac(?:/|["' \t]*$)""", re.M)
+    r"""^[ \t]*["']?fallbacks["']?[ \t]*:[ \t]*\n(?:[ \t]*(?:#[^\n]*)?\n|[ \t]*-[^\n]*\n)*?[ \t]*-[ \t]*["']?lmstudio-mac(?:/|["' \t]*$)""",
+    re.M,
+)
 
 
 def _json_assigns_route(node: object) -> bool:
@@ -61,6 +63,8 @@ def test_a_fallback_list_spread_over_lines_is_caught(tmp_path: Path) -> None:
         ("b.json", '{"agents": [{"model": {"fallbacks":\n["lmstudio-mac/qwen"]}}]}'),
         ("c.py", 'fallbacks = [\n    "ollama/q",\n    "lmstudio-mac/qwen",\n]\n'),
         ("d.yml", "fallbacks:\n  - ollama/q\n  - lmstudio-mac/qwen\n"),
+        ("e.yml", "fallbacks:\n  - ollama/q\n\n  - lmstudio-mac/qwen\n"),
+        ("f.yml", "fallbacks:\n  - ollama/q\n  # spare\n  - lmstudio-mac/qwen\n"),
     ):
         assert _assigns_route(name, text), name
     for name, text in (

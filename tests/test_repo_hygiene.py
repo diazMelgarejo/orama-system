@@ -971,6 +971,8 @@ def test_scan_tracked_secrets_blocks_real_looking_phone_numbers(tmp_path):
         "then_year.md": "+" + " ".join(["44", "7700", "900123", "2026"]),
         "channel_then_year.md": "whatsapp:+" + " ".join(["44", "7700", "900123", "2026"]),
         "then_suffix.md": "+" + " ".join(["44", "7700", "900123", "12", "345"]),
+        # A date-shaped prefix must not exempt a longer digit run.
+        "date_prefix.md": "tel:+" + "2011-12-31" + "1234",
     }
     allowed = {
         "env.json": '{"allowFrom": ["${env:OPENCLAW_OWNER_ID}"]}',

@@ -12,7 +12,12 @@ import pytest
 
 from test_portal_confirm_dialogs import legacy_page  # noqa: F401  (the shared rendered-page fixture)
 
-sync_api = pytest.importorskip("playwright.sync_api")
+try:
+    import playwright.sync_api as sync_api
+except ImportError:
+    if os.environ.get("ORAMA_REQUIRE_BROWSER_TESTS") == "1":
+        pytest.fail("browser tests are required here, but Playwright is not installed")
+    pytest.skip("Playwright is not installed", allow_module_level=True)
 
 pytestmark = pytest.mark.unit
 

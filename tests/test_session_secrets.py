@@ -168,7 +168,10 @@ def test_bad_names_are_refused(tmp_path, name):
         _store(tmp_path).set(name, "v")
 
 
-@pytest.mark.parametrize("value", ["", "line1\nline2", "nul\x00byte", "x" * 9000, "cr\rvalue"])
+@pytest.mark.parametrize(
+    "value",
+    ["", "line1\nline2", "nul\x00byte", "x" * 9000, "cr\rvalue", "left\u0085right", "left\u2028right", "left\u2029right"],
+)
 def test_bad_values_are_refused_without_echoing_them(tmp_path, value):
     with pytest.raises(SessionSecretsError) as err:
         _store(tmp_path).set("WANDB_API_KEY", value)

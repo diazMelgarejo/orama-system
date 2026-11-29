@@ -353,10 +353,25 @@ class PhoneNumberPattern:
     _DATE = re.compile(r"\d{4}-\d\d-\d\d")
     _SUFFIX = re.compile(r"(?:19|20)\d\d|\d{1,3}")  # a year or a short extension after a number
 
+    # After a complete date on an added-diff line, a short clock hour may still be in the
+    # candidate (colons stop the match). A longer glued digit run after the date is a number.
+    _DATE_CLOCK_REST = re.compile(r" \d{1,2}")
+
     def search(self, text: str) -> re.Match[str] | None:
         for found in self._CANDIDATE.finditer(text):
             number = found["number"]
-            if self._FICTION.match(number) or self._DATE.match(number):
+            if self._FICTION.match(number):
+                continue
+            dated = self._DATE.match(number)
+            if (
+                dated is not None
+                and found.start() == 0
+                and text.startswith("+")
+                and (
+                    dated.end() == len(number)
+                    or self._DATE_CLOCK_REST.fullmatch(number[dated.end() :]) is not None
+                )
+            ):
                 continue
             groups = re.findall(r"\d+", number)
             kept = list(groups)

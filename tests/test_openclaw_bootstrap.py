@@ -58,13 +58,18 @@ def test_a_requested_config_write_that_fails_is_reported(monkeypatch, tmp_path, 
 
     monkeypatch.setattr(bootstrap.subprocess, "Popen", _no_process)
     monkeypatch.setattr(bootstrap.subprocess, "run", _no_process)
-    monkeypatch.delenv("SETUP_PASSWORD", raising=False)
+    # Bypass password-file creation so a missing ~/.alphaclaw cannot mask startup behaviour.
+    monkeypatch.setenv("SETUP_PASSWORD", "fixture-only-password")
     monkeypatch.setenv("ORAMA_INSECURE_DEV", "1")  # so only the failed write can stop a start
 
     result = asyncio.run(bootstrap._bootstrap_inline(force=True, write=write))
 
-    assert started == []
     if write:
+        assert started == []
         assert result is False
     elif gateway_found:
+        assert started == []
         assert result is True, "reusing a running gateway without a write still succeeds"
+    else:
+        assert len(started) == 1, "without a gateway or a write, startup should still be attempted"
+        assert result is False, "the mocked Popen failure is the reason startup does not succeed"
