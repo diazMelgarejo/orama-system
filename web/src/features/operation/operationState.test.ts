@@ -1196,6 +1196,17 @@ describe("operationReducer - event data that cannot be detached", () => {
     expect(operationReducer(INITIAL_OPERATION_STATE, request(payload))).toBe(INITIAL_OPERATION_STATE);
   });
 
+  it.each([
+    ["a property", (answer: () => unknown) => Object.defineProperty({}, "buffer", { enumerable: true, get: answer })],
+    ["an array item", (answer: () => unknown) => Object.defineProperty([0], 0, { enumerable: true, get: answer })],
+  ])("ignores %s that can answer differently the second time, without reading it", (_label, holder) => {
+    let reads = 0;
+    const payload = { held: holder(() => ((reads += 1) === 1 ? 0 : new SharedArrayBuffer(4))) };
+
+    expect(operationReducer(INITIAL_OPERATION_STATE, request(payload))).toBe(INITIAL_OPERATION_STATE);
+    expect(reads).toBe(0);
+  });
+
   it("accepts plain nested data, shared references and objects without a prototype", () => {
     const shared = { n: 1 };
     const bare = Object.assign(Object.create(null) as Record<string, unknown>, { a: [shared, shared, null, true, "x"] });

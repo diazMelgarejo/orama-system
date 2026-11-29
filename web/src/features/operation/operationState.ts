@@ -381,14 +381,20 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-/** Primitives, arrays and plain objects: the only values a copy can fully detach. Shared memory survives a clone. */
+/**
+ * Primitives, arrays and plain objects: the only values a copy can fully detach. Shared memory survives a clone.
+ * A computed property is refused unread, because it can answer this check one way and the copy another.
+ */
 function isPlainData(value: unknown, seen: Set<object> = new Set()): boolean {
   if (typeof value === "function" || typeof value === "symbol") return false;
   if (typeof value !== "object" || value === null || seen.has(value)) return true;
   const prototype = Object.getPrototypeOf(value) as unknown;
   if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) return false;
   seen.add(value);
-  return Object.values(value).every((item) => isPlainData(item, seen));
+  return Object.keys(value).every((key) => {
+    const property = Object.getOwnPropertyDescriptor(value, key);
+    return property !== undefined && "value" in property && isPlainData(property.value, seen);
+  });
 }
 
 /** A frozen copy of an event-owned value, so the producer keeps its own object and cannot reach ours. */
