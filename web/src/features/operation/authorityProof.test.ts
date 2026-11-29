@@ -302,4 +302,27 @@ describe('authority proof relay hardening', () => {
       expect(Object.isFrozen(result.proof)).toBe(true);
     }
   });
+
+  it('validates the detached copy, so a getter cannot answer the check one way and the proof another', () => {
+    let reads = 0;
+    const candidate = {
+      get rawProof() {
+        reads += 1;
+        return reads === 1 ? 'opaque-proof' : '';
+      },
+      proofType: proof.proofType,
+      issuedAt: proof.issuedAt,
+      expiresAt: proof.expiresAt,
+      deviceId: proof.deviceId,
+    };
+
+    const result = validateAuthorityProofRelay(candidate, '2026-11-27T10:01:00.000Z');
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.proof.rawProof).toBe('opaque-proof');
+      expect(Object.isFrozen(result.proof)).toBe(true);
+    }
+    expect(reads).toBe(1);
+  });
 });

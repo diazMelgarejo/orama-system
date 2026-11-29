@@ -42,7 +42,7 @@ describe("ReadinessStrip", () => {
   it.each([
     ["a clean result", { hardware_policy: "ok" }, "OK", "all rules pass"],
     ["zero violations", { hw_violations: 0 }, "OK", "all rules pass"],
-    ["a warning", { hardware_policy: "warn" }, "Warning", "2 rules blocked"],
+    ["a warning", { hardware_policy: "warn" }, "Warning", "violation count unavailable"],
     ["counted violations", { hw_violations: 3 }, "Warning", "3 rules blocked"],
   ])("keeps the label for %s", (_label, data, status, detail) => {
     render(<ReadinessStrip state={withRuntime(data)} />);

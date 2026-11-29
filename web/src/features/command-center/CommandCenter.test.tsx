@@ -266,10 +266,8 @@ describe("CommandCenter approval invalidation", () => {
       );
       await act(async () => {
         onlineManager.setOnline(true);
-        // The query cache notifies on a timer; let the resumed state reach the screen.
-        await new Promise((done) => setTimeout(done, 20));
       });
-      expect(fetchState).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(fetchState).toHaveBeenCalledTimes(2));
       expect(preview()).toBeDisabled();
       await act(async () => answer());
       await waitFor(() => expect(preview()).toBeEnabled());

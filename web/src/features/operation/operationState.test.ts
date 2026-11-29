@@ -1215,4 +1215,29 @@ describe("operationReducer - event data that cannot be detached", () => {
 
     expect(next.status).toBe("PREVIEWING");
   });
+
+  it("freezes a cyclic payload without overflowing the stack", () => {
+    const payload: Record<string, unknown> = { n: 1 };
+    payload.self = payload;
+
+    const next = operationReducer(INITIAL_OPERATION_STATE, request(payload));
+
+    expect(next.status).toBe("PREVIEWING");
+    if (next.status === "PREVIEWING") {
+      const frozen = next.params.payload as { self: unknown };
+      expect(frozen.self).toBe(frozen);
+      expect(Object.isFrozen(frozen)).toBe(true);
+    }
+  });
+
+  it("freezes a deeply shared DAG without revisiting each edge", () => {
+    let node: Record<string, unknown> = { n: 0 };
+    for (let depth = 1; depth <= 30; depth += 1) {
+      node = { left: node, right: node, n: depth };
+    }
+
+    const next = operationReducer(INITIAL_OPERATION_STATE, request({ tree: node }));
+
+    expect(next.status).toBe("PREVIEWING");
+  });
 });

@@ -373,9 +373,15 @@ export type OperationEvent =
    Pure Reducer Function
    ========================================================================= */
 
-function deepFreeze<T>(value: T): T {
+function deepFreeze<T>(value: T, seen: Set<object> = new Set()): T {
   if (typeof value === "object" && value !== null) {
-    Object.values(value).forEach(deepFreeze);
+    if (seen.has(value)) {
+      return value;
+    }
+    seen.add(value);
+    Object.values(value).forEach((child) => {
+      deepFreeze(child, seen);
+    });
     Object.freeze(value);
   }
   return value;

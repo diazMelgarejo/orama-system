@@ -274,7 +274,23 @@ export type ProofRelayValidationResult =
  * Note: Performs structural validation only; zero cryptographic verification is performed in the browser.
  */
 export function validateAuthorityProofRelay(candidate: unknown, nowIso?: string): ProofRelayValidationResult {
-  if (!isValidAuthorityProof(candidate)) {
+  if (typeof candidate !== 'object' || candidate === null) {
+    return {
+      ok: false,
+      error: 'Invalid authority proof structure: missing required fields or invalid timestamps.',
+    };
+  }
+  // Read each field once into the published copy, then validate that copy — a getter must not
+  // answer the structural check one way and the published proof another.
+  const source = candidate as Readonly<Record<string, unknown>>;
+  const proof = Object.freeze({
+    rawProof: source.rawProof,
+    proofType: source.proofType,
+    issuedAt: source.issuedAt,
+    expiresAt: source.expiresAt,
+    deviceId: source.deviceId,
+  });
+  if (!isValidAuthorityProof(proof)) {
     return {
       ok: false,
       error: 'Invalid authority proof structure: missing required fields or invalid timestamps.',
@@ -283,9 +299,6 @@ export function validateAuthorityProofRelay(candidate: unknown, nowIso?: string)
   if (nowIso !== undefined && !isValidIsoTimestamp(nowIso)) {
     return { ok: false, error: 'Invalid reference time: the proof cannot be checked for expiry.' };
   }
-  // Validate and publish one detached copy, so later changes to the candidate cannot reach the result.
-  const { rawProof, proofType, issuedAt, expiresAt, deviceId } = candidate;
-  const proof: AuthorityProof = Object.freeze({ rawProof, proofType, issuedAt, expiresAt, deviceId });
   if (isAuthorityProofExpired(proof, nowIso)) {
     return {
       ok: false,

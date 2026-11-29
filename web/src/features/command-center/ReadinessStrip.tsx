@@ -24,7 +24,10 @@ function hardwarePolicyTile(runtime: Record<string, unknown>, portalOnline: bool
   if (blocked) {
     return {
       label: "Hardware Policy",
-      detail: `${violations ? String(violations) : "2"} rules blocked`,
+      detail:
+        typeof violations === "number"
+          ? `${violations} rules blocked`
+          : "violation count unavailable",
       status: "warn",
       statusLabel: "Warning",
     };
