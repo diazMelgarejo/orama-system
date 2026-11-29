@@ -946,6 +946,18 @@ def test_workflow_permissions_ignores_non_workflow_files(tmp_path):
     assert repo_hygiene.check_workflow_permissions(tmp_path) == []
 
 
+def test_placeholder_does_not_hide_another_value_on_the_line(tmp_path):
+    hygiene = load_repo_hygiene()
+    placeholder = '{"apiKey":"${env:PROVIDER_KEY}"}'
+    path = tmp_path / "settings.json"
+    path.write_text(placeholder, encoding="utf-8")
+    assert hygiene.scan_tracked_secrets(tmp_path, [path.name]) == []
+    phone = "44" + "7700" + "900123"
+    path.write_text(placeholder[:-1] + ',"allowFrom":["+' + phone + '"]}', encoding="utf-8")
+    errors = hygiene.scan_tracked_secrets(tmp_path, [path.name])
+    assert len(errors) == 1 and "phone_number" in errors[0]
+
+
 def test_scan_tracked_secrets_blocks_real_looking_phone_numbers(tmp_path):
     """Numbers are assembled here so that this file never holds a literal one."""
     repo_hygiene = load_repo_hygiene()

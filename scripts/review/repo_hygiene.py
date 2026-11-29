@@ -1338,10 +1338,12 @@ def scan_tracked_secrets(root: Path, files: list[str]) -> list[str]:
         except UnicodeDecodeError:
             continue
         for line_no, line in enumerate(text.splitlines(), 1):
-            if _line_has_secret_placeholder(line):
-                continue
             for kind, pattern, label in SECRET_PATTERNS:
-                if pattern.search(line):
+                if isinstance(pattern, PhoneNumberPattern):
+                    detected = pattern.search(line) is not None
+                else:
+                    detected = any(not _line_has_secret_placeholder(match.group()) for match in pattern.finditer(line))
+                if detected:
                     errors.append(
                         f"tracked secret pattern ({kind}): {rel}:{line_no} — {label}; "
                         "use ${env:VAR} placeholders or move to .env"
