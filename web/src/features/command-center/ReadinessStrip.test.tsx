@@ -39,6 +39,17 @@ describe("ReadinessStrip", () => {
     expect(hardwareTile()).not.toHaveTextContent("all rules pass");
   });
 
+  it("does not call a clean policy OK while the portal is offline", () => {
+    render(
+      <ReadinessStrip
+        state={{ ...withRuntime({ hardware_policy: "ok" }), portal: UNAVAILABLE_STATE.portal }}
+      />,
+    );
+
+    expect(hardwareTile()).toHaveTextContent("Unknown");
+    expect(hardwareTile()).not.toHaveTextContent("OK");
+  });
+
   it.each([
     ["a clean result", { hardware_policy: "ok" }, "OK", "all rules pass"],
     ["zero violations", { hw_violations: 0 }, "OK", "all rules pass"],

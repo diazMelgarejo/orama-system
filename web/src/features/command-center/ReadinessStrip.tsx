@@ -36,7 +36,7 @@ function hardwarePolicyTile(runtime: Record<string, unknown>, portalOnline: bool
     label: "Hardware Policy",
     detail: clear ? "all rules pass" : "no policy result",
     status: clear && portalOnline ? "online" : "unknown",
-    statusLabel: clear ? "OK" : "Unknown",
+    statusLabel: clear && portalOnline ? "OK" : "Unknown",
   };
 }
 
