@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -985,8 +986,12 @@ def test_scan_tracked_secrets_blocks_real_looking_phone_numbers(tmp_path):
         "then_suffix.md": "+" + " ".join(["44", "7700", "900123", "12", "345"]),
         # A date-shaped prefix must not exempt a longer digit run.
         "date_prefix.md": "tel:+" + "2011-12-31" + "1234",
+        # The fictional range excuses only itself, never a number written after it.
+        "fiction_then_number.md": "whatsapp:+" + "1202" + "555" + "0143" + " " + digits,
     }
     allowed = {
+        "fiction_split.md": "+" + " ".join(["1", "202", "555", "01", "43"]),
+        "fiction_year.md": "+" + "1202" + "555" + "0143" + " 2026",
         "env.json": '{"allowFrom": ["${env:OPENCLAW_OWNER_ID}"]}',
         "placeholder.md": "whatsapp:<YOUR_NUMBER_E164>",
         "fiction.md": "whatsapp:+" + "1202" + "555" + "0143",
@@ -1019,3 +1024,11 @@ def test_registered_private_phone_is_blocked_even_without_a_prefix(tmp_path, mon
     errors = repo_hygiene.scan_private_verboten_literals(tmp_path, ["verify.sh"])
 
     assert errors == ["private verboten literal in tracked file: verify.sh"]
+
+
+def test_scanning_a_long_run_of_short_groups_takes_linear_time(tmp_path):
+    repo_hygiene = load_repo_hygiene()
+    (tmp_path / "long.md").write_text("+" + "12" + " 3" * 60000 + "\n", encoding="utf-8")
+    started = time.monotonic()
+    repo_hygiene.scan_tracked_secrets(tmp_path, ["long.md"])
+    assert time.monotonic() - started < 2.0
