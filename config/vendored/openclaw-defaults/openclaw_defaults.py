@@ -25,13 +25,29 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "openclaw-defaults.json"
+DATA_NAME = "openclaw-defaults.json"
+_MODULE_PATH = Path(__file__).resolve()
+# A vendored copy ships the data beside the module; this repository keeps it in config/.
+_BESIDE = _MODULE_PATH.with_name(DATA_NAME)
+DEFAULT_PATH = _BESIDE if _BESIDE.is_file() else _MODULE_PATH.parents[2] / "config" / DATA_NAME
 SCHEMA_VERSION = 1
 REQUIRED_DENY = ("exec", "process", "browser", "canvas", "nodes", "cron", "gateway")
 ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
-SECRET_VALUE = re.compile(r"sk-[A-Za-z0-9]{20,}|[0-9a-f]{40,}")
+# Shapes that are a credential wherever they appear: long ``sk-`` and hex tokens, and the Google ``AIza`` shape
+# (same family as repo hygiene), even glued to other text. The other prefixes need a boundary: "task-..." is not
+# a long "sk-..." key.
+SECRET_VALUE = re.compile(
+    r"sk-[A-Za-z0-9]{20,}|[0-9a-f]{40,}|AIza[0-9A-Za-z_-]{20,}"
+    r"|(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+    r"|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|(?:hf|gsk)_[A-Za-z0-9]{20,})")
+_LONG_TOKEN = re.compile(r"[A-Za-z0-9_-]{24,}")
 SECRET_KEY = re.compile(r"api_?key|token|secret|password|credential", re.I)
-SAFE_KEYS = {"api_key_env", "api_key_placeholder", "apiKey"}
+KEY_FIELDS = ("apiKey", "api_key_env", "api_key_placeholder")  # each has its own rule in _key_field_problem
+LOCAL_PLACEHOLDERS = ("ollama-local", "lm-studio")  # what a local engine takes where it needs no credential
+ENV_REFERENCE = re.compile(r"^\$\{(?:env:)?[A-Z][A-Z0-9_]*\}$")
+PROVIDER_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,23}$")  # the name of a secret provider, not a secret
+STAMP_HASHES = ("source_sha256", "module_sha256")  # written by vendored_copy; hashes, not credentials
+SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 REDACTED = "<redacted>"
 MISSING = "<missing>"
 
@@ -55,19 +71,141 @@ def chain_for(data: dict[str, Any], seat: str | None = None) -> list[str]:
 # ------------------------------------------------------------------------------------------- validation
 
 
-def _walk(obj: Any, path: str = ""):
-    if isinstance(obj, dict):
-        for k, v in obj.items():
-            yield from _walk(v, f"{path}.{k}" if path else k)
-    elif isinstance(obj, list):
-        for i, v in enumerate(obj):
-            yield from _walk(v, f"{path}[{i}]")
+def _is_local_model(model: str) -> bool:
+    """True for a route that loads weights on the host: Ollama or Mac LM Studio, not an Ollama cloud model."""
+    return model.startswith(("ollama/", "lmstudio-mac/")) and not model.endswith((":cloud", "-cloud"))
+
+
+def _key_field_problem(field: str, value: Any) -> str | None:
+    """A key field holds a name or a documented local placeholder, never a credential."""
+    is_name = isinstance(value, str) and bool(ENV_NAME.match(value))
+    if field == "api_key_env":
+        return None if is_name else "is not an env name (A-Z, digits, underscore)"
+    if field == "api_key_placeholder":
+        return None if value in LOCAL_PLACEHOLDERS else "is not a documented local placeholder"
+    if isinstance(value, str):
+        allowed = value in LOCAL_PLACEHOLDERS or bool(ENV_REFERENCE.match(value))
     else:
+        allowed = (isinstance(value, dict) and set(value) == {"source", "provider", "id"} and value["source"] == "env"
+                   and isinstance(value["provider"], str) and bool(PROVIDER_NAME.match(value["provider"]))
+                   and not SECRET_VALUE.search(value["provider"])
+                   and isinstance(value["id"], str) and bool(ENV_NAME.match(value["id"])))
+    return None if allowed else "must be an env reference or a documented local placeholder, not a value"
+
+
+def _secret_problems(obj: Any, path: str = "") -> list[str]:
+    problems: list[str] = []
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            here = f"{path}.{key}" if path else str(key)
+            if key in KEY_FIELDS:
+                reason = _key_field_problem(key, value)
+                if reason:
+                    problems.append(f"{here} {reason}")
+            else:
+                problems.extend(_secret_problems(value, here))
+    elif isinstance(obj, list):
+        for index, value in enumerate(obj):
+            problems.extend(_secret_problems(value, f"{path}[{index}]"))
+    elif isinstance(obj, str):
+        leaf = path.rsplit(".", 1)[-1].split("[")[0]
+        if SECRET_VALUE.search(obj):
+            problems.append("secret-looking value at %s" % path)
+        elif SECRET_KEY.search(leaf) and leaf != "login" and obj:
+            problems.append("secret field %s must reference an env name, not hold a value" % path)
+    return problems
+
+
+def _without_stamp_hashes(data: dict[str, Any]) -> dict[str, Any]:
+    """The data without the well-formed hashes of a vendor stamp; every other stamp field is still scanned."""
+    stamp = data.get("_vendor")
+    if not isinstance(stamp, dict):
+        return data
+    kept = {key: value for key, value in stamp.items()
+            if not (key in STAMP_HASHES and isinstance(value, str) and SHA256_HEX.match(value))}
+    return {**data, "_vendor": kept}
+
+
+# Everything the renderer and the checks below read: dotted path and the type it is read as. ``*`` is every entry.
+_STRUCTURE: tuple[tuple[str, Any], ...] = (
+    ("updated", str), ("chain.default", list), ("human_gated_models", list), ("thinking.default", str), ("plugins", dict),
+    ("model_aliases", dict), ("model_aliases.*.alias", str), ("manual_only", dict), ("manual_only.*", dict),
+    ("baseline.update.channel", str), ("baseline.update.check_on_start", bool), ("baseline.update.auto", bool),
+    ("env.shell_import.enabled", bool), ("env.shell_import.timeout_ms", int),
+    ("providers", dict), ("providers.*", dict), ("seats", dict), ("seats.*.model", str),
+    ("seats.*.description", str), ("seats.*.thinking", str), ("seats.*.tools_deny", list), ("seats.*.skills", list),
+)
+_PROVIDER_FIELDS = (("api", str), ("base_url", str), ("models", list))
+_MODEL_FIELDS = (("id", str), ("name", str), ("reasoning", bool), ("input", list), ("context_window", int),
+                 ("max_tokens", int))
+_HEARTBEAT_FIELDS = (("every", str), ("model", str), ("target", str), ("light_context", bool),
+                     ("isolated_session", bool), ("prompt", str))
+# Fields that may be left out, but must have this shape when present: (name, test, what it must be).
+_MODEL_OPTIONAL = (("cost", lambda v: isinstance(v, dict), "a mapping"),)
+_SEAT_OPTIONAL = (("subagents_allow", lambda v: isinstance(v, list) and all(isinstance(item, str) for item in v),
+                   "a list of seat names"),)
+
+
+def _values(obj: Any, parts: list[str], path: str = ""):
+    """Yield (path, value) for a dotted pattern; a missing or non-mapping step yields a value of None."""
+    if not parts:
         yield path, obj
+        return
+    head, rest = parts[0], parts[1:]
+    if not isinstance(obj, dict):
+        yield path or head, None
+        return
+    for key in (list(obj) if head == "*" else [head]):
+        yield from _values(obj.get(key), rest, f"{path}.{key}" if path else str(key))
+
+
+def _fields_problems(entry: Any, fields: tuple, path: str) -> list[str]:
+    if not isinstance(entry, dict):
+        return ["%s must be a mapping" % path]
+    return ["%s.%s is missing or has the wrong type" % (path, name) for name, kind in fields
+            if not isinstance(entry.get(name), kind)]
+
+
+def _optional_problems(entry: Any, fields: tuple, path: str) -> list[str]:
+    if not isinstance(entry, dict):
+        return []  # already reported: the entry itself is not a mapping
+    return ["%s.%s must be %s when present" % (path, name, wanted) for name, fits, wanted in fields
+            if name in entry and not fits(entry[name])]
+
+
+def _structure_problems(data: dict[str, Any]) -> list[str]:
+    problems = ["%s is missing or has the wrong type" % path
+                for pattern, kind in _STRUCTURE
+                for path, value in _values(data, pattern.split("."))
+                if not isinstance(value, kind)]
+    if problems:
+        return problems
+    problems = ["%s[%d] must be a model name" % (label, index)
+                for label, routes in (("chain.default", data["chain"]["default"]),
+                                      ("human_gated_models", data["human_gated_models"]))
+                for index, route in enumerate(routes) if not isinstance(route, str)]
+    if problems:
+        return problems
+    for name, prov in data["providers"].items():
+        if prov.get("builtin"):
+            continue
+        problems.extend(_fields_problems(prov, _PROVIDER_FIELDS, f"providers.{name}"))
+        models = prov.get("models") if isinstance(prov.get("models"), list) else []
+        for index, model in enumerate(models):
+            where = f"providers.{name}.models[{index}]"
+            problems.extend(_fields_problems(model, _MODEL_FIELDS, where))
+            problems.extend(_optional_problems(model, _MODEL_OPTIONAL, where))
+    for name, seat in data["seats"].items():
+        problems.extend(_optional_problems(seat, _SEAT_OPTIONAL, f"seats.{name}"))
+        if seat.get("heartbeat"):
+            problems.extend(_fields_problems(seat["heartbeat"], _HEARTBEAT_FIELDS, f"seats.{name}.heartbeat"))
+    return problems
 
 
 def validate(data: dict[str, Any]) -> list[str]:
     """Return a list of problems; an empty list means the defaults satisfy every invariant."""
+    if not isinstance(data, dict):
+        return ["the defaults must be a mapping"]
     problems: list[str] = []
     if data.get("schema_version") != SCHEMA_VERSION:
         problems.append("schema_version must be %d" % SCHEMA_VERSION)
@@ -77,21 +215,14 @@ def validate(data: dict[str, Any]) -> list[str]:
     if problems:
         return problems
 
+    # secrets: names only. Checked before the structure, so a credential is reported whatever else is wrong.
+    problems.extend(_secret_problems(_without_stamp_hashes(data)))
+    shape = _structure_problems(data)
+    if shape:
+        return problems + shape
+
     gated = set(data["human_gated_models"])
     seats = data["seats"]
-
-    # secrets: names only
-    for path, value in _walk(data):
-        leaf = path.rsplit(".", 1)[-1].split("[")[0]
-        if isinstance(value, str):
-            if SECRET_VALUE.search(value):
-                problems.append("secret-looking value at %s" % path)
-            elif SECRET_KEY.search(leaf) and leaf not in SAFE_KEYS and leaf != "login" and value:
-                problems.append("secret field %s must reference an env name, not hold a value" % path)
-    for name, prov in data["providers"].items():
-        env = prov.get("api_key_env")
-        if env is not None and not ENV_NAME.match(env):
-            problems.append("providers.%s.api_key_env is not an env name (A-Z, digits, underscore)" % name)
 
     # chains
     chains = {"default": chain_for(data)}
@@ -112,12 +243,22 @@ def validate(data: dict[str, Any]) -> list[str]:
     for name, seat in seats.items():
         if seat["model"] in gated:
             problems.append("human-gated model %s is the default of seat %s" % (seat["model"], name))
+        heartbeat_model = (seat.get("heartbeat") or {}).get("model")
+        if heartbeat_model in gated:
+            problems.append("human-gated model %s is the heartbeat of seat %s" % (heartbeat_model, name))
         missing = [t for t in REQUIRED_DENY if t not in seat.get("tools_deny", [])]
         if missing:
             problems.append("seat %s must deny %s" % (name, ", ".join(missing)))
         for target in seat.get("subagents_allow", []):
             if target not in seats:
                 problems.append("seat %s allows unknown seat %s" % (name, target))
+
+    local = {model for model in data["chain"]["default"] if _is_local_model(model)}
+    for seat in seats.values():
+        heartbeat = (seat.get("heartbeat") or {}).get("model", "")
+        local.update(model for model in (seat["model"], heartbeat) if _is_local_model(model))
+    if len(local) > 1:
+        problems.append("routes may name only one local model (one barrel), found %s" % ", ".join(sorted(local)))
 
     for name, prov in data["manual_only"].items():
         if prov.get("enabled") is not False:
@@ -147,6 +288,8 @@ def _provider_patch(prov: dict[str, Any]) -> dict[str, Any]:
         out["apiKey"] = _secret_ref(prov["api_key_env"])
     elif "api_key_placeholder" in prov:
         out["apiKey"] = prov["api_key_placeholder"]
+    elif "apiKey" in prov:  # validated as a reference or a local placeholder, so it can be passed on as written
+        out["apiKey"] = copy.deepcopy(prov["apiKey"])
     out["models"] = [
         {
             "id": m["id"],
@@ -247,13 +390,32 @@ def _lookup(config: Any, path: tuple[str, ...]) -> Any:
     return cur
 
 
+def _unprintable(text: str) -> bool:
+    """Stricter than ``SECRET_VALUE``, for output only: also a long token shaped like a random key from an unknown
+    vendor (mixed case and digits with an unbroken run, which hyphenated model names do not have)."""
+    if SECRET_VALUE.search(text):
+        return True
+    return any(
+        re.search(r"[a-z]", token) and re.search(r"[A-Z]", token) and re.search(r"[0-9]", token)
+        and max(map(len, re.split(r"[-_]", token))) >= 12
+        for token in _LONG_TOKEN.findall(text))
+
+
+def _redacted(value: Any, under_key: bool) -> Any:
+    """``value`` as it may be printed: nothing under a key-like name and nothing that looks like a secret, at any depth."""
+    if under_key or (isinstance(value, str) and _unprintable(value)):
+        return REDACTED
+    if isinstance(value, dict):
+        return {_redacted(str(key), False): _redacted(item, bool(SECRET_KEY.search(str(key)))) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_redacted(item, False) for item in value]
+    return value
+
+
 def _shown(path: str, value: Any) -> Any:
-    leaf = path.rsplit(".", 1)[-1]
     if value == MISSING:
         return value
-    if SECRET_KEY.search(leaf) or (isinstance(value, str) and SECRET_VALUE.search(value)):
-        return REDACTED
-    return value
+    return _redacted(value, any(SECRET_KEY.search(segment) for segment in path.split(".")))
 
 
 def _index_by_id(obj: Any) -> Any:
@@ -318,6 +480,11 @@ def vendored_copy(data: dict[str, Any], now: datetime | None = None, module_sour
     return json.dumps(out, indent=2, ensure_ascii=False) + "\n"
 
 
+def _utc(moment: datetime) -> datetime:
+    """A time without an offset is read as UTC, which is what the stamp writes."""
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
+
+
 def verify_vendored(
     text: str,
     live_fingerprint: str | None = None,
@@ -326,12 +493,12 @@ def verify_vendored(
     module_source: str | None = None,
 ) -> dict[str, str]:
     """Judge a vendored copy: ok, stale (live file moved on), old (cannot verify), tampered or invalid."""
-    now = now or datetime.now(timezone.utc)
+    now = _utc(now or datetime.now(timezone.utc))
     try:
         obj = json.loads(text)
         stamp = obj["_vendor"]
         source = stamp["source_sha256"]
-        vendored_at = datetime.fromisoformat(stamp["vendored_at"])
+        vendored_at = _utc(datetime.fromisoformat(stamp["vendored_at"]))
     except (ValueError, KeyError, TypeError):
         return {"status": "invalid", "message": "the vendored OpenClaw defaults have no readable stamp; do not use them"}
     if fingerprint(obj) != source:
@@ -388,7 +555,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(render_patch(data, shape=args.shape), indent=2))
         return 0
     if args.vendor_copy:
-        sys.stdout.write(vendored_copy(data))
+        # The consumer verifies the module by hash too, so a copy stamped without it would be rejected.
+        sys.stdout.write(vendored_copy(data, module_source=_MODULE_PATH.read_text(encoding="utf-8")))
         return 0
     with open(args.check, encoding="utf-8") as fh:
         config = json.load(fh)
