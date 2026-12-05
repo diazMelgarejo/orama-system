@@ -43,7 +43,7 @@ def test_validation_cli_output_never_echoes_secret_rows(defaults_mod) -> None:
     bad["seats"][seat]["description"] = "uses " + sample
     problems = defaults_mod.validate(bad)
     assert any(row.startswith("secret-looking value at ") for row in problems)
-    text = defaults_mod._format_validation_cli_output(bad, problems)
+    text = defaults_mod._format_validation_cli_output(problems)
     assert "sk-" not in text
     assert "secret-looking value" not in text
     assert "credential-field invariant violation" in text

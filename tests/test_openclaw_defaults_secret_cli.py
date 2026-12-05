@@ -38,7 +38,7 @@ def test_validation_cli_output_is_count_only() -> None:
     # Also force a structural problem so both counters appear.
     bad["seats"][seat]["tools_deny"] = []
     problems = mod.validate(bad)
-    text = mod._format_validation_cli_output(bad, problems)
+    text = mod._format_validation_cli_output(problems)
     assert "sk-" not in text
     assert "secret-looking value" not in text
     assert "credential-field invariant violation" in text

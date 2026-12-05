@@ -265,11 +265,24 @@ def validate(data: dict[str, Any]) -> list[str]:
     return problems
 
 
-def _format_validation_cli_output(data: dict[str, Any], problems: list[str]) -> str:
-    """Validation text for stdout/stderr: counts only, never scanned credential material or row text."""
+def _is_credential_invariant_row(row: str) -> bool:
+    """True for credential-scan rows (path + reason only — never the secret value)."""
+    return (
+        row.startswith("secret-looking value at ")
+        or row.startswith("secret field ")
+        or row.endswith(" is not an env name (A-Z, digits, underscore)")
+        or row.endswith(" is not a documented local placeholder")
+        or row.endswith(" must be an env reference or a documented local placeholder, not a value")
+    )
+
+
+def _format_validation_cli_output(problems: list[str]) -> str:
+    """Counts-only CLI text: fixed strings + integers. Never re-walks ``data`` or echoes row text."""
     if not problems:
         return "ok: the defaults satisfy every invariant"
-    secret_n = len(_secret_problems(_without_stamp_hashes(data)))
+    # Classify from already-built problem prefixes only — do not touch the defaults mapping
+    # (avoids CodeQL clear-text taint from secret-bearing ``data`` into print/logging sinks).
+    secret_n = sum(1 for row in problems if _is_credential_invariant_row(row))
     other_n = max(0, len(problems) - secret_n)
     parts: list[str] = []
     if other_n:
@@ -554,14 +567,14 @@ def main(argv: list[str] | None = None) -> int:
 
     data = load(args.data)
     problems = validate(data)
+    # Format from the problem list only (never re-walk ``data``) so CLI sinks cannot
+    # be tainted by credential-shaped field values.
+    report = _format_validation_cli_output(problems)
     if args.validate:
-        print(_format_validation_cli_output(data, problems))
+        print(report)
         return 1 if problems else 0
     if problems:
-        print(
-            "refusing: the defaults are invalid\n" + _format_validation_cli_output(data, problems),
-            file=sys.stderr,
-        )
+        print("refusing: the defaults are invalid\n" + report, file=sys.stderr)
         return 2
     if args.fingerprint:
         print(fingerprint(data))
