@@ -266,6 +266,17 @@ def validate(data: dict[str, Any]) -> list[str]:
     return problems
 
 
+def _format_validation_cli_output(data: dict[str, Any], problems: list[str]) -> str:
+    """Validation text for stdout/stderr without echoing credential-scan rows verbatim."""
+    if not problems:
+        return "ok: the defaults satisfy every invariant"
+    secret_rows = set(_secret_problems(_without_stamp_hashes(data)))
+    lines = [row for row in problems if row not in secret_rows]
+    if secret_rows:
+        lines.append("%d credential-field invariant violation(s)" % len(secret_rows))
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------------------------------------- render
 
 
@@ -540,13 +551,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     data = load(args.data)
-    if args.validate:
-        problems = validate(data)
-        print("\n".join(problems) if problems else "ok: the defaults satisfy every invariant")
-        return 1 if problems else 0
     problems = validate(data)
+    if args.validate:
+        print(_format_validation_cli_output(data, problems))
+        return 1 if problems else 0
     if problems:
-        print("refusing: the defaults are invalid\n" + "\n".join(problems), file=sys.stderr)
+        print(
+            "refusing: the defaults are invalid\n" + _format_validation_cli_output(data, problems),
+            file=sys.stderr,
+        )
         return 2
     if args.fingerprint:
         print(fingerprint(data))
