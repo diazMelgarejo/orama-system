@@ -358,8 +358,8 @@
     "source": "perpetua-tools config/openclaw-defaults.json",
     "source_sha256": "9a0f49df0dcafa968a15750bc10d35f32bd126be45e21ef165acec0af6d74ba6",
     "source_updated": "2026-11-27",
-    "vendored_at": "2026-12-05T13:33:17.508101+00:00",
+    "vendored_at": "2026-12-05T13:34:14.306004+00:00",
     "note": "Generated copy. Never edit by hand; re-sync it after a human confirms the diff.",
-    "module_sha256": "80f838afe438fb0ca851951d5da5e486c1074cd66094a37c3284a566c9dae399"
+    "module_sha256": "99cf84bbbcd79c47e013ad74bc01508312623a73b6b0a8c57ad2240919a5fc89"
   }
 }

@@ -1,6 +1,7 @@
 """Residuals for vendored OpenClaw defaults: secret-shape scan + CLI report safety."""
 from __future__ import annotations
 
+import copy
 import importlib.util
 import json
 from pathlib import Path
@@ -27,18 +28,21 @@ def test_task_text_is_not_a_long_sk_secret() -> None:
     assert mod.SECRET_VALUE.search("prefix " + sample) is not None
 
 
-def test_validation_cli_output_hides_credential_rows() -> None:
+def test_validation_cli_output_is_count_only() -> None:
     mod = _load_module()
-    problems = [
-        "seat demo must deny exec",
-        "secret-looking value at providers.demo.note",
-        "providers.demo.apiKey must be an env reference or a documented local placeholder, not a value",
-    ]
-    text = mod._format_validation_cli_output(problems)
-    assert "seat demo must deny exec" in text
+    data = mod.load(DATA)
+    bad = copy.deepcopy(data)
+    seat = next(iter(bad["seats"]))
+    sample = "sk-" + ("c" * 32)
+    bad["seats"][seat]["description"] = "uses " + sample
+    # Also force a structural problem so both counters appear.
+    bad["seats"][seat]["tools_deny"] = []
+    problems = mod.validate(bad)
+    text = mod._format_validation_cli_output(bad, problems)
+    assert "sk-" not in text
     assert "secret-looking value" not in text
-    assert "apiKey" not in text
-    assert "2 credential-field invariant violation(s)" in text
+    assert "credential-field invariant violation" in text
+    assert "structural invariant violation" in text
 
 
 def test_gemini_main_flash_pins_medium_thinking() -> None:
