@@ -23,7 +23,8 @@ def test_custom_google_providers_use_native_protocol_and_bare_model_ids() -> Non
 def test_orama_google_role_catalog_matches_the_approved_runtime_roles() -> None:
     """The mirrored catalog exposes capability without declaring a planning approval."""
     google = yaml.safe_load((ROOT / "config/model-governance.yml").read_text())["google"]
-    assert google["default"]["launch_id"] == "gemini-3.8-flash"
+    assert google["default"]["launch_id"] == "gemini-4-hydrogen"
+    assert [row["launch_id"] for row in google["allowed_ungated"]] == ["gemini-3.8-flash"]
     assert google["controller"]["launch_id"] == "gemini-3.5-flash-lite"
     assert google["fallback"]["launch_id"] == "gemini-flash-latest"
     assert google["gated"]["gemini-pro-latest"]["requires"] == "escalation_token"
