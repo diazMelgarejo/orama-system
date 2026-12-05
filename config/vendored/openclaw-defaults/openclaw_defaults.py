@@ -33,8 +33,8 @@ DEFAULT_PATH = _BESIDE if _BESIDE.is_file() else _MODULE_PATH.parents[2] / "conf
 SCHEMA_VERSION = 1
 REQUIRED_DENY = ("exec", "process", "browser", "canvas", "nodes", "cron", "gateway")
 ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
-# Hex tokens and the Google ``AIza`` shape are a credential wherever they appear (same family as repo hygiene),
-# even glued to other text. ``sk-`` and the other prefixes need a boundary: "task-..." is not a long "sk-..." key.
+# Hex and Google-shaped tokens are detected even when glued to text. Other key
+# prefixes need a boundary so identifiers containing "task-" are accepted.
 SECRET_VALUE = re.compile(
     r"[0-9a-f]{40,}|AIza[0-9A-Za-z_-]{20,}"
     r"|(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
@@ -263,33 +263,6 @@ def validate(data: dict[str, Any]) -> list[str]:
         if prov.get("enabled") is not False:
             problems.append("manual_only.%s must stay disabled (enabled: false)" % name)
     return problems
-
-
-def _is_credential_invariant_row(row: str) -> bool:
-    """True for credential-scan rows (path + reason only — never the secret value)."""
-    return (
-        row.startswith("secret-looking value at ")
-        or row.startswith("secret field ")
-        or row.endswith(" is not an env name (A-Z, digits, underscore)")
-        or row.endswith(" is not a documented local placeholder")
-        or row.endswith(" must be an env reference or a documented local placeholder, not a value")
-    )
-
-
-def _format_validation_cli_output(problems: list[str]) -> str:
-    """Counts-only CLI text: fixed strings + integers. Never re-walks ``data`` or echoes row text."""
-    if not problems:
-        return "ok: the defaults satisfy every invariant"
-    # Classify from already-built problem prefixes only — do not touch the defaults mapping
-    # (avoids CodeQL clear-text taint from secret-bearing ``data`` into print/logging sinks).
-    secret_n = sum(1 for row in problems if _is_credential_invariant_row(row))
-    other_n = max(0, len(problems) - secret_n)
-    parts: list[str] = []
-    if other_n:
-        parts.append("%d structural invariant violation(s)" % other_n)
-    if secret_n:
-        parts.append("%d credential-field invariant violation(s)" % secret_n)
-    return "\n".join(parts) if parts else "%d validation problem(s)" % len(problems)
 
 
 # ---------------------------------------------------------------------------------------------- render
@@ -566,15 +539,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     data = load(args.data)
-    problems = validate(data)
-    # Format from the problem list only (never re-walk ``data``) so CLI sinks cannot
-    # be tainted by credential-shaped field values.
-    report = _format_validation_cli_output(problems)
+    valid = not validate(data)
+    # Diagnostic rows can contain input-derived names and values.
     if args.validate:
-        print(report)
-        return 1 if problems else 0
-    if problems:
-        print("refusing: the defaults are invalid\n" + report, file=sys.stderr)
+        print("ok: the defaults satisfy every invariant" if valid else "invalid OpenClaw defaults")
+        return 0 if valid else 1
+    if not valid:
+        print("refusing: the defaults are invalid", file=sys.stderr)
         return 2
     if args.fingerprint:
         print(fingerprint(data))

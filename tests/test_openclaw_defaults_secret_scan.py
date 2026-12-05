@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -35,7 +36,7 @@ def test_gemini_main_flash_pins_medium_thinking(defaults_mod) -> None:
     assert defaults_mod.validate(data) == []
 
 
-def test_validation_cli_output_never_echoes_secret_rows(defaults_mod) -> None:
+def test_render_refusal_never_echoes_secret_rows(defaults_mod, tmp_path, capsys) -> None:
     data = defaults_mod.load(VENDORED / "openclaw-defaults.json")
     bad = copy.deepcopy(data)
     seat = next(iter(bad["seats"]))
@@ -43,7 +44,7 @@ def test_validation_cli_output_never_echoes_secret_rows(defaults_mod) -> None:
     bad["seats"][seat]["description"] = "uses " + sample
     problems = defaults_mod.validate(bad)
     assert any(row.startswith("secret-looking value at ") for row in problems)
-    text = defaults_mod._format_validation_cli_output(problems)
-    assert "sk-" not in text
-    assert "secret-looking value" not in text
-    assert "credential-field invariant violation" in text
+    path = tmp_path / "invalid.json"
+    path.write_text(json.dumps(bad), encoding="utf-8")
+    assert defaults_mod.main(["--data", str(path), "--render-patch"]) == 2
+    assert capsys.readouterr() == ("", "refusing: the defaults are invalid\n")
