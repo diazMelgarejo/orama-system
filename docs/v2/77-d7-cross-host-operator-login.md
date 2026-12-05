@@ -67,8 +67,9 @@ a search for any principal/session/auth concept "found zero matches" in the coor
 `[R61]` The spend gate's human gate is a static file -- `_attestation()` reads a JSON record and
 `preflight()` refuses with `attestation-required` -- and a same-user process can write it, so it
 cannot tell a human from an agent. `[Rspend]` `[P]` `GOSSIP_SHARED_SECRET` has been observed
-"visible in env dumps" `[Rmem]`, and a `KeyProvider` port (Section 6) was **not found** in the
-files read. `[U]`
+"visible in env dumps" `[Rmem]`. `session_secrets.KeyProvider` already exists for the session
+store (`key()` with exception-based denial), but there is still no per-user WebAuthn-bound
+provider (Section 6). `[P]`
 
 A later change in Perpetua-Tools makes an attestation record count only while its revocation epoch is
 live. That ends races between writing and revoking; it does not stop forgery by a same-user
@@ -147,18 +148,20 @@ valid leaf will mean "this transport reached an authorised host", nothing more. 
 | 3 | Browser calls `navigator.credentials.create` with `rpId` = shared name, user verification required, PRF requested. `[P]` | `rpId` is the one shared name (Section 4) |
 | 4 | Perpetua-Tools verifies the attestation, refuses duplicate credential ids, stores public key, `aaguid`, transports, `prf_supported`. `[P]` | Registry `revision` bumps |
 | 5 | Enrolment is staged until a host-independent recovery capability is held: a PRF-capable roaming credential, or the sealed recovery code held by the operator (step 7). Only then are the DEK and its wraps created together. A platform credential or `os-keystore` wrap alone never unlocks creation. Later credentials need a second assertion from an existing credential to unwrap and re-wrap it. `[P]` | No usable recovery path means refusal, never a guess |
-| 6 | Revoke one credential: set `revoked_at`, delete its wrap, bump `revision`; siblings keep working. Before deleting this wrap, prove another wrap can recover the DEK (successful unwrap of a sibling, or a successful read-only recovery-code unwrap). That proof validates the code and DEK without consuming the code, changing its wrap, or granting a recovery session. Actual recovery in step 7 consumes the code. Registration alone is not proof of usability. If that proof is unavailable, the revoke is refused unless the operator confirms DEK loss in so many words. The proof and the deletion are one serialised step: the deletion commits only while the `revision` the proof was made on is still current (compare-and-set), otherwise the proof is redone. No revocation, concurrent ones included, may leave a user with no usable wrap unless that DEK-loss confirmation is recorded. Revoking the user disables every credential and the key provider returns nothing; the wraps are kept unless DEK loss is confirmed. `[P]` | Immediate, checked at assertion time -- unlike leaf revocation, which has no CRL/OCSP path today `[Rsem]` |
+| 6 | Revoke one credential: set `revoked_at`, delete its wrap, bump `revision`; siblings keep working. Before deleting this wrap, prove another wrap can recover the DEK (successful unwrap of a sibling, or a successful read-only recovery-code unwrap). That proof validates the code and DEK without consuming the code, changing its wrap, or granting a recovery session. Actual recovery in step 7 consumes the code. Registration alone is not proof of usability. If that proof is unavailable, the revoke is refused unless the operator confirms DEK loss in so many words. The proof and the deletion are one serialised step: the deletion commits only while the `revision` the proof was made on is still current (compare-and-set), otherwise the proof is redone. No revocation, concurrent ones included, may leave a user with no usable wrap unless that DEK-loss confirmation is recorded. Revoking the user disables every credential and the key provider refuses (`key()` raises); the wraps are kept unless DEK loss is confirmed. `[P]` | Immediate, checked at assertion time -- unlike leaf revocation, which has no CRL/OCSP path today `[Rsem]` |
 | 7 | Total credential loss: a sealed one-time recovery code over a memory-hard KDF, or accepted DEK loss (Section 12). Each step writes an audit row and one GossipBus `identity.enrolment` event. `[P]` | A missing receipt is `unknown`, never permission to retry |
 
 ## 6. Interaction with the session key store
 
 - Today `session_secrets.KeyProvider.key()` supplies the session-store key and callers handle
-  denial through an exception. D7 adapts or replaces that existing provider to resolve a key for
-  the requested user while preserving fail-closed behaviour. The store stays in its existing
-  location. `[P]`
-- Contract: `resolve(user_id) -> UserKey | None`, plus an explicit `mode` (`per-user` |
-  `legacy-control-plane` | `absent`). `None` means **deny**, never "use a default"; new
-  installs have no default key, so consumers refuse with an observable reason. `[P]`
+  denial through an exception. D7 **adapts** that existing Protocol: a per-user provider keeps
+  `key() -> bytes` and exception-based denial, keyed to the authenticated user, while preserving
+  fail-closed behaviour. It does not introduce a parallel `resolve(...)->None` API. The store
+  stays in its existing location. `[P]`
+- Contract: the existing `KeyProvider` Protocol (`user_id` + `key() -> bytes`), plus an explicit
+  `mode` (`per-user` | `legacy-control-plane` | `absent`). Denial raises; it never returns a
+  silent default key. New installs have no default key, so consumers refuse with an observable
+  reason. `[P]`
 - The control-plane key stays as the grandfathered development mode: a
   `ControlPlaneKeyProvider` answers only when the legacy token is present **and** an explicit
   flag is set; each use writes a warning row tagged `mode = legacy-control-plane` and is never
@@ -261,8 +264,8 @@ Each test file lands with the source file it pins; no library version is pinned 
 - Cross-host and CA: the shared name accepted on two hosts, a different host name refused, a leaf
   without the DNS SAN refused, an off-roster SAN refused at sign time, pin mismatch still refused,
   and an origin on an unlisted port or over plain HTTP refused.
-- `KeyProvider`: new install returns `None`, legacy mode needs token and flag, no implicit
-  default, and every consumer refuses on `None`.
+- `KeyProvider`: new install refuses via exception / absent mode, legacy mode needs token and
+  flag, no implicit default, and every consumer refuses on denial.
 - Spend arming and migration: a preview edit or expiry invalidates, a second use refuses, success
   arms exactly one preflight, and the bearer suite passes unchanged with the flag off.
 - Determinism: a fake in-process authenticator, no hardware, no network, no wall clock.
