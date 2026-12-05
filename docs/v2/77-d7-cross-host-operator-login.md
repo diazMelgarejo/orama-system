@@ -78,10 +78,10 @@ process. `[U]`
 ## 3. Proposed model
 
 **3.1 One user record, authoritative in Perpetua-Tools.** Single `operator` record: `user_id`,
-`status` (`active`/`revoked`), `created_at`, `revision`. `revision` bumps on every enrolment and
-revocation so a replica can be rejected as stale -- the discipline doc 61 already requires
-("advance the revision on every revoke"). `[R61]` `[P]` One user, N credentials: credentials are
-rows, not identities. `[P]`
+`status` (`active`/`revoked`), `created_at`, `revision`. Enrolment, revocation, and recovery-code
+consumption advance `revision` so operations against stale state fail. This extends the rule in
+the discipline doc 61 ("advance the revision on every revoke"). `[R61]` `[P]` One user, N credentials:
+credentials are rows, not identities. `[P]`
 
 **3.2 Credentials: one per device, plus one roaming key.** Each device enrols one platform
 credential (device-bound authenticator in TPM / Secure Enclave); exactly one roaming FIDO2 key
@@ -149,7 +149,7 @@ valid leaf will mean "this transport reached an authorised host", nothing more. 
 | 4 | Perpetua-Tools verifies the attestation, refuses duplicate credential ids, stores public key, `aaguid`, transports, `prf_supported`. `[P]` | Registry `revision` bumps |
 | 5 | Enrolment is staged until a host-independent recovery capability is held: a PRF-capable roaming credential, or the sealed recovery code held by the operator (step 7). Only then are the DEK and its wraps created together. A platform credential or `os-keystore` wrap alone never unlocks creation. Later credentials need a second assertion from an existing credential to unwrap and re-wrap it. `[P]` | No usable recovery path means refusal, never a guess |
 | 6 | Revoke one credential: set `revoked_at`, delete its wrap, bump `revision`; siblings keep working. Before deleting this wrap, prove another wrap can recover the DEK (successful unwrap of a sibling, or a successful read-only recovery-code unwrap). That proof validates the code and DEK without consuming the code, changing its wrap, or granting a recovery session. Actual recovery in step 7 consumes the code. Registration alone is not proof of usability. If that proof is unavailable, the revoke is refused unless the operator confirms DEK loss in so many words. The proof and the deletion are one serialised step: the deletion commits only while the `revision` the proof was made on is still current (compare-and-set), otherwise the proof is redone. No revocation, concurrent ones included, may leave a user with no usable wrap unless that DEK-loss confirmation is recorded. Revoking the user disables every credential and the key provider refuses (`key()` raises); the wraps are kept unless DEK loss is confirmed. `[P]` | Immediate, checked at assertion time -- unlike leaf revocation, which has no CRL/OCSP path today `[Rsem]` |
-| 7 | Total credential loss: a sealed one-time recovery code over a memory-hard KDF, or accepted DEK loss (Section 12). Each step writes an audit row and one GossipBus `identity.enrolment` event. `[P]` | A missing receipt is `unknown`, never permission to retry |
+| 7 | Total credential loss: a sealed one-time recovery code over a memory-hard KDF, or accepted DEK loss (Section 12). Recovery serialises with revocation on the same registry `revision`. A successful recovery consumes the code, advances `revision`, and installs a usable replacement wrap in one transaction. A revocation that used the old revision must prove recoverability again. Each step writes an audit row and one GossipBus `identity.enrolment` event. `[P]` | A missing receipt is `unknown`, never permission to retry |
 
 ## 6. Interaction with the session key store
 
@@ -166,6 +166,11 @@ valid leaf will mean "this transport reached an authorised host", nothing more. 
   `ControlPlaneKeyProvider` answers only when the legacy token is present **and** an explicit
   flag is set; each use writes a warning row tagged `mode = legacy-control-plane` and is never
   auto-selected. Modes are never blended, so an audit can separate them. `[P]`
+- Switching to `per-user` refuses while legacy-encrypted session secrets remain. The operator
+  must explicitly remove or migrate those records while the legacy key is still available.
+  Check for legacy ciphertext and commit the mode change under the same store write guard
+  that fences legacy writes. A refused or interrupted transition keeps the legacy mode and
+  records available. `[P]`
 - Already documented: under the legacy mode all callers share one Level 0 quota bucket. `[R71]`
 
 ## 7. Human-presence proof for spend arming
