@@ -1,6 +1,7 @@
 # Google Gemini Routing
 
 Operator decisions recorded on 2026-11-08 govern active configuration only.
+On 2026-12-05 Gemini 4 Hydrogen replaced 3.8 Flash as the default.
 Historical chronicles, immutable memory and deprecated-ID rejection fixtures
 are preserved. This policy neither activates serving nor approves a launch.
 
@@ -8,8 +9,9 @@ are preserved. This policy neither activates serving nor approves a launch.
 
 | Role | Exact identifier | Boundary |
 | --- | --- | --- |
-| AntiGravity default | `gemini-3.8-flash-medium` | Verify with `agy models` |
-| General direct-API default | `gemini-3.8-flash` | Explicit medium effort |
+| AntiGravity default | `gemini-4-hydrogen-medium` | Verify with `agy models` |
+| General direct-API default | `gemini-4-hydrogen` | Explicit medium effort |
+| Previous Flash, by name only | `gemini-3.8-flash` | Explicit medium effort; never automatic |
 | Economical subagents | `gemini-3.5-flash-lite` | Parallel to economical Claude roles |
 | Automatic Google fallback | `gemini-flash-latest` | Direct Google only |
 | Pro capability | `gemini-pro-latest` | Direct Google; verified human escalation |
@@ -31,7 +33,7 @@ or replace the trusted verifier's authenticity and downstream budget checks.
 The sample preserves the custom providers `gemini-main` and `gemini-fallback`.
 Both use `google-generative-ai` and the direct Google API base. Their model
 catalog IDs are bare wire names, without `google/` or synthetic `-FALL` suffixes.
-OpenClaw references therefore use `gemini-main/gemini-3.8-flash` and
+OpenClaw references therefore use `gemini-main/gemini-4-hydrogen` and
 `gemini-fallback/gemini-flash-latest`.
 
 OpenRouter wire IDs remain provider-qualified, for example
