@@ -988,6 +988,7 @@ def test_scan_tracked_secrets_blocks_real_looking_phone_numbers(tmp_path):
         "date_prefix.md": "tel:+" + "2011-12-31" + "1234",
         # The fictional range excuses only itself, never a number written after it.
         "fiction_then_number.md": "whatsapp:+" + "1202" + "555" + "0143" + " " + digits,
+        "fiction_then_split_number.md": "whatsapp:+" + "1202" + "555" + "0143" + " " + " ".join(["44", "770", "090", "012", "3"]),
     }
     allowed = {
         "fiction_split.md": "+" + " ".join(["1", "202", "555", "01", "43"]),
@@ -1024,6 +1025,19 @@ def test_registered_private_phone_is_blocked_even_without_a_prefix(tmp_path, mon
     errors = repo_hygiene.scan_private_verboten_literals(tmp_path, ["verify.sh"])
 
     assert errors == ["private verboten literal in tracked file: verify.sh"]
+
+
+def test_registered_private_phone_matches_grouped_in_exempt_file(tmp_path, monkeypatch):
+    hygiene = load_repo_hygiene()
+    digits = "44" + "7700" + "900456"
+    registry = tmp_path / "verboten.local"
+    registry.write_text(f"private_phone={digits}\n", encoding="utf-8")
+    monkeypatch.setenv("OPENCLAW_VERBOTEN_LITERALS", str(registry))
+    path = next(iter(hygiene.IDENTITY_DOC_EXCEPTIONS))
+    target = tmp_path / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(" ".join(["44", "7700", "900456"]), encoding="utf-8")
+    assert hygiene.scan_private_verboten_literals(tmp_path, [path]) == [f"private verboten literal in tracked file: {path}"]
 
 
 def test_scanning_a_long_run_of_short_groups_takes_linear_time(tmp_path):

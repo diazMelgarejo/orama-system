@@ -358,12 +358,18 @@ class PhoneNumberPattern:
     _DATE_CLOCK_REST = re.compile(r" \d{1,2}")
 
     def _is_fiction(self, groups: list[str]) -> bool:
-        """True for a reserved fictional number, alone or followed only by years or short suffixes."""
+        """Excuse a fictional number followed only by years and at most three extension digits."""
         digits = ""
         for taken, group in enumerate(groups, start=1):
             digits += group
             if len(digits) >= 11:
-                return bool(self._FICTION.fullmatch(digits)) and all(map(self._SUFFIX.fullmatch, groups[taken:]))
+                suffixes = groups[taken:]
+                extension_digits = sum(len(suffix) for suffix in suffixes if len(suffix) != 4)
+                return (
+                    self._FICTION.fullmatch(digits) is not None
+                    and extension_digits <= 3
+                    and all(map(self._SUFFIX.fullmatch, suffixes))
+                )
         return False
 
     def search(self, text: str) -> re.Match[str] | None:
@@ -498,6 +504,19 @@ def scan_forbidden_identity(root: Path, files: list[str]) -> list[str]:
     return errors
 
 
+def _registered_phone_patterns(root: Path) -> list[re.Pattern[str]]:
+    """Match each registered phone in compact or grouped form."""
+    patterns = []
+    for token in private_literal_values(root, "private_phone"):
+        if re.fullmatch(r"[0-9+ .()-]+", token):
+            digits = re.findall(r"[0-9]", token)
+            if digits:
+                patterns.append(re.compile(r"[ .()-]*".join(digits)))
+                continue
+        patterns.append(re.compile(re.escape(token), re.IGNORECASE))
+    return patterns
+
+
 def scan_private_verboten_literals(root: Path, files: list[str]) -> list[str]:
     # Two independent token classes: the operator's own approved identity
     # (owner_gmail/owner_name -- SUPPOSED to appear in allowlist files, so
@@ -516,10 +535,11 @@ def scan_private_verboten_literals(root: Path, files: list[str]) -> list[str]:
     # private_phone shares this class: never legitimate in any tracked file, exempt ones included.
     attribution_tokens = [
         token.casefold()
-        for key in ("forbidden_attribution", "private_phone")
+        for key in ("forbidden_attribution",)
         for token in private_literal_values(root, key)
     ]
-    if not identity_tokens and not attribution_tokens:
+    phone_patterns = _registered_phone_patterns(root)
+    if not (identity_tokens or attribution_tokens or phone_patterns):
         return []
     errors: list[str] = []
     for rel in files:
@@ -539,6 +559,9 @@ def scan_private_verboten_literals(root: Path, files: list[str]) -> list[str]:
                     identity_hit = True
                     break
         if identity_hit:
+            continue
+        if any(pattern.search(text_lc) for pattern in phone_patterns):
+            errors.append(f"private verboten literal in tracked file: {rel}")
             continue
         # forbidden_attribution is checked unconditionally -- never
         # exempted, not even in IDENTITY_DOC_EXCEPTIONS files.
