@@ -33,11 +33,11 @@ DEFAULT_PATH = _BESIDE if _BESIDE.is_file() else _MODULE_PATH.parents[2] / "conf
 SCHEMA_VERSION = 1
 REQUIRED_DENY = ("exec", "process", "browser", "canvas", "nodes", "cron", "gateway")
 ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
-# Shapes that are a credential wherever they appear: long ``sk-`` and hex tokens, and the Google ``AIza`` shape
-# (same family as repo hygiene), even glued to other text. The other prefixes need a boundary: "task-..." is not
-# a long "sk-..." key.
+# Hex tokens and the Google ``AIza`` shape are credentials wherever they appear (same family as repo hygiene),
+# even glued to other text. ``sk-`` and the other prefixes need a left boundary so ``task-...`` is not mistaken
+# for a long ``sk-...`` key.
 SECRET_VALUE = re.compile(
-    r"sk-[A-Za-z0-9]{20,}|[0-9a-f]{40,}|AIza[0-9A-Za-z_-]{20,}"
+    r"[0-9a-f]{40,}|AIza[0-9A-Za-z_-]{20,}"
     r"|(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
     r"|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|(?:hf|gsk)_[A-Za-z0-9]{20,})")
 _LONG_TOKEN = re.compile(r"[A-Za-z0-9_-]{24,}")
@@ -266,14 +266,25 @@ def validate(data: dict[str, Any]) -> list[str]:
     return problems
 
 
-def _format_validation_cli_output(data: dict[str, Any], problems: list[str]) -> str:
+def _is_credential_invariant_row(row: str) -> bool:
+    """True for credential-scan rows from ``_secret_problems`` / ``_key_field_problem`` (path + reason only)."""
+    return (
+        row.startswith("secret-looking value at ")
+        or row.startswith("secret field ")
+        or row.endswith(" is not an env name (A-Z, digits, underscore)")
+        or row.endswith(" is not a documented local placeholder")
+        or row.endswith(" must be an env reference or a documented local placeholder, not a value")
+    )
+
+
+def _format_validation_cli_output(problems: list[str]) -> str:
     """Validation text for stdout/stderr without echoing credential-scan rows verbatim."""
     if not problems:
         return "ok: the defaults satisfy every invariant"
-    secret_rows = set(_secret_problems(_without_stamp_hashes(data)))
-    lines = [row for row in problems if row not in secret_rows]
-    if secret_rows:
-        lines.append("%d credential-field invariant violation(s)" % len(secret_rows))
+    secret_count = sum(1 for row in problems if _is_credential_invariant_row(row))
+    lines = [row for row in problems if not _is_credential_invariant_row(row)]
+    if secret_count:
+        lines.append("%d credential-field invariant violation(s)" % secret_count)
     return "\n".join(lines)
 
 
@@ -552,14 +563,14 @@ def main(argv: list[str] | None = None) -> int:
 
     data = load(args.data)
     problems = validate(data)
+    # Format from the problem list only (never re-walk ``data``) so CLI output cannot
+    # carry credential-shaped field values into stdout/stderr.
+    report = _format_validation_cli_output(problems)
     if args.validate:
-        print(_format_validation_cli_output(data, problems))
+        print(report)
         return 1 if problems else 0
     if problems:
-        print(
-            "refusing: the defaults are invalid\n" + _format_validation_cli_output(data, problems),
-            file=sys.stderr,
-        )
+        print("refusing: the defaults are invalid\n" + report, file=sys.stderr)
         return 2
     if args.fingerprint:
         print(fingerprint(data))

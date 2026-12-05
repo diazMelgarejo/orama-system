@@ -245,7 +245,10 @@
       "alias": "free-router"
     },
     "gemini-main/gemini-3.8-flash": {
-      "alias": "gemini-main-flash"
+      "alias": "gemini-main-flash",
+      "params": {
+        "thinking": "medium"
+      }
     },
     "gemini-main/gemini-4-hydrogen": {
       "alias": "gemini-main-hydrogen"
@@ -353,10 +356,10 @@
   },
   "_vendor": {
     "source": "perpetua-tools config/openclaw-defaults.json",
-    "source_sha256": "61f2f4d608f5e476d21d3092d0227a8c08521fe12b228d2fe83cfd369ae76c14",
+    "source_sha256": "9a0f49df0dcafa968a15750bc10d35f32bd126be45e21ef165acec0af6d74ba6",
     "source_updated": "2026-11-27",
-    "vendored_at": "2026-12-05T11:44:06.306428+00:00",
+    "vendored_at": "2026-12-05T13:33:17.508101+00:00",
     "note": "Generated copy. Never edit by hand; re-sync it after a human confirms the diff.",
-    "module_sha256": "8224704135a959e171d8b3558aa85c6233dd0e858da64e87784117c089187ebc"
+    "module_sha256": "80f838afe438fb0ca851951d5da5e486c1074cd66094a37c3284a566c9dae399"
   }
 }
