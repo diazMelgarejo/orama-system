@@ -109,6 +109,10 @@ ensure_venv() {
 GBRAIN_VERSION="v0.60.809.0"
 GBRAIN_SHA256="3bcf86c547f955bd3b38071698702a15f4842ed1dc6e74009c3442c00bcba33c"
 
+# Links NAME into ${PUBLISH_BIN_DIR:-/usr/local/bin}. When that directory is not
+# writable, the link is created with `sudo -n` (non-interactive, never prompts).
+# If that fails, the hook stops with a message naming the directory. This is the
+# only privilege escalation in the install hook.
 publish_on_default_path() {
   local name="$1"
   local target="$2"
@@ -123,8 +127,9 @@ publish_on_default_path() {
   mkdir -p "$root"
   if [[ -w "$root" ]]; then
     ln -sfn "$target" "$dest"
-  else
-    sudo -n ln -sfn "$target" "$dest"
+  elif ! sudo -n ln -sfn "$target" "$dest" 2>/dev/null; then
+    echo "cloud-install: ${root} is not writable and passwordless sudo is unavailable; cannot link ${name} (needs write access to ${root} or sudo -n)" >&2
+    return 1
   fi
 }
 
@@ -142,10 +147,13 @@ install_local_search_tools() {
   gbrain="${bin_dir}/gbrain"
   if ! [[ -x "$gbrain" ]] || ! gbrain_is_pinned "$gbrain"; then
     tmp="$(mktemp)"
-    curl -fsSL -o "$tmp" \
-      "https://github.com/garrytan/gbrain/releases/download/${GBRAIN_VERSION}/gbrain-linux-x64"
-    echo "${GBRAIN_SHA256}  ${tmp}" | sha256sum -c -
-    install -m 755 "$tmp" "$gbrain"
+    if ! curl -fsSL -o "$tmp" "https://github.com/garrytan/gbrain/releases/download/${GBRAIN_VERSION}/gbrain-linux-x64" \
+      || ! echo "${GBRAIN_SHA256}  ${tmp}" | sha256sum -c - >/dev/null \
+      || ! install -m 755 "$tmp" "$gbrain"; then
+      rm -f "$tmp"
+      echo "cloud-install: gbrain ${GBRAIN_VERSION} download, checksum or install failed" >&2
+      return 1
+    fi
     rm -f "$tmp"
   fi
   publish_on_default_path uv "${uv_dir}/uv"

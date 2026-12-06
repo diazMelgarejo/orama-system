@@ -5,8 +5,11 @@ The image interpreter embeds SQLite below the private-authority floor.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -85,3 +88,65 @@ def test_cloud_install_is_valid_bash() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def _stub(bindir: Path, name: str, body: str) -> None:
+    bindir.mkdir(exist_ok=True)
+    path = bindir / name
+    path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    path.chmod(0o755)
+
+
+def test_failed_gbrain_download_removes_temp_file(tmp_path: Path) -> None:
+    stubs = tmp_path / "stubs"
+    _stub(stubs, "curl", "exit 22")
+    tmpdir = tmp_path / "tmp"
+    tmpdir.mkdir()
+    home = tmp_path / "home"
+    uv = tmp_path / "uv"
+    uv.write_text("uv", encoding="utf-8")
+    script = tmp_path / "harness.sh"
+    script.write_text(
+        "#!/bin/bash\nset -euo pipefail\n"
+        'GBRAIN_VERSION="v0.60.809.0"\nGBRAIN_SHA256="0"\n'
+        f'HOME="{home}"\nUV_BIN="{uv}"\n'
+        f"{_functions(('gbrain_is_pinned', 'install_local_search_tools'))}\n"
+        "install_local_search_tools\n",
+        encoding="utf-8",
+    )
+    env = {"PATH": f"{stubs}:/usr/bin:/bin", "TMPDIR": str(tmpdir)}
+    result = subprocess.run(
+        ["bash", str(script)], capture_output=True, text=True, check=False, env=env
+    )
+    assert result.returncode != 0
+    assert "download, checksum or install failed" in result.stderr
+    assert list(tmpdir.iterdir()) == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write any directory")
+def test_unwritable_publish_dir_without_sudo_fails_with_message(tmp_path: Path) -> None:
+    stubs = tmp_path / "stubs"
+    _stub(stubs, "sudo", "exit 1")
+    bind = tmp_path / "bin"
+    bind.mkdir()
+    bind.chmod(0o555)
+    target = tmp_path / "gbrain"
+    target.write_text("x", encoding="utf-8")
+    script = tmp_path / "harness.sh"
+    script.write_text(
+        "#!/bin/bash\nset -euo pipefail\n"
+        f'PUBLISH_BIN_DIR="{bind}"\n'
+        f"{_functions(('publish_on_default_path',))}\n"
+        f'publish_on_default_path gbrain "{target}"\n',
+        encoding="utf-8",
+    )
+    env = {"PATH": f"{stubs}:/usr/bin:/bin"}
+    try:
+        result = subprocess.run(
+            ["bash", str(script)], capture_output=True, text=True, check=False, env=env
+        )
+    finally:
+        bind.chmod(0o755)
+    assert result.returncode != 0
+    assert str(bind) in result.stderr
+    assert "passwordless sudo is unavailable" in result.stderr
