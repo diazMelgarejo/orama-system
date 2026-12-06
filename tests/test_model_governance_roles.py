@@ -8,6 +8,7 @@ from orama_system.model_governance import (
     LaunchSpec,
     EscalationProof,
     ModelGovernanceError,
+    default_launch,
     assert_launch_allowed,
     plan_launch,
 )
@@ -25,6 +26,7 @@ pytestmark = pytest.mark.unit
         ("openai", "gpt-6.1-sol", "medium", "planning", "gpt-6.1-sol", False),
         ("openai", "gpt-6.1-sol", "medium", "execution", "gpt-5.6-terra", True),
         ("openai", "gpt-6-luna", "medium", "execution", "gpt-6-luna", False),
+        ("google", "gemini-4-hydrogen", "medium", "execution", "gemini-4-hydrogen", False),
         ("google", "gemini-3.8-flash", "medium", "execution", "gemini-3.8-flash", False),
         ("anthropic", "claude-haiku-5-5", "medium", "execution", "claude-haiku-5-5", False),
     ],
@@ -99,3 +101,20 @@ def test_approval_candidate_does_not_implicitly_raise_nonplanning_effort() -> No
     assert_launch_allowed(
         plan.approval_candidate, proof=proof, task_kind="execution", now=now
     )
+
+
+def test_hydrogen_is_the_google_default_and_3_8_flash_stays_by_name() -> None:
+    assert default_launch("google").launch_id == "gemini-4-hydrogen"
+    named = LaunchSpec("google", "gemini-3.8-flash", "medium", False)
+    assert plan_launch(named, task_kind="execution").effective == named
+
+
+@pytest.mark.parametrize("effort, fast", [("high", False), ("medium", True)])
+def test_a_named_alternate_keeps_its_effort_and_fast_pins(effort: str, fast: bool) -> None:
+    with pytest.raises(ModelGovernanceError, match="requires"):
+        plan_launch(LaunchSpec("google", "gemini-3.8-flash", effort, fast), task_kind="execution")
+
+
+def test_a_google_model_with_no_row_is_still_refused() -> None:
+    with pytest.raises(ModelGovernanceError, match="unlisted role model"):
+        plan_launch(LaunchSpec("google", "gemini-3.7-flash", "medium", False), task_kind="execution")
