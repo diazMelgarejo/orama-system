@@ -99,6 +99,50 @@ ensure_venv() {
   # shellcheck disable=SC1091
   source .venv/bin/activate
   python -m pip install -q --upgrade pip
+  install_local_search_tools
+}
+
+# The cloud image PATH includes /usr/local/bin and not $HOME/.local/bin.
+# The Code-review-graph MCP server runs `uvx` from that PATH. gbrain is the
+# garrytan/gbrain release binary, not a PyPI package. No database is created
+# and no embedding model is loaded.
+GBRAIN_VERSION="v0.60.809.0"
+GBRAIN_SHA256="3bcf86c547f955bd3b38071698702a15f4842ed1dc6e74009c3442c00bcba33c"
+
+publish_on_default_path() {
+  local name="$1" target="$2" dest="/usr/local/bin/${name}"
+  local current="" want=""
+  want="$(readlink -f "$target")"
+  if [[ -e "$dest" || -L "$dest" ]]; then
+    current="$(readlink -f "$dest" 2>/dev/null || true)"
+    [[ "$current" == "$want" ]] && return 0
+  fi
+  if [[ -w /usr/local/bin ]]; then
+    ln -sfn "$target" "$dest"
+  else
+    sudo -n ln -sfn "$target" "$dest"
+  fi
+}
+
+install_local_search_tools() {
+  local bin_dir gbrain tmp uv_dir
+  uv_dir="$(dirname "$(readlink -f "$UV_BIN")")"
+  bin_dir="${HOME}/.local/bin"
+  mkdir -p "$bin_dir"
+  gbrain="${bin_dir}/gbrain"
+  if ! [[ -x "$gbrain" ]] || ! "$gbrain" --version 2>/dev/null | grep -q "0.60.809.0"; then
+    tmp="$(mktemp)"
+    curl -fsSL -o "$tmp" \
+      "https://github.com/garrytan/gbrain/releases/download/${GBRAIN_VERSION}/gbrain-linux-x64"
+    echo "${GBRAIN_SHA256}  ${tmp}" | sha256sum -c -
+    install -m 755 "$tmp" "$gbrain"
+    rm -f "$tmp"
+  fi
+  publish_on_default_path uv "${uv_dir}/uv"
+  publish_on_default_path uvx "${uv_dir}/uvx"
+  publish_on_default_path gbrain "$gbrain"
+  # Match the unpinned MCP command `uvx code-review-graph serve`.
+  "${uv_dir}/uvx" code-review-graph --version >/dev/null
 }
 
 clone_sibling() {
