@@ -28,36 +28,139 @@ export_openclaw_paths() {
   export ALPHACLAW_CONTRIB_BRANCHES="${ALPHACLAW_CONTRIB_BRANCHES:-${ALPHACLAW_CONTRIB_BRANCH:-cursor/sync-attribution-guards-6421}}"
 }
 
+# Astral CPython 3.13.18. Mac evidence embeds SQLite 3.53.1; this linux gnu
+# build embeds 3.54.1. Image python3 3.12.3 embeds 3.45.1, under the
+# private-authority floor of 3.51.3, so the venv must not use it.
+PYTHON_BUNDLE="3.13.18"
+
 venv_healthy() {
   [[ -f .venv/bin/activate ]] && [[ -x .venv/bin/python ]] && .venv/bin/python -m pip --version >/dev/null 2>&1
 }
 
-ensure_python_venv_package() {
-  if python3 -c 'import ensurepip' >/dev/null 2>&1; then
-    return 0
+python_meets_sqlite_floor() {
+  "$1" -c 'import sqlite3; raise SystemExit(0 if sqlite3.sqlite_version_info >= (3, 51, 3) else 1)'
+}
+
+uv_supports_bundle() {
+  local bin="$1"
+  # Older uv catalogs (0.6.14) do not list 3.13.18 and do not refresh themselves.
+  "$bin" python list --managed-python "${PYTHON_BUNDLE}" 2>/dev/null | grep -Fq "${PYTHON_BUNDLE}"
+}
+
+ensure_uv() {
+  UV_BIN=""
+  if command -v uv >/dev/null 2>&1; then
+    UV_BIN="$(command -v uv)"
+  elif [[ -x "${HOME}/.local/bin/uv" ]]; then
+    UV_BIN="${HOME}/.local/bin/uv"
   fi
-  log "ensurepip missing; installing python3-venv via apt"
-  if ! command -v apt-get >/dev/null 2>&1; then
-    echo "cloud-install: apt-get not found; cannot install python3-venv" >&2
-    return 1
+  if [[ -z "$UV_BIN" ]] || ! uv_supports_bundle "$UV_BIN"; then
+    # The installer is unpinned and this script does not checksum the download.
+    # Privileges: the installer writes the uv binary under $HOME/.local/bin.
+    UV_INSTALL_DIR="${HOME}/.local/bin"
+    mkdir -p "$UV_INSTALL_DIR"
+    curl -fsSL https://astral.sh/uv/install.sh | env \
+      UV_INSTALL_DIR="$UV_INSTALL_DIR" \
+      UV_NO_MODIFY_PATH=1 \
+      sh
+    UV_BIN="${UV_INSTALL_DIR}/uv"
   fi
-  sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv python3.12-venv
 }
 
 ensure_venv() {
-  ensure_python_venv_package
+  ensure_uv
+  log "installing CPython ${PYTHON_BUNDLE}"
+  "$UV_BIN" python install "${PYTHON_BUNDLE}"
+  local bundle_py
+  # --system skips a project .venv. --managed-python alone still returns that
+  # venv when its interpreter is managed, which stops the floor check before
+  # a below-floor environment can be replaced.
+  bundle_py="$("$UV_BIN" python find --system --managed-python "${PYTHON_BUNDLE}")"
+  if ! python_meets_sqlite_floor "$bundle_py"; then
+    echo "cloud-install: CPython ${PYTHON_BUNDLE} embeds SQLite below 3.51.3" >&2
+    return 1
+  fi
   if [[ -d .venv ]] && ! venv_healthy; then
     log "removing broken .venv"
     rm -rf .venv
   fi
+  if [[ -x .venv/bin/python ]] && ! python_meets_sqlite_floor .venv/bin/python; then
+    log "removing .venv: embedded SQLite is below 3.51.3"
+    rm -rf .venv
+  fi
   if ! venv_healthy; then
-    log "creating .venv"
-    python3 -m venv .venv
+    log "creating .venv from CPython ${PYTHON_BUNDLE}"
+    "$UV_BIN" venv --python "${PYTHON_BUNDLE}" --seed .venv
+  fi
+  if ! python_meets_sqlite_floor .venv/bin/python; then
+    echo "cloud-install: .venv python embeds SQLite below 3.51.3" >&2
+    return 1
   fi
   # shellcheck disable=SC1091
   source .venv/bin/activate
   python -m pip install -q --upgrade pip
+  install_local_search_tools
+}
+
+# The cloud image PATH includes /usr/local/bin and not $HOME/.local/bin.
+# The Code-review-graph MCP server runs `uvx` from that PATH. gbrain is the
+# garrytan/gbrain release binary, not a PyPI package. No database is created
+# and no embedding model is loaded.
+GBRAIN_VERSION="v0.60.809.0"
+GBRAIN_SHA256="3bcf86c547f955bd3b38071698702a15f4842ed1dc6e74009c3442c00bcba33c"
+
+# Links NAME into ${PUBLISH_BIN_DIR:-/usr/local/bin}. When that directory is not
+# writable, the link is created with `sudo -n` (non-interactive, never prompts).
+# If that fails, the hook stops with a message naming the directory. This is the
+# only privilege escalation in the install hook.
+publish_on_default_path() {
+  local name="$1"
+  local target="$2"
+  local root="${PUBLISH_BIN_DIR:-/usr/local/bin}"
+  local dest="${root}/${name}"
+  local current="" want=""
+  want="$(readlink -f "$target")"
+  if [[ -e "$dest" || -L "$dest" ]]; then
+    current="$(readlink -f "$dest" 2>/dev/null || true)"
+    [[ "$current" == "$want" ]] && return 0
+  fi
+  mkdir -p "$root"
+  if [[ -w "$root" ]]; then
+    ln -sfn "$target" "$dest"
+  elif ! sudo -n ln -sfn "$target" "$dest" 2>/dev/null; then
+    echo "cloud-install: ${root} is not writable and passwordless sudo is unavailable; cannot link ${name} (needs write access to ${root} or sudo -n)" >&2
+    return 1
+  fi
+}
+
+gbrain_is_pinned() {
+  local reported
+  reported="$("$1" --version 2>/dev/null | awk 'NR==1 { print $2 }')"
+  [[ "$reported" == "${GBRAIN_VERSION#v}" ]]
+}
+
+install_local_search_tools() {
+  local bin_dir gbrain tmp uv_dir
+  uv_dir="$(dirname "$(readlink -f "$UV_BIN")")"
+  bin_dir="${HOME}/.local/bin"
+  mkdir -p "$bin_dir"
+  gbrain="${bin_dir}/gbrain"
+  if ! [[ -x "$gbrain" ]] || ! gbrain_is_pinned "$gbrain"; then
+    tmp="$(mktemp)"
+    if ! curl -fsSL -o "$tmp" "https://github.com/garrytan/gbrain/releases/download/${GBRAIN_VERSION}/gbrain-linux-x64" \
+      || ! echo "${GBRAIN_SHA256}  ${tmp}" | sha256sum -c - >/dev/null \
+      || ! install -m 755 "$tmp" "$gbrain"; then
+      rm -f "$tmp"
+      echo "cloud-install: gbrain ${GBRAIN_VERSION} download, checksum or install failed" >&2
+      return 1
+    fi
+    rm -f "$tmp"
+  fi
+  publish_on_default_path uv "${uv_dir}/uv"
+  publish_on_default_path uvx "${uv_dir}/uvx"
+  publish_on_default_path gbrain "$gbrain"
+  # Match the unpinned MCP command `uvx code-review-graph serve`.
+  "${uv_dir}/uvx" code-review-graph --version >/dev/null
 }
 
 clone_sibling() {
