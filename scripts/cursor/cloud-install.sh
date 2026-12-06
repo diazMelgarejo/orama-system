@@ -41,6 +41,12 @@ python_meets_sqlite_floor() {
   "$1" -c 'import sqlite3; raise SystemExit(0 if sqlite3.sqlite_version_info >= (3, 51, 3) else 1)'
 }
 
+uv_supports_bundle() {
+  local bin="$1"
+  # Older uv catalogs (0.6.14) do not list 3.13.18 and do not refresh themselves.
+  "$bin" python list --managed-python "${PYTHON_BUNDLE}" 2>/dev/null | grep -Fq "${PYTHON_BUNDLE}"
+}
+
 ensure_uv() {
   UV_BIN=""
   if command -v uv >/dev/null 2>&1; then
@@ -48,7 +54,7 @@ ensure_uv() {
   elif [[ -x "${HOME}/.local/bin/uv" ]]; then
     UV_BIN="${HOME}/.local/bin/uv"
   fi
-  if [[ -z "$UV_BIN" ]]; then
+  if [[ -z "$UV_BIN" ]] || ! uv_supports_bundle "$UV_BIN"; then
     # The installer is unpinned and this script does not checksum the download.
     # Privileges: the installer writes the uv binary under $HOME/.local/bin.
     UV_INSTALL_DIR="${HOME}/.local/bin"
@@ -66,7 +72,10 @@ ensure_venv() {
   log "installing CPython ${PYTHON_BUNDLE}"
   "$UV_BIN" python install "${PYTHON_BUNDLE}"
   local bundle_py
-  bundle_py="$("$UV_BIN" python find "${PYTHON_BUNDLE}")"
+  # --system skips a project .venv. --managed-python alone still returns that
+  # venv when its interpreter is managed, which stops the floor check before
+  # a below-floor environment can be replaced.
+  bundle_py="$("$UV_BIN" python find --system --managed-python "${PYTHON_BUNDLE}")"
   if ! python_meets_sqlite_floor "$bundle_py"; then
     echo "cloud-install: CPython ${PYTHON_BUNDLE} embeds SQLite below 3.51.3" >&2
     return 1

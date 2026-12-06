@@ -21,6 +21,8 @@ def test_cloud_install_pins_the_sqlite_floor_bundle() -> None:
     assert "python3 -m venv" not in script
     assert "python3.12-venv" not in script
     assert '"$UV_BIN" venv --python "${PYTHON_BUNDLE}" --seed .venv' in script
+    assert "uv_supports_bundle" in script
+    assert 'python find --system --managed-python "${PYTHON_BUNDLE}"' in script
 
 
 def test_cloud_install_is_valid_bash() -> None:
