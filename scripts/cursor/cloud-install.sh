@@ -28,32 +28,64 @@ export_openclaw_paths() {
   export ALPHACLAW_CONTRIB_BRANCHES="${ALPHACLAW_CONTRIB_BRANCHES:-${ALPHACLAW_CONTRIB_BRANCH:-cursor/sync-attribution-guards-6421}}"
 }
 
+# Astral CPython 3.13.18. Mac evidence embeds SQLite 3.53.1; this linux gnu
+# build embeds 3.54.1. Image python3 3.12.3 embeds 3.45.1, under the
+# private-authority floor of 3.51.3, so the venv must not use it.
+PYTHON_BUNDLE="3.13.18"
+
 venv_healthy() {
   [[ -f .venv/bin/activate ]] && [[ -x .venv/bin/python ]] && .venv/bin/python -m pip --version >/dev/null 2>&1
 }
 
-ensure_python_venv_package() {
-  if python3 -c 'import ensurepip' >/dev/null 2>&1; then
-    return 0
+python_meets_sqlite_floor() {
+  "$1" -c 'import sqlite3; raise SystemExit(0 if sqlite3.sqlite_version_info >= (3, 51, 3) else 1)'
+}
+
+ensure_uv() {
+  UV_BIN=""
+  if command -v uv >/dev/null 2>&1; then
+    UV_BIN="$(command -v uv)"
+  elif [[ -x "${HOME}/.local/bin/uv" ]]; then
+    UV_BIN="${HOME}/.local/bin/uv"
   fi
-  log "ensurepip missing; installing python3-venv via apt"
-  if ! command -v apt-get >/dev/null 2>&1; then
-    echo "cloud-install: apt-get not found; cannot install python3-venv" >&2
-    return 1
+  if [[ -z "$UV_BIN" ]]; then
+    # The installer is unpinned and this script does not checksum the download.
+    # Privileges: the installer writes the uv binary under $HOME/.local/bin.
+    UV_INSTALL_DIR="${HOME}/.local/bin"
+    mkdir -p "$UV_INSTALL_DIR"
+    curl -fsSL https://astral.sh/uv/install.sh | env \
+      UV_INSTALL_DIR="$UV_INSTALL_DIR" \
+      UV_NO_MODIFY_PATH=1 \
+      sh
+    UV_BIN="${UV_INSTALL_DIR}/uv"
   fi
-  sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv python3.12-venv
 }
 
 ensure_venv() {
-  ensure_python_venv_package
+  ensure_uv
+  log "installing CPython ${PYTHON_BUNDLE}"
+  "$UV_BIN" python install "${PYTHON_BUNDLE}"
+  local bundle_py
+  bundle_py="$("$UV_BIN" python find "${PYTHON_BUNDLE}")"
+  if ! python_meets_sqlite_floor "$bundle_py"; then
+    echo "cloud-install: CPython ${PYTHON_BUNDLE} embeds SQLite below 3.51.3" >&2
+    return 1
+  fi
   if [[ -d .venv ]] && ! venv_healthy; then
     log "removing broken .venv"
     rm -rf .venv
   fi
+  if [[ -x .venv/bin/python ]] && ! python_meets_sqlite_floor .venv/bin/python; then
+    log "removing .venv: embedded SQLite is below 3.51.3"
+    rm -rf .venv
+  fi
   if ! venv_healthy; then
-    log "creating .venv"
-    python3 -m venv .venv
+    log "creating .venv from CPython ${PYTHON_BUNDLE}"
+    "$UV_BIN" venv --python "${PYTHON_BUNDLE}" --seed .venv
+  fi
+  if ! python_meets_sqlite_floor .venv/bin/python; then
+    echo "cloud-install: .venv python embeds SQLite below 3.51.3" >&2
+    return 1
   fi
   # shellcheck disable=SC1091
   source .venv/bin/activate
