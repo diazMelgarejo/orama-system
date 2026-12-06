@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timezone
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Callable
@@ -27,6 +28,26 @@ HOLD = 60.0
 
 
 pytestmark = pytest.mark.usefixtures("offline_guard")
+
+@pytest.fixture(autouse=True)
+def hand_written_attestations(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests write attestation records by hand. A Perpetua-Tools that signs approvals refuses those on
+    macOS, so signing is switched off in the copies of its gate loaded here; Perpetua-Tools tests the signing."""
+
+    def switch_off(module: ModuleType) -> None:
+        if module.__name__.endswith(".human_gate") and hasattr(module, "device_owner_required"):
+            monkeypatch.setattr(module, "device_owner_required", lambda: False)
+
+    for module in [m for n, m in list(sys.modules.items()) if n.endswith(".human_gate")]:
+        switch_off(module)
+    load = SourceFileLoader.exec_module
+
+    def load_then_switch_off(loader: SourceFileLoader, module: ModuleType) -> None:
+        load(loader, module)
+        switch_off(module)
+
+    monkeypatch.setattr(SourceFileLoader, "exec_module", load_then_switch_off)
+
 
 def _load(rel: str, name: str):
     """Import the file at ROOT/rel as a fresh module registered in sys.modules under name."""

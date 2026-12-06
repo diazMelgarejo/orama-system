@@ -43,15 +43,22 @@ _load_local_file() {
   set -a
   # shellcheck disable=SC1090
   while IFS= read -r line || [ -n "$line" ]; do
-    line="${line%%#*}"
     line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-    [ -n "$line" ] || continue
+    case "$line" in ''|'#'*) continue ;; esac
     case "$line" in
       *=*)
         key="${line%%=*}"
         val="${line#*=}"
         key="$(printf '%s' "$key" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-        val="$(printf '%s' "$val" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | sed 's/^"\(.*\)"$/\1/' | sed "s/^'\(.*\)'$/\1/")"
+        val="$(printf '%s' "$val" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+        # As in load-local.ps1: a quoted value keeps everything inside the quotes, "#" included; an unquoted one
+        # ends at a "#" that starts it or follows whitespace.
+        case "$val" in
+          \"*) val="${val#\"}"; val="${val%%\"*}" ;;
+          \'*) val="${val#\'}"; val="${val%%\'*}" ;;
+          \#*) val="" ;;
+          *) val="$(printf '%s' "$val" | sed 's/[[:space:]]#.*$//;s/[[:space:]]*$//')" ;;
+        esac
         [ -n "$key" ] && export "$key=$val"
         ;;
     esac
