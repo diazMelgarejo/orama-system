@@ -1024,7 +1024,7 @@ def test_registered_private_phone_is_blocked_even_without_a_prefix(tmp_path, mon
 
     errors = repo_hygiene.scan_private_verboten_literals(tmp_path, ["verify.sh"])
 
-    assert errors == ["private verboten literal in tracked file: verify.sh"]
+    assert errors == ["private verboten literal in tracked file: verify.sh:1"]
 
 
 def test_registered_private_phone_matches_grouped_in_exempt_file(tmp_path, monkeypatch):
@@ -1037,7 +1037,7 @@ def test_registered_private_phone_matches_grouped_in_exempt_file(tmp_path, monke
     target = tmp_path / path
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(" ".join(["44", "7700", "900456"]), encoding="utf-8")
-    assert hygiene.scan_private_verboten_literals(tmp_path, [path]) == [f"private verboten literal in tracked file: {path}"]
+    assert hygiene.scan_private_verboten_literals(tmp_path, [path]) == [f"private verboten literal in tracked file: {path}:1"]
 
 
 def test_scanning_a_long_run_of_short_groups_takes_linear_time(tmp_path):
