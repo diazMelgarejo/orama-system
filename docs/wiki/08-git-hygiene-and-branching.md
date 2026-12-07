@@ -447,6 +447,28 @@ Types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `recovery`
 
 ---
 
+## Private-literal commit gate
+
+`scripts/git/private_literal_gate.py` is the canonical gate that keeps workstation-private
+literals (machine stem, account token, local path fragments) out of commits. The values live
+only in the gitignored local registry (`OPENCLAW_VERBOTEN_LITERALS`, else
+`.verboten-literals.local` at the OpenClaw workspace root); never write them in tracked files.
+
+- `scripts/git/commit-clean.sh` runs `private_literal_gate.py --staged` before `git write-tree`.
+  It scans the full staged blob of every staged path, so a literal staged and then removed from
+  the worktree is still refused. CI uses `--tracked` through `scripts/review/repo_hygiene.py`.
+- `forbidden_attribution` is a case-insensitive substring; `verboten_word` is a case-insensitive
+  whole word. Reports are `path:line` and never print the value.
+- Fail-closed opt-in: set `OPENCLAW_PRIVATE_LITERALS_REQUIRED=1` or run
+  `bash scripts/git/install-local-hooks.sh --operator-machine` (sets global git config
+  `openclaw.privateLiteralsRequired`). Required mode exits 1 with
+  `private literal registry missing or incomplete` when the registry is missing, unreadable,
+  empty, or lacks either key. The default install never sets it, so cloud agents are unaffected.
+- Status line on stderr (no contents): `private-literal registry: configured (<n> keys)`,
+  `missing`, `unreadable`, `empty`, or `not provisioned (CI)`.
+- Perpetua-Tools carries a byte-identical copy through `sync-attribution-guard-scripts.sh`; see
+  its runbook, `docs/coordination/private-literal-gate.md` in that repository.
+
 ## Portable paths in tracked files (no workstation leaks)
 
 `scripts/review/repo_hygiene.py` runs in CI
