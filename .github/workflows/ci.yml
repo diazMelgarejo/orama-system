@@ -49,6 +49,22 @@ jobs:
       - name: Guard-parity completeness (zero fragmentation, docs/v2/27)
         run: bash scripts/git/verify-guard-parity.sh
 
+      - name: Provision verboten-literals for CI
+        # Only when the repo secret is provisioned (never on fork PRs). Written to an
+        # ephemeral runner-temp file; the value is never echoed. The emptiness check is
+        # in the shell because a step's own env is not visible to its `if:` expression.
+        env:
+          OPENCLAW_VERBOTEN_LITERALS_CONTENT: ${{ secrets.OPENCLAW_VERBOTEN_LITERALS_CONTENT }}
+        run: |
+          if [ -z "$OPENCLAW_VERBOTEN_LITERALS_CONTENT" ]; then
+            echo "private-literal registry secret not provisioned; skipping"
+            exit 0
+          fi
+          literals_path="$RUNNER_TEMP/.verboten-literals.local"
+          printf '%s\n' "$OPENCLAW_VERBOTEN_LITERALS_CONTENT" > "$literals_path"
+          chmod 600 "$literals_path"
+          echo "OPENCLAW_VERBOTEN_LITERALS=$literals_path" >> "$GITHUB_ENV"
+
       - name: Repo hygiene gate
         env:
           EVENT_NAME: ${{ github.event_name }}
