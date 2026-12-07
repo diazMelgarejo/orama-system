@@ -82,12 +82,20 @@ open.** Release gates R4 to R8 are open, and `ORAMA_GRANT_SERVING` is unset.
 
 ## Operator actions pending
 
-1. Create the evidence prerelease `m1-gen2-evidence-2026-10-17` (target `902d2a8e…`)
-   **before 2027-01-15**, when the run artifacts expire.
-2. Apply branch protection to oramasys `main`, which is currently **not protected** (API 404).
-   Require the eight checks from the P0 plan: `test (3.11)`, `test (3.12)`, and
-   `offline-oracles` for production, policy-r3 and core-r3, each on 3.11 and 3.12.
-   Applying protection was refused for this session.
+The consumer tracks these tasks in the [Oramasys preservation plan](https://github.com/oramasys/oramasys/pull/105).
+
+1. Verify both original qualification ZIPs against the generation inventory
+   and all sealed digests before creating the prerelease. After upload, fetch
+   the assets again and record the release link, target and verified digests
+   here. Artifact expiry is January 15, 2027. Retain the exact fresh-install
+   job links above and distinguish those logs from the frozen qualification run.
+2. On December 7 the branch endpoint reported protected, and the effective
+   rules listed all eight P0 checks plus two Core gate checks. Preserve them.
+   Classic protection details returned HTTP 403. An authorized operator should
+   verify admin enforcement and required reviews are disabled, reconcile only
+   a confirmed discrepancy and record the readback here. If access is refused,
+   return the exact pending command and error to the operator.
+   [Effective rules](https://api.github.com/repos/oramasys/oramasys/rules/branches/main)
 
 ## Out of M1
 
