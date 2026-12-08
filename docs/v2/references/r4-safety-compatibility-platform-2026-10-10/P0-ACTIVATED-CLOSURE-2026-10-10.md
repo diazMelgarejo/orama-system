@@ -12,3 +12,7 @@ State machine outcome: STAGED, QUALIFIED, CANONICAL, **ACTIVATED**. Evidence is 
 
 Open operator item: branch protection requiring the eight checks. The next step is the
 Perpetua-Tools memory correction; T1 stays gated until the operator opens it.
+
+> **Update 2026-12-07:** the `4d217f6` pin above is historical. Oramasys `main` now pins Core
+> `6d75cfe08af95992dddffab13ae3019aa9c41350`; see the
+> [M1 closure record](M1-CLOSURE-AND-PIN-STATUS-2026-12-07.md).

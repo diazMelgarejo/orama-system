@@ -7,6 +7,22 @@ is held until the user confirms the existing PRs have merged.
 hold for one PR per affected repository; see the
 [C0 record](closure/c0-merge-reconciliation-2026-11-06.md).
 
+## December 7 execution order
+
+Two workstreams can proceed independently. The legacy publication gate starts
+in orama-system. Add the stdlib staged-file scanner to the guard-sync manifest,
+wire the Orama checker, CI registry provisioning, operator marker, and both
+commit paths. Prove refusal with a staged synthetic literal removed only from
+the worktree. PT then syncs the shared module and commit helper byte-identically,
+adds its episodic index check and runs its own acceptance suite.
+[PT specification and implementation plan](https://github.com/diazMelgarejo/Perpetua-Tools/pull/535)
+
+Oramasys owns evidence preservation, fresh-install provenance and branch-policy
+readback. Record the resulting receipts in the
+[dated M1 closure record](references/r4-safety-compatibility-platform-2026-10-10/M1-CLOSURE-AND-PIN-STATUS-2026-12-07.md).
+The accepted hosted installed set uses Core `6d75cfe`; R4/R5 real-host
+qualification and R6 independent review follow M1.
+
 ## Outcome and source authority
 
 One closure register replaces competing active checklists for this work. Earlier

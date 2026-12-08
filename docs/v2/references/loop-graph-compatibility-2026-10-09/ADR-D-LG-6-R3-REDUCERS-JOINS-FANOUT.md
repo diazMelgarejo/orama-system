@@ -4,6 +4,9 @@
 > `6d75cfe` is the current Oramasys production pin; see
 > [reconciliation](../../architecture-status-2026-11-06.md). Graph R3 and
 > Release 1–2 R3 are different gates.
+>
+> **2026-12-07:** the pre-R3 pin statement below is superseded. The pin is `6d75cfe` per the
+> [M1 closure record](../r4-safety-compatibility-platform-2026-10-10/M1-CLOSURE-AND-PIN-STATUS-2026-12-07.md).
 
 **Status:** approved by the operator on 2026-10-10. Implementation evidence: Perpetua Core
 PR #9 (merged as `4d217f6`) and Oramasys PR #25 (merged as `f4dbf33`). Production
