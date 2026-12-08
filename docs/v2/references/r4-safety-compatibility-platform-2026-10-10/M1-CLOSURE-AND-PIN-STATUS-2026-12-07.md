@@ -52,8 +52,8 @@ refused release creation, so the operator must create it.
 
 | Claim | Evidence | Status |
 | ----- | -------- | ------ |
-| Clean non-editable install of Core `6d75cfe08af95992dddffab13ae3019aa9c41350` | Oramasys CI run `39072373596` (push, merge `3a447d6`), jobs `test (3.11)` and `test (3.12)`, step "Verify clean non-editable production install from outside the checkout" prints `OK: clean non-editable install of Core 6d75cfe08af95992dddffab13ae3019aa9c41350` | VERIFIED |
-| Same result on the PR | Run `39074960305` | VERIFIED |
+| Clean non-editable install of Core `6d75cfe08af95992dddffab13ae3019aa9c41350` | Oramasys CI [run `39072373596`](https://github.com/oramasys/oramasys/actions/runs/39072373596) (push, merge `3a447d6`), jobs [`test (3.11)`](https://github.com/oramasys/oramasys/actions/runs/39072373596/job/117512453337) and [`test (3.12)`](https://github.com/oramasys/oramasys/actions/runs/39072373596/job/117512453169), step "Verify clean non-editable production install from outside the checkout" prints `OK: clean non-editable install of Core 6d75cfe08af95992dddffab13ae3019aa9c41350` | VERIFIED |
+| Same result on the PR | [Run `39074960305`](https://github.com/oramasys/oramasys/actions/runs/39074960305), jobs [`test (3.11)`](https://github.com/oramasys/oramasys/actions/runs/39074960305/job/117520080729) and [`test (3.12)`](https://github.com/oramasys/oramasys/actions/runs/39074960305/job/117520081098) | VERIFIED |
 | Verifier behaviour | `scripts/verify_production_install.py` checks `direct_url.json` `vcs_info.commit_id` and rejects editable installs | VERIFIED |
 
 ## T1, T2 and later merges
