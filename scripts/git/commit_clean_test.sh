@@ -31,6 +31,14 @@ run_in_repo() {
 }
 
 tmp="$(mktemp -d)"
+
+# Hermetic default linter: fixtures that stage Markdown must never fall through to
+# npx (with an empty HOME it has no cache and downloads from the network). This offline
+# stub passes silently; cases that test lint behaviour put their own stub earlier on PATH.
+mkdir -p "$tmp/default-bin"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/default-bin/markdownlint-cli2"
+chmod 0755 "$tmp/default-bin/markdownlint-cli2"
+export PATH="$tmp/default-bin:$PATH"
 trap 'rm -rf -- "$tmp" ${merge_tmp:+"$merge_tmp"} ${octopus_tmp:+"$octopus_tmp"}' EXIT
 
 # Start a --no-commit merge of <branch> onto <onto> and require MERGE_HEAD to exist.
