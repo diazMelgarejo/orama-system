@@ -100,6 +100,7 @@ GUARD_SYNC_CURSOR_RULES=(
 # itself where its subject is absent, so syncing it never adds a failing test to a repo.
 GUARD_SYNC_TESTS=(
   test_verify_before_claiming_conflict_scan.py
+  test_commit_clean_bash32.py
 )
 
 # Compatibility view for callers that address the legacy scripts/git-relative

@@ -205,7 +205,8 @@ if [[ "$dry_run" -eq 1 ]]; then
 fi
 
 commit_tree_args=("$tree")
-for parent_sha in "${parents[@]}"; do
+# ${arr[@]+...}: an empty array is "unbound" under set -u in macOS bash 3.2 (root commit).
+for parent_sha in ${parents[@]+"${parents[@]}"}; do
   commit_tree_args+=(-p "$parent_sha")
 done
 

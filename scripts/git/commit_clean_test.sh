@@ -7,7 +7,7 @@ failures=0
 
 # Isolate from the host: no operator opt-in marker, no real registry.
 export GIT_CONFIG_GLOBAL=/dev/null
-unset OPENCLAW_PRIVATE_LITERALS_REQUIRED OPENCLAW_VERBOTEN_LITERALS GITHUB_ACTIONS
+unset OPENCLAW_PRIVATE_LITERALS_REQUIRED OPENCLAW_VERBOTEN_LITERALS OPENCLAW_ROOT GITHUB_ACTIONS
 
 fail() {
   echo "FAIL: $*" >&2
@@ -339,7 +339,7 @@ if [[ "$gate_out" == *"notes.md:2"* ]]; then
 else
   fail "refusal output must name notes.md:2"
 fi
-if [[ "${gate_out,,}" == *zzmachinestem* ]]; then
+if printf '%s' "$gate_out" | grep -qi zzmachinestem; then
   fail "refusal output must not contain the matched value"
 else
   pass "refusal output omits the matched value"
