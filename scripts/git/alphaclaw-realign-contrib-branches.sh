@@ -47,12 +47,18 @@ for branch in "${branches[@]}"; do
 
   echo ">>> realign ${branch} onto ${INTEGRATION_BRANCH}"
 
-  mapfile -t commits < <(
+  # while-read, not mapfile: macOS /bin/bash is 3.2 (no mapfile).
+  commits=()
+  while IFS= read -r sha; do
+    if [[ -n "$sha" ]]; then commits+=("$sha"); fi
+  done < <(
     git log "${integration_sha}..${branch}" --reverse --format='%H' --no-merges -- \
       scripts/git .githooks .cursor AGENTS.md 2>/dev/null || true
   )
   if [[ "${#commits[@]}" -eq 0 ]]; then
-    mapfile -t commits < <(
+    while IFS= read -r sha; do
+      if [[ -n "$sha" ]]; then commits+=("$sha"); fi
+    done < <(
       git log "${integration_sha}..${branch}" --reverse --format='%H' --no-merges
     )
   fi
