@@ -353,6 +353,7 @@ class PhoneNumberPattern:
         return False
 
     def search(self, text: str) -> re.Match[str] | None:
+        """Return the first match that looks like a private phone number, or None."""
         for found in self._CANDIDATE.finditer(text):
             number = found["number"]
             if self._is_fiction(re.findall(r"\d+", number)):
@@ -1559,6 +1560,9 @@ def main() -> int:
     print(f"private-literal registry: {private_literal_gate.registry_status(root=root)}", file=sys.stderr)
 
     errors: list[str] = []
+    registry_problem = private_literal_gate.require_usable_registry(root=root)
+    if registry_problem:
+        errors.append(registry_problem)
     errors.extend(check_identity(root))
     errors.extend(scan_forbidden_identity(root, files))
     errors.extend(scan_private_verboten_literals(root, files))

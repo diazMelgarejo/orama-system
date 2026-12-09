@@ -1,3 +1,4 @@
+"""Tests for scripts/review/repo_hygiene.py: tracked-file scanners, git checks and CLI runs."""
 from __future__ import annotations
 
 import importlib.util
@@ -16,6 +17,7 @@ HYGIENE_PATH = ROOT / "scripts" / "review" / "repo_hygiene.py"
 
 
 def load_repo_hygiene():
+    """Load scripts/review/repo_hygiene.py as a fresh module by file path."""
     spec = importlib.util.spec_from_file_location("repo_hygiene", HYGIENE_PATH)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
@@ -24,6 +26,7 @@ def load_repo_hygiene():
 
 
 def find_bash() -> str:
+    """Return a bash path from HERMES_GIT_BASH_PATH, PATH or Git Bash; AssertionError if none."""
     candidates: list[str | None] = [
         os.environ.get("HERMES_GIT_BASH_PATH"),
         shutil.which("bash"),
@@ -45,6 +48,7 @@ def find_bash() -> str:
 
 
 def test_private_generated_config_is_not_tracked():
+    """Keeps the env and paths config files out of the git index."""
     tracked = subprocess.check_output(
         ["git", "-C", str(ROOT), "ls-files"],
         text=True,
@@ -56,6 +60,7 @@ def test_private_generated_config_is_not_tracked():
 
 
 def test_generated_artifact_patterns_are_blocked():
+    """Reports tracked generated artifacts (caches, wheels, build output) but not source files."""
     repo_hygiene = load_repo_hygiene()
     errors = repo_hygiene.check_generated_artifact_tracking(
         [
@@ -78,6 +83,7 @@ def test_generated_artifact_patterns_are_blocked():
 
 
 def test_git_internal_junk_is_blocked(tmp_path):
+    """Reports a macOS metadata file inside the git refs directory."""
     repo_hygiene = load_repo_hygiene()
     refs_dir = tmp_path / ".git" / "refs" / "heads"
     refs_dir.mkdir(parents=True)
@@ -89,6 +95,7 @@ def test_git_internal_junk_is_blocked(tmp_path):
 
 
 def test_scan_openclaw_workstation_layout_blocks_machine_path(tmp_path):
+    """Reports a machine-specific OpenClaw workspace path in a markdown file."""
     repo_hygiene = load_repo_hygiene()
     docs = tmp_path / "docs"
     docs.mkdir()
@@ -106,6 +113,7 @@ def test_scan_openclaw_workstation_layout_blocks_machine_path(tmp_path):
 
 
 def test_scan_tracked_secrets_blocks_google_and_telegram_tokens(tmp_path):
+    """Reports a Google API key and a Telegram token but accepts env placeholders."""
     repo_hygiene = load_repo_hygiene()
     cfg = tmp_path / "config"
     cfg.mkdir()
@@ -137,6 +145,7 @@ def test_scan_tracked_secrets_blocks_google_and_telegram_tokens(tmp_path):
 
 @pytest.mark.unit
 def test_scan_tracked_private_network_literals_blocks_config_ips(tmp_path: Path) -> None:
+    """Reports a private LAN IP in config JSON but accepts affinity slugs and env placeholders."""
     repo_hygiene = load_repo_hygiene()
     cfg = tmp_path / "bin" / "orama-system" / "config"
     cfg.mkdir(parents=True)
@@ -164,6 +173,7 @@ def test_scan_tracked_private_network_literals_blocks_config_ips(tmp_path: Path)
 def test_scan_tracked_private_network_literals_fails_closed_on_index_read_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Reports an error when the staged blob cannot be read from the git index."""
     repo_hygiene = load_repo_hygiene()
     cfg = tmp_path / "bin" / "orama-system" / "config"
     cfg.mkdir(parents=True)
@@ -171,6 +181,7 @@ def test_scan_tracked_private_network_literals_fails_closed_on_index_read_error(
     bad.write_text('{"gateway": "http://192.168.8.153:1234"}', encoding="utf-8")
 
     def fake_run(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        """Stand-in for subprocess.run that fails as if the path were not in the index."""
         return subprocess.CompletedProcess(
             args=[],
             returncode=1,
@@ -194,6 +205,7 @@ def test_scan_tracked_private_network_literals_fails_closed_on_index_read_error(
 def test_scan_tracked_private_network_literals_ignores_marker_inside_json_string(
     tmp_path: Path,
 ) -> None:
+    """A suppression marker inside a JSON string does not excuse a LAN IP on the line."""
     repo_hygiene = load_repo_hygiene()
     cfg = tmp_path / "config"
     cfg.mkdir()
@@ -216,6 +228,7 @@ def test_scan_tracked_private_network_literals_ignores_marker_inside_json_string
 def test_scan_tracked_private_network_literals_ignores_marker_inside_yaml_string(
     tmp_path: Path,
 ) -> None:
+    """A suppression marker inside a quoted YAML string does not excuse a LAN IP."""
     repo_hygiene = load_repo_hygiene()
     cfg = tmp_path / "bin" / "orama-system" / "config"
     cfg.mkdir(parents=True)
@@ -238,6 +251,7 @@ def test_scan_tracked_private_network_literals_ignores_marker_inside_yaml_string
 def test_scan_tracked_private_network_literals_honors_yaml_comment_suppression(
     tmp_path: Path,
 ) -> None:
+    """A real trailing YAML comment marker suppresses the LAN IP finding."""
     repo_hygiene = load_repo_hygiene()
     cfg = tmp_path / "bin" / "orama-system" / "config"
     cfg.mkdir(parents=True)
@@ -259,6 +273,7 @@ def test_scan_tracked_private_network_literals_honors_yaml_comment_suppression(
 def test_scan_tracked_private_network_literals_staged_index_reads_index_blob(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """With use_git_index the staged blob is scanned, not the clean worktree file."""
     repo_hygiene = load_repo_hygiene()
     cfg = tmp_path / "bin" / "orama-system" / "config"
     cfg.mkdir(parents=True)
@@ -269,6 +284,7 @@ def test_scan_tracked_private_network_literals_staged_index_reads_index_blob(
     def fake_run(
         cmd: list[str], *args: object, **kwargs: object
     ) -> subprocess.CompletedProcess[bytes]:
+        """Stand-in for subprocess.run returning a bad staged blob for the ``git show`` call."""
         if cmd[-2:] == ["show", ":bin/orama-system/config/agent_registry.json"]:
             return subprocess.CompletedProcess(
                 args=cmd,
@@ -293,6 +309,7 @@ def test_scan_tracked_private_network_literals_staged_index_reads_index_blob(
 
 
 def test_scan_personal_paths_blocks_user_home(tmp_path):
+    """Reports a personal absolute home path in a markdown file."""
     repo_hygiene = load_repo_hygiene()
     docs = tmp_path / "docs"
     docs.mkdir()
@@ -310,6 +327,7 @@ def test_scan_personal_paths_blocks_user_home(tmp_path):
 
 
 def test_markdown_link_hygiene_blocks_absolute_paths(tmp_path):
+    """Reports a markdown link with an absolute path but not relative or https links."""
     repo_hygiene = load_repo_hygiene()
     docs = tmp_path / "docs"
     docs.mkdir()
@@ -333,6 +351,7 @@ def test_markdown_link_hygiene_blocks_absolute_paths(tmp_path):
 
 
 def test_markdown_size_warnings_for_changed_files(tmp_path):
+    """Warns for a new file over 200 lines and an existing one over 500, not a short file."""
     repo_hygiene = load_repo_hygiene()
     docs = tmp_path / "docs"
     docs.mkdir()
@@ -357,6 +376,7 @@ def test_markdown_size_warnings_for_changed_files(tmp_path):
 
 
 def test_stale_skill_path_refs_are_blocked_in_hidden_tracked_files(tmp_path):
+    """Reports stale skill path and module references, including in hidden tracked files."""
     repo_hygiene = load_repo_hygiene()
     workflow_dir = tmp_path / ".github" / "workflows"
     workflow_dir.mkdir(parents=True)
@@ -379,6 +399,7 @@ def test_stale_skill_path_refs_are_blocked_in_hidden_tracked_files(tmp_path):
 
 
 def _age_lock_file(path: Path, seconds_old: float) -> None:
+    """Set the modification time of ``path`` to ``seconds_old`` seconds in the past."""
     import os
     import time
 
@@ -387,6 +408,7 @@ def _age_lock_file(path: Path, seconds_old: float) -> None:
 
 
 def test_scan_stale_git_locks_detects_lock_files(tmp_path):
+    """Reports abandoned lock files older than the stale-age threshold."""
     repo_hygiene = load_repo_hygiene()
     git_dir = tmp_path / ".git"
     (git_dir / "refs" / "heads").mkdir(parents=True)
@@ -412,6 +434,7 @@ def test_scan_stale_git_locks_detects_lock_files(tmp_path):
 
 
 def test_scan_stale_git_locks_clean_repo_returns_empty(tmp_path):
+    """Reports nothing for a repo without lock files."""
     repo_hygiene = load_repo_hygiene()
     git_dir = tmp_path / ".git" / "refs" / "heads"
     git_dir.mkdir(parents=True)
@@ -436,6 +459,7 @@ def test_scan_stale_git_locks_ignores_fresh_in_flight_lock(tmp_path: Path) -> No
 
 
 def test_scan_macos_dedup_dirs_detects_finder_dedup(tmp_path):
+    """Reports Finder dedup directories while skipping lookalike names and excluded trees."""
     repo_hygiene = load_repo_hygiene()
     (tmp_path / "foo 2").mkdir()
     (tmp_path / "bar 3").mkdir()
@@ -461,6 +485,7 @@ def test_scan_macos_dedup_dirs_detects_finder_dedup(tmp_path):
 
 
 def test_scan_macos_dedup_dirs_clean_tree_returns_empty(tmp_path):
+    """Reports nothing for a tree without dedup directories."""
     repo_hygiene = load_repo_hygiene()
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "foo2.py").write_text("x = 1\n", encoding="utf-8")
@@ -469,6 +494,7 @@ def test_scan_macos_dedup_dirs_clean_tree_returns_empty(tmp_path):
 
 
 def test_repo_hygiene_script_runs_clean():
+    """Running the hygiene script on this repository exits 0."""
     result = subprocess.run(
         [sys.executable, "scripts/review/repo_hygiene.py", "."],
         cwd=ROOT,
@@ -512,7 +538,7 @@ def test_scan_docv2_ordinal_collision_three_way_collision(tmp_path):
 
 
 def test_scan_docv2_ordinal_collision_clean_returns_empty(tmp_path):
-    """Sequential prefixes 00–22 with unique slugs must be accepted."""
+    """Distinct ordinal prefixes (00, 01, 22) with unique slugs are accepted."""
     repo_hygiene = load_repo_hygiene()
     docv2 = tmp_path / "docs" / "v2"
     docv2.mkdir(parents=True)
@@ -569,6 +595,7 @@ def test_scan_macos_ghost_git_refs_no_git_dir(tmp_path):
 
 
 def test_identity_check_script_is_shell_valid():
+    """scripts/git/check_identity.sh passes ``bash -n`` syntax checking."""
     subprocess.check_call([find_bash(), "-n", "scripts/git/check_identity.sh"], cwd=ROOT)
 
 
@@ -593,6 +620,7 @@ def test_identity_enforcement_is_scoped_to_cursor(monkeypatch):
 # ── repo_relative (new helper in repo_hygiene.py) ────────────────────────────
 
 def test_repo_relative_returns_posix_string(tmp_path):
+    """repo_relative returns a forward-slash path for a nested file."""
     repo_hygiene = load_repo_hygiene()
     nested = tmp_path / "some" / "nested" / "file.txt"
     result = repo_hygiene.repo_relative(nested, tmp_path)
@@ -601,12 +629,14 @@ def test_repo_relative_returns_posix_string(tmp_path):
 
 
 def test_repo_relative_direct_child(tmp_path):
+    """repo_relative returns just the file name for a direct child."""
     repo_hygiene = load_repo_hygiene()
     child = tmp_path / "file.txt"
     assert repo_hygiene.repo_relative(child, tmp_path) == "file.txt"
 
 
 def test_repo_relative_deep_git_path(tmp_path):
+    """repo_relative keeps a space-numbered ref path inside the git directory, forward slashes."""
     repo_hygiene = load_repo_hygiene()
     ref = tmp_path / ".git" / "refs" / "heads" / "main 2"
     result = repo_hygiene.repo_relative(ref, tmp_path)
@@ -734,6 +764,7 @@ def test_find_bash_falls_back_without_env_var(tmp_path, monkeypatch):
 # "pull-requests: write".
 
 def _write_workflow(tmp_path: Path, name: str, text: str) -> Path:
+    """Write a workflow file under the GitHub workflows directory and return its path."""
     workflow_dir = tmp_path / ".github" / "workflows"
     workflow_dir.mkdir(parents=True, exist_ok=True)
     path = workflow_dir / name
@@ -742,11 +773,13 @@ def _write_workflow(tmp_path: Path, name: str, text: str) -> Path:
 
 
 def test_workflow_permissions_no_workflow_dir_returns_empty(tmp_path):
+    """Reports nothing when the repo has no workflows directory."""
     repo_hygiene = load_repo_hygiene()
     assert repo_hygiene.check_workflow_permissions(tmp_path) == []
 
 
 def test_workflow_permissions_empty_workflow_dir_returns_empty(tmp_path):
+    """Reports nothing when the workflows directory is empty."""
     repo_hygiene = load_repo_hygiene()
     (tmp_path / ".github" / "workflows").mkdir(parents=True)
     assert repo_hygiene.check_workflow_permissions(tmp_path) == []
@@ -766,6 +799,7 @@ def test_workflow_permissions_ignores_workflows_without_write_markers(tmp_path):
 
 
 def test_workflow_permissions_flags_gh_pr_marker_without_permissions(tmp_path):
+    """Flags a workflow that runs ``gh pr`` without declaring any write permission."""
     repo_hygiene = load_repo_hygiene()
     _write_workflow(
         tmp_path,
@@ -780,6 +814,7 @@ def test_workflow_permissions_flags_gh_pr_marker_without_permissions(tmp_path):
 
 
 def test_workflow_permissions_accepts_contents_write(tmp_path):
+    """Accepts a write-marker workflow that declares contents: write."""
     repo_hygiene = load_repo_hygiene()
     _write_workflow(
         tmp_path,
@@ -791,6 +826,7 @@ def test_workflow_permissions_accepts_contents_write(tmp_path):
 
 
 def test_workflow_permissions_accepts_pull_requests_write(tmp_path):
+    """Accepts a write-marker workflow that declares pull-requests: write."""
     repo_hygiene = load_repo_hygiene()
     _write_workflow(
         tmp_path,
@@ -802,7 +838,7 @@ def test_workflow_permissions_accepts_pull_requests_write(tmp_path):
 
 
 def test_workflow_permissions_accepts_issues_write(tmp_path):
-    """New in this PR: 'issues: write' alone is now sufficient to satisfy the
+    """'issues: write' alone satisfies the
     write-permission requirement (previously only contents/pull-requests were
     accepted, which would have wrongly flagged issue-commenting workflows)."""
     repo_hygiene = load_repo_hygiene()
@@ -897,6 +933,7 @@ def test_workflow_permissions_any_of_three_permissions_satisfies_every_marker(
 
 
 def test_workflow_permissions_multiple_files_report_each_violation(tmp_path):
+    """Reports each violating workflow file separately and skips the compliant one."""
     repo_hygiene = load_repo_hygiene()
     _write_workflow(
         tmp_path,
@@ -948,6 +985,7 @@ def test_workflow_permissions_ignores_non_workflow_files(tmp_path):
 
 
 def test_placeholder_does_not_hide_another_value_on_the_line(tmp_path):
+    """An env placeholder on a line does not hide a phone number that follows it."""
     hygiene = load_repo_hygiene()
     placeholder = '{"apiKey":"${env:PROVIDER_KEY}"}'
     path = tmp_path / "settings.json"
@@ -1014,6 +1052,7 @@ def test_scan_tracked_secrets_blocks_real_looking_phone_numbers(tmp_path):
 
 
 def test_registered_private_phone_is_blocked_even_without_a_prefix(tmp_path, monkeypatch):
+    """Blocks a registry-listed bare phone number that has no channel prefix."""
     repo_hygiene = load_repo_hygiene()
     digits = "44" + "7700" + "900456"
     registry = tmp_path / "verboten.local"
@@ -1028,6 +1067,7 @@ def test_registered_private_phone_is_blocked_even_without_a_prefix(tmp_path, mon
 
 
 def test_registered_private_phone_matches_grouped_in_exempt_file(tmp_path, monkeypatch):
+    """Matches a registry phone written in groups, even in an identity-exempt file."""
     hygiene = load_repo_hygiene()
     digits = "44" + "7700" + "900456"
     registry = tmp_path / "verboten.local"
@@ -1041,8 +1081,61 @@ def test_registered_private_phone_matches_grouped_in_exempt_file(tmp_path, monke
 
 
 def test_scanning_a_long_run_of_short_groups_takes_linear_time(tmp_path):
+    """Scanning a very long run of short digit groups finishes in under two seconds."""
     repo_hygiene = load_repo_hygiene()
     (tmp_path / "long.md").write_text("+" + "12" + " 3" * 60000 + "\n", encoding="utf-8")
     started = time.monotonic()
     repo_hygiene.scan_tracked_secrets(tmp_path, ["long.md"])
     assert time.monotonic() - started < 2.0
+
+
+def _run_hygiene_in_tmp_repo(tmp_path: Path, registry_text: str | None, required: bool):
+    """Run the hygiene CLI in a temp git repo with a clean environment and chosen registry."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    gitconfig = tmp_path / "gitconfig"
+    gitconfig.write_text("[user]\n\tname = t\n\temail = t@example.invalid\n", encoding="utf-8")
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("GIT_") and k not in ("OPENCLAW_ROOT", "GITHUB_ACTIONS", "OPENCLAW_PRIVATE_LITERALS_REQUIRED")
+    }
+    env["GIT_CONFIG_GLOBAL"] = str(gitconfig)
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    registry = tmp_path / "registry.local"
+    if registry_text is not None:
+        registry.write_text(registry_text, encoding="utf-8")
+    env["OPENCLAW_VERBOTEN_LITERALS"] = str(registry)
+    if required:
+        env["OPENCLAW_PRIVATE_LITERALS_REQUIRED"] = "1"
+    for args in (["init", "-q"], ["add", "-A"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, env=env)
+    (repo / "note.txt").write_text("plain\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=env)
+    return subprocess.run(
+        [sys.executable, str(HYGIENE_PATH), str(repo)],
+        env=env,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+
+def test_required_mode_with_missing_registry_fails_closed(tmp_path):
+    """Required mode with no registry file exits non-zero with the incomplete-registry error."""
+    result = _run_hygiene_in_tmp_repo(tmp_path, None, required=True)
+    assert result.returncode != 0
+    assert "private literal registry missing or incomplete" in result.stderr
+
+
+def test_required_mode_with_incomplete_registry_fails_closed(tmp_path):
+    """Required mode with a registry missing required keys exits non-zero."""
+    result = _run_hygiene_in_tmp_repo(tmp_path, "verboten_word=zzsample\n", required=True)
+    assert result.returncode != 0
+    assert "private literal registry missing or incomplete" in result.stderr
+
+
+def test_optional_mode_with_missing_registry_does_not_add_registry_error(tmp_path):
+    """Optional mode with no registry file adds no registry error."""
+    result = _run_hygiene_in_tmp_repo(tmp_path, None, required=False)
+    assert "private literal registry missing or incomplete" not in result.stderr
