@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
 # Create a commit without running git commit hooks (avoids Cursor co-author injection).
+# Before commit-tree it runs the same gates as pre-commit; each names its canonical rule:
+#   verify-staged-for-commit.sh  docs/wiki/12-cursor-cloud-commit-attribution.md
+#   private_literal_gate.py      docs/wiki/08-git-hygiene-and-branching.md
+#   check_markdown_lint.sh       bin/orama-system/references/markdown-editing-rule.md
+#   check_bash32_compat.py       bin/orama-system/skills/git-history-surgery/references/bash-32-git-script-portability.md
+#   scripts/hooks/run_gates.sh   (Perpetua-Tools only) see that dispatcher's gate table
 set -euo pipefail
 
 usage() {
@@ -131,6 +137,14 @@ fi
 if [[ -x "$SCRIPT_DIR/check_markdown_lint.sh" ]]; then
   bash "$SCRIPT_DIR/check_markdown_lint.sh" || {
     echo "commit-clean: refusing to commit; markdown lint failed (branch tip unchanged)" >&2
+    exit 1
+  }
+fi
+
+# Bash 3.2 compatibility on lines this commit adds to shell scripts (forward-only).
+if [[ -f "$SCRIPT_DIR/check_bash32_compat.py" ]]; then
+  python3 "$SCRIPT_DIR/check_bash32_compat.py" --staged || {
+    echo "commit-clean: refusing to commit; bash 3.2 compatibility check failed (branch tip unchanged)" >&2
     exit 1
   }
 fi

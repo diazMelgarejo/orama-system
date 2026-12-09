@@ -357,6 +357,30 @@ else
   pass "required mode refuses when the registry is missing"
 fi
 
+# Bash 3.2 gate: a staged shell line using a bash-4 construct is refused, tip unchanged.
+b32_tmp="$(mktemp -d)"
+git -C "$b32_tmp" init -q
+git -C "$b32_tmp" config user.name "Test User"
+git -C "$b32_tmp" config user.email "codex@openai.com"
+mkdir -p "$b32_tmp/scripts/git"
+for helper in commit-clean.sh verify-staged-for-commit.sh banned_attribution_lib.sh private_literal_gate.py check_bash32_compat.py; do
+  install -m 0755 "$SCRIPT_DIR/$helper" "$b32_tmp/scripts/git/$helper"
+done
+printf 'base\n' >"$b32_tmp/README.md"
+git -C "$b32_tmp" add README.md
+git -C "$b32_tmp" commit -q -m "init"
+b32_tip="$(git -C "$b32_tmp" rev-parse HEAD)"
+printf '#!/usr/bin/env bash\nx="${1,,}"\n' >"$b32_tmp/tool.sh"  # bash32: ok (fixture: the construct under test)
+git -C "$b32_tmp" add tool.sh
+if run_in_repo "$b32_tmp" bash "$SCRIPT_DIR/commit-clean.sh" -m "bash4" >/dev/null 2>"$b32_tmp/err.log"; then
+  fail "commit-clean must refuse a staged bash-4 construct"
+elif [[ "$(git -C "$b32_tmp" rev-parse HEAD)" == "$b32_tip" ]] && grep -q 'tool.sh:2' "$b32_tmp/err.log"; then
+  pass "commit-clean refuses a staged bash-4 construct (tip unchanged, path:line reported)"
+else
+  fail "bash-4 refusal must keep the tip and report tool.sh:2"
+fi
+rm -rf "$b32_tmp"
+
 # A clean staged change commits normally (orama path: no run_gates.sh).
 gate_sha="$(run_in_repo "$gate_tmp" env OPENCLAW_PRIVATE_LITERALS_REQUIRED=1 OPENCLAW_VERBOTEN_LITERALS="$gate_registry" \
   bash "$SCRIPT_DIR/commit-clean.sh" -m "clean staged change" 2>/dev/null)" || gate_sha=""

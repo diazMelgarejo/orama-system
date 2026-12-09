@@ -14,6 +14,12 @@ if [ -x "$ROOT/scripts/git/check_markdown_lint.sh" ]; then
   bash "$ROOT/scripts/git/check_markdown_lint.sh" || exit 1
 fi
 
+# Bash 3.2 gate: lines this commit adds to shell scripts must run under macOS
+# /bin/bash (forward-only; canonical checker shared with commit-clean.sh and CI).
+if [ -f "$ROOT/scripts/git/check_bash32_compat.py" ]; then
+  python3 "$ROOT/scripts/git/check_bash32_compat.py" --staged || exit 1
+fi
+
 # Fast-fail: private LAN IPs in tracked config (3080/5080 endpoints → env vars).
 if [ -f "$ROOT/scripts/hooks/no_committed_lan_topology.py" ]; then
   if ! command -v python3 >/dev/null 2>&1; then

@@ -365,6 +365,11 @@ Rules:
 - Name a variable `path` (it is tied to `$PATH`), `status` or `argv`.
 - Rely on an unquoted here-doc delimiter, or backticks inside a double-quoted payload,
   to carry literal text.
+- Commit a bash-4 construct (`${v,,}`, `mapfile`, `declare -A`, `&>>`) to a shell script.
+  Hooks run under macOS `/bin/bash` 3.2. The `bash4-in-zsh` hook rule covers commands you
+  type; `scripts/git/check_bash32_compat.py` refuses added script lines at commit time
+  (CIDF LINT-010, card
+  [`bash-32-git-script-portability.md`](../git-history-surgery/references/bash-32-git-script-portability.md)).
 
 ## Related skills
 

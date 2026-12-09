@@ -50,6 +50,7 @@ GUARD_SYNC_EXECUTABLES=(
   scrub_dsstore.sh
   check_markdown_lint.sh
   private_literal_gate.py
+  check_bash32_compat.py
 )
 
 # Non-executable policy/data files (mode 0644 when synced).
@@ -101,6 +102,7 @@ GUARD_SYNC_CURSOR_RULES=(
 GUARD_SYNC_TESTS=(
   test_verify_before_claiming_conflict_scan.py
   test_commit_clean_bash32.py
+  test_check_bash32_compat.py
 )
 
 # Compatibility view for callers that address the legacy scripts/git-relative

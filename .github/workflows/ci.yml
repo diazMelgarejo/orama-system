@@ -49,6 +49,17 @@ jobs:
       - name: Guard-parity completeness (zero fragmentation, docs/v2/27)
         run: bash scripts/git/verify-guard-parity.sh
 
+      - name: Bash 3.2 compatibility (shell lines this PR adds)
+        # Forward-only: existing lines are never re-checked. The range diff needs the
+        # merge base, so a shallow checkout is deepened first.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --quiet --unshallow origin 2>/dev/null || true
+          git fetch --no-tags --quiet origin "$BASE_SHA"
+          python3 scripts/git/check_bash32_compat.py --range "$BASE_SHA" HEAD
+
       - name: Provision verboten-literals for CI
         # Only when the repo secret is provisioned (never on fork PRs). Written to an
         # ephemeral runner-temp file; the value is never echoed. The emptiness check is
