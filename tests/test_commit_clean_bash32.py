@@ -20,12 +20,14 @@ BASH4_CASE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(,,|\^\^|,|\^)\}")
 
 @pytest.mark.parametrize("rel", SCRIPTS)
 def test_no_bash4_case_conversion(rel: str) -> None:
+    """Neither script uses bash-4 case conversion expansions."""
     text = (ROOT / rel).read_text(encoding="utf-8")
     hits = [n for n, line in enumerate(text.splitlines(), 1) if BASH4_CASE.search(line)]
     assert hits == [], f"{rel}: bash-4-only case conversion on lines {hits}"
 
 
 def test_commit_clean_test_completes_under_system_bash() -> None:
+    """The commit-clean test script runs to its summary line under /bin/bash."""
     bash = Path("/bin/bash")
     if not bash.exists():
         pytest.skip("no /bin/bash")
