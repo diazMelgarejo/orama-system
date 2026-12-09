@@ -255,3 +255,142 @@ def test_path_hygiene_exemption_skips_only_fragments(tmp_path, monkeypatch):
     assert gate.scan_text(exempt, f"word {WORD}\n", reg) == [1]
     assert gate.scan_text(exempt, f"x {STEM}\n", reg) == [1]
     assert gate.scan_text(".agent/memory/other.py", "pattern zzfrag here\n", reg) == [1]
+
+
+@pytest.mark.parametrize(
+    ("line", "problem"),
+    [
+        (f'verboten_word="{WORD}', "unterminated quoted value"),
+        (f'verboten_word="{WORD}\\"', "unterminated quoted value"),
+        (f'verboten_word="{WORD}"x', "unexpected text after closing quote"),
+        (f'verboten_word="{WORD}"#note', "unexpected text after closing quote"),
+        (f'verboten_word="{WORD}" more', "unexpected text after closing quote"),
+    ],
+)
+def test_malformed_quoted_value_is_a_content_free_syntax_error(tmp_path, monkeypatch, line, problem):
+    """A malformed quoted value is never stored; the error names the line and class only."""
+    _registry(tmp_path, monkeypatch, f"forbidden_attribution={STEM}\n{line}\n")
+    reg = gate.load_registry(tmp_path)
+    assert reg.errors == (f"line 2: {problem}",)
+    assert reg.get("verboten_word") == ()
+    message = gate.registry_problem(reg)
+    assert message is not None and "line 2" in message
+    assert WORD not in message and STEM not in message
+    monkeypatch.setenv(gate.REQUIRED_ENV, "1")
+    assert gate.require_usable_registry(reg) == message
+
+
+def test_valid_quoted_forms_have_no_errors(tmp_path, monkeypatch):
+    """Escapes, a trailing note, trailing whitespace and an empty quoted value are not errors."""
+    _registry(
+        tmp_path,
+        monkeypatch,
+        f'forbidden_attribution="{STEM}"   \nverboten_word="a\\"b\\\\" # note\nprivate_phone=""\n',
+    )
+    reg = gate.load_registry(tmp_path)
+    assert reg.errors == ()
+    assert reg.get("verboten_word") == ('a"b\\',)
+    assert reg.get("private_phone") == ()
+
+
+def test_cli_fails_closed_on_syntax_error_even_when_not_required(tmp_path, monkeypatch, capsys):
+    """The CLI exits 1 on a malformed registry without the opt-in, naming only line and class."""
+    _registry(tmp_path, monkeypatch, f'forbidden_attribution={STEM}\nverboten_word="{WORD}\n')
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    assert gate.main(["--staged", "--repo", str(repo)]) == 1
+    err = capsys.readouterr().err
+    assert "line 2: unterminated quoted value" in err
+    assert WORD not in err and STEM not in err
+
+
+def _staged_repo(tmp_path, files):
+    """Create a git repo under tmp_path, stage ``files`` (path -> text) and return it."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    for rel, text in files.items():
+        target = repo / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", rel], check=True)
+    return repo
+
+
+IDENTITY_REGISTRY = BASE_REGISTRY + "owner_name=zzowner\n"
+EXEMPT_LIST = "# exempt paths\n\n./docs/allowed.md\nnotes/ok.md\n"
+
+
+def test_load_identity_exempt_list_parses_staged_and_worktree(tmp_path):
+    """The list parser ignores blanks and comments, and reads the index or the worktree as asked."""
+    repo = _staged_repo(tmp_path, {"exempt.txt": EXEMPT_LIST})
+    (repo / "exempt.txt").write_text("changed.md\n", encoding="utf-8")
+    assert gate.load_identity_exempt_list(repo, "exempt.txt", staged=True) == frozenset(
+        {"docs/allowed.md", "notes/ok.md"}
+    )
+    assert gate.load_identity_exempt_list(repo, "exempt.txt", staged=False) == frozenset({"changed.md"})
+
+
+@pytest.mark.parametrize("staged", [True, False])
+def test_load_identity_exempt_list_missing_fails_closed(tmp_path, staged):
+    """A missing list raises RuntimeError rather than returning an empty set."""
+    repo = _staged_repo(tmp_path, {"a.md": "x\n"})
+    with pytest.raises(RuntimeError, match="not found"):
+        gate.load_identity_exempt_list(repo, "absent.txt", staged=staged)
+    with pytest.raises(RuntimeError, match="repo-relative"):
+        gate.load_identity_exempt_list(repo, "../escape.txt", staged=staged)
+
+
+def test_staged_identity_checked_in_index_blob_not_worktree(tmp_path, monkeypatch, capsys):
+    """The staged blob holds the identity, the worktree copy is clean: hit as path:line, no value."""
+    _registry(tmp_path, monkeypatch, IDENTITY_REGISTRY)
+    repo = _staged_repo(tmp_path, {"doc.md": "clean\nowner zzowner here\n", "exempt.txt": EXEMPT_LIST})
+    (repo / "doc.md").write_text("clean\nclean\n", encoding="utf-8")
+    assert gate.main(["--staged", "--repo", str(repo)]) == 0
+    capsys.readouterr()
+    assert gate.main(["--staged", "--repo", str(repo), "--identity-exempt-list", "exempt.txt"]) == 1
+    err = capsys.readouterr().err
+    assert "private verboten literal in doc.md:2" in err
+    assert "zzowner" not in err
+
+
+def test_staged_identity_exempt_path_has_no_hit(tmp_path, monkeypatch):
+    """A path named in the staged list is not checked for the identity keys."""
+    _registry(tmp_path, monkeypatch, IDENTITY_REGISTRY)
+    repo = _staged_repo(tmp_path, {"docs/allowed.md": "zzowner\n", "exempt.txt": EXEMPT_LIST})
+    assert gate.main(["--staged", "--repo", str(repo), "--identity-exempt-list", "exempt.txt"]) == 0
+
+
+def test_staged_exempt_list_is_read_from_the_index(tmp_path, monkeypatch):
+    """Editing the list in the worktree only does not widen the exemptions."""
+    _registry(tmp_path, monkeypatch, IDENTITY_REGISTRY)
+    repo = _staged_repo(tmp_path, {"doc.md": "zzowner\n", "exempt.txt": "other.md\n"})
+    (repo / "exempt.txt").write_text("doc.md\n", encoding="utf-8")
+    assert gate.main(["--staged", "--repo", str(repo), "--identity-exempt-list", "exempt.txt"]) == 1
+
+
+def test_identity_exempt_list_missing_is_a_clear_error(tmp_path, monkeypatch, capsys):
+    """A missing list makes both modes exit 1 with a clear message."""
+    _registry(tmp_path, monkeypatch, IDENTITY_REGISTRY)
+    repo = _staged_repo(tmp_path, {"doc.md": "clean\n"})
+    for mode in ("--staged", "--tracked"):
+        assert gate.main([mode, "--repo", str(repo), "--identity-exempt-list", "absent.txt"]) == 1
+        assert "identity exempt list absent.txt not found" in capsys.readouterr().err
+
+
+def test_tracked_identity_uses_worktree_list(tmp_path, monkeypatch):
+    """With --tracked the identity keys and the list both come from the worktree."""
+    _registry(tmp_path, monkeypatch, IDENTITY_REGISTRY)
+    repo = _staged_repo(tmp_path, {"doc.md": "zzowner\n", "exempt.txt": "doc.md\n"})
+    assert gate.main(["--tracked", "--repo", str(repo)]) == 0
+    assert gate.main(["--tracked", "--repo", str(repo), "--identity-exempt-list", "exempt.txt"]) == 0
+    (repo / "exempt.txt").write_text("other.md\n", encoding="utf-8")
+    assert gate.main(["--tracked", "--repo", str(repo), "--identity-exempt-list", "exempt.txt"]) == 1
+
+
+def test_identity_exempt_list_rejected_with_status(tmp_path, monkeypatch):
+    """The option is only valid with --staged or --tracked."""
+    _registry(tmp_path, monkeypatch)
+    with pytest.raises(SystemExit):
+        gate.main(["--status", "--identity-exempt-list", "x.txt"])
