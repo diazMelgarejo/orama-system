@@ -57,6 +57,7 @@ class Rule:
     bad: tuple[str, ...]
     good: tuple[str, ...]
     zsh_only: bool = False  # skipped when the command's body runs under bash
+    raw: bool = False  # check sees the full command, heredoc bodies included
 
 
 def pat(pattern: str) -> Callable[[str, str], bool]:
@@ -89,6 +90,7 @@ def _mask_quotes(command: str, *, double: bool = True) -> str:
 
 
 def _bash4_in_zsh(command: str, _cwd: str) -> bool:
+    """Bash-4 case conversion or `mapfile`/`readarray`, including inside `$(...)` bodies."""
     expansions = _mask_quotes(command, double=False)
     executable = _mask_quotes(command)
     return bool(re.search(r"\$\{[A-Za-z_]\w*(?:,,|\^\^|,|\^)\}", expansions)
@@ -236,6 +238,56 @@ def _codex_review_stdin(command: str, _cwd: str) -> bool:
     return any(not re.search(r"<[ \t]*/dev/null", m.group(1)) for m in re.finditer(STMT + r"codex[ \t]+review\b" + args, command, re.M))
 
 
+EDIT_STMT = re.compile(STMT + r"(?:sed[ \t]+(?:-[A-Za-z]*[ \t]+)*(?:-i|--in-place)\b|perl[ \t]+-[A-Za-z]*i"
+                       r"|git[ \t]+apply\b|patch[ \t])", re.M)
+HEREDOC_WRITER = re.compile(r"\b(?:cat|tee)\b[^\n]*(?:>|\btee\b)|\btee[ \t]")
+BODY_WRITE = re.compile(r"\.write_(?:text|bytes)\(|\bopen\([^)]*['\"][wax]\+?b?['\"]|\bos\.replace\("
+                        r"|\bshutil\.(?:copy|move)|\bsed[ \t]+-i|^[^#\n]*[^<>&\d]>[ \t]*[\w./\"'$]", re.M)
+TEST_STMT = re.compile(STMT + r"(?P<cmd>(?:python3?[ \t]+-m[ \t]+)?pytest\b|(?:bash[ \t]+)?\S*_test\.sh\b"
+                       r"|python3?[ \t]+-m[ \t]+unittest\b|npm[ \t]+(?:run[ \t]+)?test\b|bash[ \t]+-n\b)", re.M)
+SET_E = re.compile(STMT + r"set[ \t]+-[A-Za-z]*e", re.M)
+PROOF = re.compile(r"\bgrep[ \t]+-[A-Za-z]*[qc]|\bgit[ \t]+diff\b|\bcmp\b|\bdiff[ \t]+-q|\btest[ \t]+-s|\[[ \t]+-s")
+
+
+def _edit_test_pairs(command: str) -> list[tuple[str, bool]]:
+    """Return (text between an edit and the next test, set -e active) for each edit followed by a test.
+
+    Edits: `sed -i`, `perl -i`, `git apply`, `patch`, and heredocs that write files (a writing
+    `cat`/`tee` header, or a body that writes). Quoted text is ignored.
+    """
+    stripped = strip_heredocs(command)
+    masked = _mask_quotes(stripped)
+    edits = [m.end() for m in EDIT_STMT.finditer(masked)]
+    for m in HEREDOC.finditer(command):
+        header, _, body = m.group(0).partition("\n")
+        if HEREDOC_WRITER.search(header) or BODY_WRITE.search(body):
+            at = stripped.find(header)
+            if at >= 0:
+                edits.append(at + len(header))
+    tests = [m.start("cmd") for m in TEST_STMT.finditer(masked)]
+    pairs = []
+    for e in sorted(edits):
+        later = [t for t in tests if t >= e]
+        if later:
+            set_e = any(m.start() < e for m in SET_E.finditer(masked))
+            pairs.append((masked[e:later[0]], set_e))
+    return pairs
+
+
+def _edit_then_test_unchained(command: str, _cwd: str) -> bool:
+    """A test runs even if the edit before it failed: `;`, a newline or `||` without `set -e`."""
+    for between, set_e in _edit_test_pairs(command):
+        joined = re.sub(r"&&[ \t]*\\?\n|\\\n", " ", between)
+        if not set_e and re.search(r";|\n|\|\||(?<![&>|])&(?!&)", joined):
+            return True
+    return False
+
+
+def _edit_then_test_unproven(command: str, _cwd: str) -> bool:
+    """A fail-fast edit is followed by a test with no check that the edit landed."""
+    return any(not PROOF.search(between) for between, _ in _edit_test_pairs(command))
+
+
 RULES: tuple[Rule, ...] = (
     Rule("zsh-set-unquoted", "deny", "`set -- $var` does not word-split in zsh",
          "use an array (`args=(a b); set -- \"${args[@]}\"`) or loop with `while IFS= read -r x`",
@@ -318,6 +370,22 @@ RULES: tuple[Rule, ...] = (
          "use `tr '[:upper:]' '[:lower:]'` and `while IFS= read -r line`",
          _bash4_in_zsh,
          ("x=${y,,}", "mapfile -t a < f"), ("x=$(echo \"$y\" | tr A-Z a-z)", "echo ok"), zsh_only=True),
+    Rule("edit-then-test-unchained", "deny",
+         "a test in the same command still runs when the edit before it failed (`;`, newline or `||`)",
+         "chain edit, proof and test with `&&` (or start with `set -e`), e.g. "
+         "`edit && grep -q <new text> <file> && pytest`",
+         _edit_then_test_unchained,
+         ("sed -i '' 's/a/b/' f.py; pytest -q",
+          "python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q"),
+         ("sed -i '' 's/a/b/' f.py && grep -q b f.py && pytest -q",
+          "python3 - <<'EOF'\nprint(1)\nEOF\npytest -q",
+          "pytest -q; sed -i '' 's/a/b/' f.py"), raw=True),
+    Rule("edit-then-test-unproven", "warn",
+         "the test may run against code the edit never reached: nothing checks that the edit landed",
+         "put a postcondition between edit and test: `grep -q <new text> <file>`, `git diff --stat -- <file>`, or `cmp`",
+         _edit_then_test_unproven,
+         ("sed -i '' 's/a/b/' f.py && pytest -q",),
+         ("sed -i '' 's/a/b/' f.py && grep -q b f.py && pytest -q", "pytest -q"), raw=True),
     Rule("gnu-only-flags", "deny", "GNU-only flags that BSD tools on macOS reject (`date -d`, `stat -c`, `find -printf`, ...)",
          "use `date -v`, `stat -f`, `python3`, `base64 | tr -d '\\n'`, `sed '$d'`, `xargs -0`",
          pat(r"\bdate[ \t]+(?:-\w+[ \t]+)*-d\b|\bstat[ \t]+(?:-\w+[ \t]+)*-c\b|\bfind\b[^|;\n]*-printf\b|\bbase64[ \t]+(?:-\w+[ \t]+)*-w\d*(?=[ \t]|$)|\bhead[ \t]+-n[ \t]*-\d|\bxargs[ \t]+(?:-\w+[ \t]+)*-d\b"),
@@ -354,6 +422,7 @@ def evaluate(command: str, cwd: str) -> list[Rule]:
     outer_input = "".join(outer_chars)
 
     def mask_bash_body(match: re.Match[str]) -> str:
+        """Blank a `bash -c` body (it runs under bash), keeping caller-side expansions."""
         body = match.group("body")
         # Parameter expansions in double-quoted bash arguments run in the caller.
         if body.startswith('"') and not _in_single_quotes(contexts, match.start()):
@@ -370,7 +439,8 @@ def evaluate(command: str, cwd: str) -> list[Rule]:
     return [
         rule for rule in RULES
         if rule.id not in escaped
-        and any(rule.check(scope, cwd) for scope in (outer_scopes if rule.zsh_only else (stripped,)))
+        and any(rule.check(scope, cwd) for scope in (
+            (command,) if rule.raw else outer_scopes if rule.zsh_only else (stripped,)))
     ]
 
 

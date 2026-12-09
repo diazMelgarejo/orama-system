@@ -279,3 +279,50 @@ def test_rendered_table_rows_never_split_on_a_pipe_inside_a_cell() -> None:
 def test_self_test_passes() -> None:
     done = subprocess.run([sys.executable, str(GOTCHAS), "--self-test"], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+# --- edit-then-test: the code under test must be the edited code (2026-12-09) ---------------
+# The incident: a python heredoc's own assert stopped an edit, but the command continued with
+# `;`/newlines and ran the test against the unchanged file.
+
+UNCHAINED = "edit-then-test-unchained"
+UNPROVEN = "edit-then-test-unproven"
+HEREDOC_EDIT = "python3 - <<'EOF'\nfrom pathlib import Path\nPath('f.py').write_text('x')\nEOF\n"
+
+
+@pytest.mark.parametrize("command", [
+    "sed -i '' 's/a/b/' f.py; python3 -m pytest -q",
+    HEREDOC_EDIT + "python3 -m pytest -q tests",
+    "perl -pi -e 's/a/b/' f.sh\nbash scripts/f_test.sh",
+    "python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\ngrep -q x f.py; pytest",
+])
+def test_unchained_edit_then_test_is_denied(command: str, cwd: str) -> None:
+    """A test that runs even when the preceding edit failed is blocked."""
+    assert UNCHAINED in _ids(command, cwd)
+    assert next(r for r in sg.RULES if r.id == UNCHAINED).level == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "sed -i '' 's/a/b/' f.py && grep -q b f.py && python3 -m pytest -q",
+    "set -e\n" + HEREDOC_EDIT + "grep -q x f.py\npytest -q",
+    "set -euo pipefail; sed -i '' 's/a/b/' f.py; git diff --quiet -- f.py && exit 1; pytest",
+    "python3 - <<'EOF'\nprint(1)\nEOF\npytest -q",
+    "pytest -q; sed -i '' 's/a/b/' f.py",
+    "echo 'sed -i x f; pytest'",
+])
+def test_fail_fast_or_non_edit_commands_pass(command: str, cwd: str) -> None:
+    """Fail-fast chains, read-only heredocs, tests before edits and quoted text are allowed."""
+    assert UNCHAINED not in _ids(command, cwd)
+
+
+def test_chained_edit_without_postcondition_warns(cwd: str) -> None:
+    """A fail-fast edit followed directly by a test, with no proof the edit landed, warns."""
+    ids = _ids("sed -i '' 's/a/b/' f.py && python3 -m pytest -q", cwd)
+    assert UNPROVEN in ids and UNCHAINED not in ids
+    assert next(r for r in sg.RULES if r.id == UNPROVEN).level == "warn"
+
+
+def test_postcondition_between_edit_and_test_silences_the_warning(cwd: str) -> None:
+    """grep -q / git diff / cmp between the edit and the test count as proof."""
+    for proof in ("grep -q b f.py", "git diff --stat -- f.py", "cmp -s f.py g.py || true"):
+        assert UNPROVEN not in _ids(f"sed -i '' 's/a/b/' f.py && {proof} && pytest -q", cwd), proof
