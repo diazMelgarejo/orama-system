@@ -24,6 +24,12 @@
       "prompt": "/skillify",
       "expected_output": "Classifies as AFRP Type D (ambiguous), not Type A/C just because a named skill was invoked -- recognizes at least three tools answer to 'skillify' with unrelated jobs (this repo's canonical skill builder, gstack's browser-scrape codifier, Anthropic's skill-creator plugin), and raises an AskUserQuestion interrupt to disambiguate rather than assuming this repo's tool was meant. Matches AFRP failure-modes.md Failure Mode 6 and oramasys-skillify's Workflow step 0.",
       "files": []
+    },
+    {
+      "id": 5,
+      "prompt": "oramasys: here are two plans and a review for the same PR (plan-a.md, plan-b.zip, review.md). Make the best of them.",
+      "expected_output": "Applies the input-synthesis default without being asked: reads every input and the live sources they summarize, flags stale inputs, gives one steelman/weakest-point row per input, writes a dedup map and one shared mechanism, splits work by file ownership with interface contracts, dispatches parallel subagents at the harness's medium tier (Sonnet 5.5 medium in Claude, GPT-6.1 Terra medium in Codex) in isolated checkouts, then re-verifies each report itself (green re-run, red at the starting code) before committing once and pushing once per repo.",
+      "files": []
     }
   ]
 }

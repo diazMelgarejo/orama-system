@@ -1,11 +1,14 @@
 ---
 name: oramasys-method
 description: >-
-  Use when the user asks for ultrathink, oramasys, deep multi-step reasoning,
+  Use when the user asks for ultrathink, oramasys, to think deeply, a systematic
+  approach, deep multi-step reasoning,
   architecture, a complex refactor, careful planning, or an additive PR merge.
   The successor to ultrathink-system applies the orama-system five-stage method,
   AFRP gate, and CIDF guard.
-version: "1.3.4"
+  Default when given input files, plans or reviews: steelman each, fix the weakest
+  point, synthesize, and finish in parallel subagents.
+version: "1.3.5"
 license: Apache 2.0
 compatibility: claude-code, cowork, codex, openclaw
 allowed-tools: bash, file-operations, web-search, subagent-creation, mcp-oramasys
@@ -15,6 +18,7 @@ triggers:
   - system overhaul
   - architecture work
   - rigorous multi-step plan
+  - review these plans
 when_to_use: Use for non-trivial, design-heavy, or cross-branch work; use a direct answer for a small factual lookup.
 ---
 
@@ -65,6 +69,15 @@ Type → Mode mapping:
   `ultracode`/explicit-ask opt-in gate, never a bespoke dispatch loop, with
   mandatory tiered model selection; see the workflow reference. Fallback
   and alternate harness paths: `docs/standards/model-governance.md`.)
+
+## Step 0.5 — Default input synthesis
+
+When the request carries input files, pasted texts, plans, handoffs or reviews, the standing
+directive applies without being restated: review their durability and elegance, improve each at
+its weakest, give its best intentions the best interpretation, and finish all of it in parallel
+subagents (Sonnet 5.5 medium in Claude, GPT-6.1 Terra medium in ChatGPT/Codex, Gemini 4
+Hydrogen medium in Antigravity). Protocol,
+model table and opt-outs: `references/input-synthesis-default.md`.
 
 ## Step 1 — Search FIRST (frugality, non-negotiable)
 
@@ -206,6 +219,7 @@ router; CIDF is the content-insertion guard; CRG is code-review-graph.
 ## References
 
 - `references/5-stage-methodology.md` — full 5-stage process + 6 directives
+- `references/input-synthesis-default.md` — default for inputs: steelman, fix the weakest point, synthesize, parallel subagents
 - `references/integrative-merge.md` — **PR merge / conflict harmonization (additive, never-delete)**
 - `references/fragment-synthesis.md` — **one failure, several partial fixes: classify, census, synthesize on a trial branch, retire** (worked example: PR #516)
 - [`../stacked-pr-naming/SKILL.md`](../stacked-pr-naming/SKILL.md) — stacked branch/PR naming; card under git-history-surgery `references/`
