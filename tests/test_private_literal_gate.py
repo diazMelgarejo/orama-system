@@ -108,6 +108,25 @@ def test_staged_scan_uses_index_not_worktree(tmp_path, monkeypatch):
     assert gate.main(["--tracked", "--repo", str(repo)]) == 0
 
 
+def test_staged_scan_covers_a_type_change(tmp_path, monkeypatch):
+    # A symlink replaced by a regular file is a type change (T), not a modification (M);
+    # commit-tree still records the new file's bytes, so the gate must read them.
+    _registry(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "doc.md").symlink_to("elsewhere")
+    subprocess.run([*git, "add", "doc.md"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "link"], check=True)
+    (repo / "doc.md").unlink()
+    (repo / "doc.md").write_text(f"{STEM}\n", encoding="utf-8")
+    subprocess.run([*git, "add", "doc.md"], check=True)
+    status = subprocess.run([*git, "diff", "--cached", "--name-status"], capture_output=True, text=True, check=True)
+    assert status.stdout.startswith("T")
+    assert gate.main(["--staged", "--repo", str(repo)]) == 1
+
+
 def test_status_labels(tmp_path, monkeypatch):
     path = _registry(tmp_path, monkeypatch)
     assert gate.registry_status(root=tmp_path) == "configured (2 keys)"

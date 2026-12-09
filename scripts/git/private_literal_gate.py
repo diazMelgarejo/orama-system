@@ -274,12 +274,12 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
 
 
 def staged_blobs(root: Path) -> Iterable[tuple[str, bytes]]:
-    """Yield (path, full staged blob) for every staged added/copied/modified/renamed path.
+    """Yield (path, full staged blob) for every staged added/copied/modified/renamed/type-changed path.
 
     Reads the index blob (the bytes ``git commit-tree`` will record), never the worktree.
     Submodule gitlinks are skipped. A git failure raises RuntimeError (fail closed).
     """
-    diff = _git(root, "diff", "--cached", "--raw", "-z", "--no-renames", "--diff-filter=ACMR")
+    diff = _git(root, "diff", "--cached", "--raw", "-z", "--no-renames", "--diff-filter=ACMRT")
     if diff.returncode != 0:
         raise RuntimeError("git diff --cached failed")
     fields = diff.stdout.split(b"\0")
