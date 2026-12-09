@@ -33,6 +33,10 @@ The gate is REQUIRED (fail closed) only on explicit opt-in:
 missing, unreadable, empty, or incomplete registry exits 1. Hits always exit 1.
 Output never contains a matched value.
 
+Canonical rules: docs/wiki/08-git-hygiene-and-branching.md ("Private-literal commit
+gate") and docs/v2/47-portable-memory-local-topology-invariant.md (orama-system);
+operator runbook: docs/coordination/private-literal-gate.md (Perpetua-Tools).
+
 This file is orama-system canonical and byte-identical in downstream repos
 (see scripts/git/guard-sync-manifest.sh).
 """

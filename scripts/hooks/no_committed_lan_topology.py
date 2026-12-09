@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Pre-commit gate: block committed private LAN IPs in config/registry JSON/YAML.
 
+Canonical rules: docs/v2/47-portable-memory-local-topology-invariant.md and
+docs/v2/50-mesh-security-migration-ladder.md (orama-system).
+
 Hardware affinity slugs (win-rtx3080, win-rtx5080) belong in tracked config.
 Endpoint URLs must use ${env:LM_STUDIO_*_ENDPOINTS} — autodetect locally, never commit.
 """

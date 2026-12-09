@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Repository hygiene gate: scans tracked files for policy violations."""
+"""Repository hygiene gate: scans tracked files for policy violations.
+
+Canonical rules: bin/orama-system/cidf/SKILL.md (LINT-006, LINT-007) and
+docs/v2/47-portable-memory-local-topology-invariant.md (orama-system).
+"""
 from __future__ import annotations
 
 import argparse
