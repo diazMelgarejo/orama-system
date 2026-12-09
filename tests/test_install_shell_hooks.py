@@ -112,15 +112,15 @@ def test_help_prints_only_the_header_comment_never_script_code() -> None:
         assert "set -euo" not in text and "SCRIPT_DIR" not in text
 
 
-def test_fresh_apply_registers_warn_and_mode_is_preserved_until_changed(tmp_path: Path) -> None:
-    """New installs start in warn; --mode enforce promotes; a later plain --apply keeps enforce."""
+def test_fresh_apply_registers_enforce_and_mode_is_preserved_until_changed(tmp_path: Path) -> None:
+    """New installs start in enforce; --mode warn demotes; a later plain --apply keeps warn."""
     _install(tmp_path, "--apply")
-    assert _gotchas_command(tmp_path).startswith("SHELL_GOTCHAS_MODE=warn ")
-    promoted = _install(tmp_path, "--apply", "--mode", "enforce")
-    assert promoted.returncode == 0 and "registered shell-gotchas.py in enforce mode" in promoted.stdout
     assert not _gotchas_command(tmp_path).startswith("SHELL_GOTCHAS_MODE=")
+    demoted = _install(tmp_path, "--apply", "--mode", "warn")
+    assert demoted.returncode == 0 and "registered shell-gotchas.py in warn mode" in demoted.stdout
+    assert _gotchas_command(tmp_path).startswith("SHELL_GOTCHAS_MODE=warn ")
     again = _install(tmp_path, "--apply")
-    assert "nothing changed" in again.stdout and not _gotchas_command(tmp_path).startswith("SHELL_GOTCHAS_MODE=")
+    assert "nothing changed" in again.stdout and _gotchas_command(tmp_path).startswith("SHELL_GOTCHAS_MODE=warn ")
     assert _install(tmp_path, "--check").returncode == 0
 
 

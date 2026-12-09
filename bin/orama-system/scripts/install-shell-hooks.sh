@@ -11,11 +11,13 @@
 #   bash install-shell-hooks.sh --check
 #   bash install-shell-hooks.sh --apply         # idempotent: copy, register, back up, self-test
 #   bash install-shell-hooks.sh --apply --claude-home DIR   # DIR instead of $CLAUDE_HOME or ~/.claude
-#   bash install-shell-hooks.sh --apply --mode enforce      # promote from the default warn rollout
+#   bash install-shell-hooks.sh --apply --mode warn         # report only, block nothing
 #
-# shell-gotchas.py is registered in warn mode by default (findings are reported, nothing is blocked)
-# while the rules are tuned: review them with `python3 ~/.claude/hooks/shell-gotchas.py --report`,
-# then promote with --mode enforce. --mode only changes how shell-gotchas.py is registered.
+# shell-gotchas.py is registered in enforce mode on a fresh install (since 2026-12-09): `deny` rules
+# block the command, `warn` rules only add context. --mode warn demotes it; a later plain --apply
+# keeps whichever mode is registered. Review firings with `python3 ~/.claude/hooks/shell-gotchas.py
+# --report`. --mode only changes how shell-gotchas.py is registered. scripts/git/ensure_shell_hooks.sh
+# (run by install-local-hooks.sh on every clone setup) applies --mode enforce explicitly.
 #
 # --apply never replaces settings.json wholesale: it merges, keeps every other key and hook, writes a
 # timestamped settings.json.bak-* first, and retires the superseded zsh-reserved-vars.py registration
@@ -149,7 +151,7 @@ for name, matcher in HOOKS:
     if not current:
         issues.append(f"{name} is not registered for {matcher}")
         if apply:
-            groups.append({"matcher": matcher, "hooks": [{"type": "command", "command": command_for(name, hook_mode or "warn"), "timeout": 10}]})
+            groups.append({"matcher": matcher, "hooks": [{"type": "command", "command": command_for(name, hook_mode or "enforce"), "timeout": 10}]})
             actions.append(f"registered {name} for {matcher}")
     for entry, registered_mode in current:
         want = hook_mode or registered_mode

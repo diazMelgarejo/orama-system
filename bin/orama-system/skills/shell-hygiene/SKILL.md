@@ -394,12 +394,11 @@ bash bin/orama-system/scripts/install-shell-hooks.sh --apply
 `~/.claude/settings.json` (a timestamped backup first, no other key or hook touched), retires the
 superseded `zsh-reserved-vars.py` registration, and runs the self-test.
 
-Rollout: a new install registers `shell-gotchas.py` in warn mode (`SHELL_GOTCHAS_MODE=warn`), so
-findings reach the model and the log but nothing is blocked while the rules are tuned. Review what
-fired with `python3 ~/.claude/hooks/shell-gotchas.py --report`, then promote with
-`install-shell-hooks.sh --apply --mode enforce`. Re-applying keeps the current mode unless `--mode`
-is given. Rules marked `warn` below are heuristics that guess at runtime state and never block.
-`bin/orama-system/scripts/first-run-install.sh` runs the same check and apply as one of its steps.
+Enforcement: a fresh install registers `shell-gotchas.py` in enforce mode, so `deny` rules block
+the command and `warn` rules only add context. `scripts/git/ensure_shell_hooks.sh`, run by
+`install-local-hooks.sh` on every clone setup of orama-system and of each repo that syncs its guard
+scripts, applies `--apply --mode enforce` idempotently (skipped in CI). `--mode warn` demotes a
+machine; review firings with `python3 ~/.claude/hooks/shell-gotchas.py --report`.
 
 Controls, for the rare command that is correct as written:
 
@@ -433,6 +432,8 @@ Controls, for the rare command that is correct as written:
 | `codex-review-stdin` | deny | `codex review` blocks silently on stdin | end the command with `< /dev/null` |
 | `kill-by-pattern` | warn | `pkill -f` and `kill $(pgrep -f ...)` match the wrapper shell and this command itself | match with a bracket (`pgrep -f '[s]erver'`), use a pid file, or kill a known pid |
 | `bash4-in-zsh` | deny | `${var,,}`, `${var^^}`, `mapfile` and `readarray` are bash 4+; they fail in zsh and bash 3.2 | use `tr '[:upper:]' '[:lower:]'` and `while IFS= read -r line` |
+| `edit-then-test-unchained` | deny | a test in the same command still runs when the edit before it failed (`;`, newline or `\|\|`) | chain edit, proof and test with `&&` (or start with `set -e`), e.g. `edit && grep -q <new text> <file> && pytest` |
+| `edit-then-test-unproven` | warn | the test may run against code the edit never reached: nothing checks that the edit landed | put a postcondition between edit and test: `grep -q <new text> <file>`, `git diff --stat -- <file>`, or `cmp` |
 | `gnu-only-flags` | deny | GNU-only flags that BSD tools on macOS reject (`date -d`, `stat -c`, `find -printf`, ...) | use `date -v`, `stat -f`, `python3`, `base64 \| tr -d '\n'`, `sed '$d'`, `xargs -0` |
 | `bsd-date-nanoseconds` | warn | BSD `date` has no `%N`; it prints a literal `N` | use python3 `time.time_ns()` |
 <!-- shell-gotchas:end -->
