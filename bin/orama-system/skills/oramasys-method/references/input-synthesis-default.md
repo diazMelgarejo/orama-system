@@ -23,6 +23,7 @@ Unless the operator narrows it, treat every such request as:
 | --- | --- | --- |
 | Anthropic Claude (Claude Code, Cowork) | Sonnet 5.5, medium effort (`claude-sonnet-5-5`), via the Agent tool | The session model |
 | OpenAI ChatGPT / Codex | GPT-6.1 Terra, medium | The session model |
+| Google Antigravity | Gemini 4 Hydrogen, medium | The session model |
 | Any other harness | Its medium tier per `docs/standards/model-governance.md` | The session model |
 
 Never escalate a subagent to Opus, Fable or Sol automatically; those stay operator-gated.

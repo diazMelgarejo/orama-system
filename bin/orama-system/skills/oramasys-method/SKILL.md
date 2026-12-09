@@ -75,7 +75,8 @@ Type → Mode mapping:
 When the request carries input files, pasted texts, plans, handoffs or reviews, the standing
 directive applies without being restated: review their durability and elegance, improve each at
 its weakest, give its best intentions the best interpretation, and finish all of it in parallel
-subagents (Sonnet 5.5 medium in Claude, GPT-6.1 Terra medium in ChatGPT/Codex). Protocol,
+subagents (Sonnet 5.5 medium in Claude, GPT-6.1 Terra medium in ChatGPT/Codex, Gemini 4
+Hydrogen medium in Antigravity). Protocol,
 model table and opt-outs: `references/input-synthesis-default.md`.
 
 ## Step 1 — Search FIRST (frugality, non-negotiable)
