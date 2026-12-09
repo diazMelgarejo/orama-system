@@ -400,6 +400,18 @@ the command and `warn` rules only add context. `scripts/git/ensure_shell_hooks.s
 scripts, applies `--apply --mode enforce` idempotently (skipped in CI). `--mode warn` demotes a
 machine; review firings with `python3 ~/.claude/hooks/shell-gotchas.py --report`.
 
+A successful clone setup does not confirm enforcement. The hooks stay unenforced when no
+orama-system installer is reachable (`ensure_shell_hooks.sh` prints a hint and exits 0), when
+`OPENCLAW_SKIP_SHELL_HOOKS=1` is set, and in CI. Point `ORAMA_SYSTEM_PATH` at an orama-system checkout
+and rerun the clone setup, or run
+`bash bin/orama-system/scripts/install-shell-hooks.sh --apply --mode enforce` from an orama-system
+checkout, then confirm with `--check`.
+
+For an edit followed by a test, chain `edit && proof && test`. `set -e` alone is not equivalent: it
+does not abort on failures in `if` conditions or non-final commands of `&&`/`||` lists. The proof
+must fail when the edit is absent (`grep -q '<expected new text>' <file>`); `git diff --stat` succeeds
+when nothing changed.
+
 Controls, for the rare command that is correct as written:
 
 - `# gotcha-ok: <rule-id>` (comma-separated, or `all`) inside the command skips those rules for it.
@@ -432,8 +444,8 @@ Controls, for the rare command that is correct as written:
 | `codex-review-stdin` | deny | `codex review` blocks silently on stdin | end the command with `< /dev/null` |
 | `kill-by-pattern` | warn | `pkill -f` and `kill $(pgrep -f ...)` match the wrapper shell and this command itself | match with a bracket (`pgrep -f '[s]erver'`), use a pid file, or kill a known pid |
 | `bash4-in-zsh` | deny | `${var,,}`, `${var^^}`, `mapfile` and `readarray` are bash 4+; they fail in zsh and bash 3.2 | use `tr '[:upper:]' '[:lower:]'` and `while IFS= read -r line` |
-| `edit-then-test-unchained` | deny | a test in the same command still runs when the edit before it failed (`;`, newline or `\|\|`) | chain edit, proof and test with `&&` (or start with `set -e`), e.g. `edit && grep -q <new text> <file> && pytest` |
-| `edit-then-test-unproven` | warn | the test may run against code the edit never reached: nothing checks that the edit landed | put a postcondition between edit and test: `grep -q <new text> <file>`, `git diff --stat -- <file>`, or `cmp` |
+| `edit-then-test-unchained` | deny | a test in the same command still runs when the edit before it failed (`;`, newline or `\|\|`) | chain edit, proof and test with `&&`, e.g. `edit && grep -q '<expected new text>' <file> && pytest`; `set -e` is weaker: it does not abort on failures in if-conditions or non-final commands of `&&`/`\|\|` lists (`set -e; git apply missing.patch \|\| pytest -q` still runs pytest), and `\|\| exit 1` is needed for a handled failure |
+| `edit-then-test-unproven` | warn | the test may run against code the edit never reached: nothing checks that the edit landed | put a check that fails when the edit is absent between edit and test: `grep -q '<expected new text>' <file>` or `cmp -s <file> <expected>` (`git diff --stat` succeeds when nothing changed, and `\|\| true` discards the check) |
 | `gnu-only-flags` | deny | GNU-only flags that BSD tools on macOS reject (`date -d`, `stat -c`, `find -printf`, ...) | use `date -v`, `stat -f`, `python3`, `base64 \| tr -d '\n'`, `sed '$d'`, `xargs -0` |
 | `bsd-date-nanoseconds` | warn | BSD `date` has no `%N`; it prints a literal `N` | use python3 `time.time_ns()` |
 <!-- shell-gotchas:end -->

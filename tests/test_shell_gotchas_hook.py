@@ -323,6 +323,104 @@ def test_chained_edit_without_postcondition_warns(cwd: str) -> None:
 
 
 def test_postcondition_between_edit_and_test_silences_the_warning(cwd: str) -> None:
-    """grep -q / git diff / cmp between the edit and the test count as proof."""
-    for proof in ("grep -q b f.py", "git diff --stat -- f.py", "cmp -s f.py g.py || true"):
+    """A check that fails when the edit is absent, chained with `&&`, counts as proof."""
+    for proof in ("grep -q b f.py", "cmp -s f.py g.py", "[ -s f.py ]"):
         assert UNPROVEN not in _ids(f"sed -i '' 's/a/b/' f.py && {proof} && pytest -q", cwd), proof
+
+
+@pytest.mark.parametrize("command", [
+    "sed -i '' 's/a/b/' f.py && git diff --stat -- f.py && pytest -q",  # succeeds when nothing changed
+    "set -e; sed -i '' 's/a/b/' f.py && cmp -s f.py g.py || true; pytest -q",  # the failure is discarded
+    "sed -i '' 's/a/b/' f.py && grep -q b f.py || true && pytest -q",
+])
+def test_non_proofs_still_warn(command: str, cwd: str) -> None:
+    """`git diff --stat` and a proof whose failure is swallowed do not show the edit landed."""
+    assert UNPROVEN in _ids(command, cwd)
+
+
+# --- review round 3 ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("command", [
+    "python3 - <<'EOF'\nprint(1 > 0)\nEOF\npytest -q",
+    "python3 - <<'EOF'\nx = 2 >3\nEOF\npytest -q",
+    "node - <<'EOF'\nconsole.log(1 > 0)\nEOF\npytest -q",
+])
+def test_comparison_in_a_code_heredoc_is_not_an_edit(command: str, cwd: str) -> None:
+    """A `>` inside python/node heredoc code is a comparison, not a shell redirect."""
+    assert not ({UNCHAINED, UNPROVEN} & _ids(command, cwd))
+
+
+@pytest.mark.parametrize("command", [
+    "python3 - <<'EOF'\nfrom pathlib import Path\nPath('f').write_text('x')\nEOF\npytest -q",
+    "python3 - <<'EOF'\nwith open('f', 'w') as h:\n    h.write('x')\nEOF\npytest -q",
+    "bash <<'EOF'\necho x > f.txt\nEOF\npytest -q",
+])
+def test_real_writes_in_heredoc_bodies_still_count(command: str, cwd: str) -> None:
+    """Python writes and shell redirects in a shell heredoc stay edits."""
+    assert UNCHAINED in _ids(command, cwd)
+
+
+@pytest.mark.parametrize("command", [
+    "cat > f.py <<'EOF'\nx = 1\nEOF\npytest -q",
+    "tee f.py <<'EOF'\nx = 1\nEOF\npytest -q",
+    "cat <<'EOF' > f.py\nx = 1\nEOF\npytest -q",
+    "cat >> f.py <<EOF\nx = 1\nEOF\npytest -q",
+])
+def test_cat_and_tee_heredoc_writers_count_as_edits(command: str, cwd: str) -> None:
+    """The command header before `<<` decides whether a plain-text body is written to a file."""
+    assert UNCHAINED in _ids(command, cwd)
+
+
+def test_cat_to_stdout_heredoc_is_not_an_edit(cwd: str) -> None:
+    """`cat <<EOF` without a file target prints; it is not an edit."""
+    assert UNCHAINED not in _ids("cat <<'EOF'\nx > y\nEOF\npytest -q", cwd)
+
+
+@pytest.mark.parametrize(("command", "denied"), [
+    ("set -e; set +e; sed -i '' 's/a/b/' f.py; pytest -q", True),
+    ("set -e; set +o errexit; sed -i '' 's/a/b/' f.py; pytest -q", True),
+    ("set -o errexit; set +e; sed -i '' 's/a/b/' f.py; pytest -q", True),
+    ("set -e; set +e; set -e; sed -i '' 's/a/b/' f.py; pytest -q", False),
+    ("set -e; sed -i '' 's/a/b/' f.py; pytest -q", False),
+    ("set -eu; sed -i '' 's/a/b/' f.py; pytest -q", False),
+    ("set -o errexit; sed -i '' 's/a/b/' f.py; pytest -q", False),
+    ("set -u; sed -i '' 's/a/b/' f.py; pytest -q", True),
+    ("set -e; set +eu; sed -i '' 's/a/b/' f.py; pytest -q", True),
+])
+def test_effective_errexit_at_the_edit(command: str, denied: bool, cwd: str) -> None:
+    """Only the errexit state in force at the edit protects the test."""
+    assert (UNCHAINED in _ids(command, cwd)) is denied
+
+
+@pytest.mark.parametrize(("command", "denied"), [
+    ("sed -i '' 's/a/b/' f.py || exit 1; pytest -q", False),
+    ("sed -i '' 's/a/b/' f.py || return 1; pytest -q", False),
+    ("sed -i '' 's/a/b/' f.py || { echo x; exit 1; }; pytest -q", False),
+    ("sed -i '' 's/a/b/' f.py || exit 0; pytest -q", True),
+    ("sed -i '' 's/a/b/' f.py || echo failed; pytest -q", True),
+    ("sed -i '' 's/a/b/' f.py; pytest -q", True),
+    ("sed -i '' 's/a/b/' f.py || { echo x; }; pytest -q", True),
+    ("sed -i '' 's/a/b/' f.py; test $? -eq 0 || exit 1; pytest -q", False),
+])
+def test_explicit_failure_exits_make_the_test_unreachable(command: str, denied: bool, cwd: str) -> None:
+    """`|| exit 1` and friends stop the shell; other handlers do not."""
+    assert (UNCHAINED in _ids(command, cwd)) is denied
+
+
+def test_errexit_does_not_cover_and_or_lists(cwd: str) -> None:
+    """Bash exempts non-final commands of `&&`/`||` lists from errexit."""
+    discarded = "set -e; sed -i '' 's/a/b/' f.py && cmp -s f.py g.py || true; pytest -q"
+    assert UNCHAINED in _ids(discarded, cwd)
+    assert UNPROVEN in _ids(discarded, cwd)
+    assert UNCHAINED in _ids("set -e; git apply missing.patch || pytest -q", cwd)
+    assert UNCHAINED not in _ids("set -e; git apply missing.patch && pytest -q", cwd)
+
+
+def test_registry_text_qualifies_errexit_and_names_a_real_proof() -> None:
+    """The hints must qualify `set -e` and must not offer `git diff --stat` as proof."""
+    rules = {r.id: r for r in sg.RULES}
+    unchained, unproven = rules[UNCHAINED], rules[UNPROVEN]
+    assert "non-final" in unchained.hint and "&&" in unchained.hint
+    assert "grep -q" in unproven.hint
+    assert "git diff --stat" in unproven.hint and "nothing changed" in unproven.hint
