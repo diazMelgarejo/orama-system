@@ -50,6 +50,9 @@ continuation under an old `declare \` is judged together with it. It runs from:
 | `scripts/git/commit-clean.sh` (both repos, before `commit-tree`) | `--staged` |
 | CI on pull requests (both repos) | `--range <base> HEAD` |
 
+`--staged --base REV` compares the index with REV instead of HEAD; `commit-clean.sh` passes
+the recorded branch tip so the scan and the commit share one parent. A bad REV exits 1.
+
 How it reads a change (lossless and lexical, no diff body is interpreted):
 
 - Paths and blob ids come from `git diff --raw -z -M` (staged, or `<base>...HEAD`), so
@@ -58,11 +61,16 @@ How it reads a change (lossless and lexical, no diff body is interpreted):
   a symlink replaced by a script (type change) is scanned. The whole blob is read with
   `git cat-file blob`.
 - Added line numbers come only from the `@@` hunk headers of `git diff -U0 --text`
-  (renames diff against their source). A file Git classes as binary (a NUL byte) is
-  still checked; it is never skipped silently.
+  of the entry's own preimage and postimage blobs, so a rename is judged against its own
+  source and never borrows another path's hunks. A file Git classes as binary (a NUL byte)
+  is still checked; it is never skipped silently.
 - Single-quoted and `$'..'` strings, comments and quoted-delimiter heredoc bodies
-  (`<<'EOF'`) are ignored; unquoted heredoc bodies and double quotes count only for their
-  expansions (`"${v,,}"` is refused, `'${v,,}'` is not).
+  (`<<'EOF'`) are ignored; double quotes count only for their expansions (`"${v,,}"` is
+  refused, `'${v,,}'` is not). An unquoted heredoc body keeps only its `${..}`, `$(..)` and
+  backtick parts, lexed like code (also across lines, with physical line numbers), so
+  `$(printf '%s' '${v,,}')` passes and a multiline `$( mapfile ... )` is refused.
+- `<<<` is one here-string operator, not a heredoc. A backslash-newline joins words
+  (`map\` + `file` is `mapfile`). `bash32: ok` counts only inside a real comment.
 - Command words are recognised at line start, after `; & | && || ( {`, `$(`, a backtick,
   and after `if elif while until then do else ! time`, so `if mapfile ...`,
   `if ! mapfile ...` and `! mapfile ...` are refused.
@@ -81,15 +89,20 @@ Refused on an added logical line:
 | `mapfile` / `readarray` | `while IFS= read -r line; do a+=("$line"); done` |
 | `&>>`, `\|&` | `>>file 2>&1`, `2>&1 \|` |
 | `${a[-1]}` | `${a[${#a[@]}-1]}` |
-| `shopt -s globstar` / `lastpipe`, `wait -n`, `coproc` | explicit loops, `wait "$pid"` |
+| `shopt -s globstar` / `lastpipe`, `wait -n`, `coproc` (command position only) | explicit loops, `wait "$pid"` |
+| case fallthrough `;&`, `;;&` | `;;` with a repeated or shared command |
 
 A logical line that must stay bash 4 (Linux-only tooling) carries `# bash32: ok (<reason>)`.
 
-Not checkable per line, so covered by running the script under `/bin/bash` in tests:
-an empty array expanded as `"${a[@]}"` under `set -u` is "unbound" in bash 3.2. Write
-`${a[@]+"${a[@]}"}` or guard with `if ((${#a[@]})); then`. A bash-4 expansion error
-inside a test script can also end the run with status 0, so assert the script's final
-summary line, not only its exit code (see `tests/test_commit_clean_bash32.py`).
+Out of static scope, so covered by running scripts under native `/bin/bash` 3.2 in tests:
+
+- an empty array expanded as `"${a[@]}"` under `set -u` is "unbound" in bash 3.2. Write
+  `${a[@]+"${a[@]}"}` or guard with `if ((${#a[@]})); then`;
+- several heredocs on one line, arithmetic and array-subscript contexts, `eval`, sourcing
+  generated files, and indirect `declare`;
+- a bash-4 expansion error inside a test script can also end the run with status 0, so
+  assert the script's final summary line, not only its exit code (see
+  `tests/test_commit_clean_bash32.py`).
 
 ## Cross-references
 
