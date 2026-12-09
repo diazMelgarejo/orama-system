@@ -37,9 +37,11 @@ Regression coverage: `tests/test_check_tdd_commit.py`.
 ## Enforced at commit time (2026-12-09)
 
 `scripts/git/check_bash32_compat.py` (orama-system canonical, byte-synced to
-Perpetua-Tools) enforces this card. It checks only the lines a commit adds to shell
-scripts (`*.sh`, `*.bash`, `.githooks/*`, or a `bash`/`sh` shebang), so existing lines
-are never re-checked. It runs from:
+Perpetua-Tools) enforces this card on shell scripts (`*.sh`, `*.bash`, `.githooks/*`, or a
+`bash`/`sh` shebang). It is forward-only: a finding needs a *logical line* (backslash
+continuations joined) that contains at least one line the change adds, so legacy
+statements are never re-checked, a pure `git mv` adds nothing, and an added `-A seen=()`
+continuation under an old `declare \` is judged together with it. It runs from:
 
 | Entry point | Mode |
 | --- | --- |
@@ -48,7 +50,28 @@ are never re-checked. It runs from:
 | `scripts/git/commit-clean.sh` (both repos, before `commit-tree`) | `--staged` |
 | CI on pull requests (both repos) | `--range <base> HEAD` |
 
-Refused on an added line:
+How it reads a change (lossless and lexical, no diff body is interpreted):
+
+- Paths and blob ids come from `git diff --raw -z -M` (staged, or `<base>...HEAD`), so
+  spaces, tabs, quotes and `diff.noprefix` / `diff.mnemonicPrefix` cannot break it. Only
+  regular files (modes 100644/100755) are scanned; symlinks and submodules are skipped,
+  a symlink replaced by a script (type change) is scanned. The whole blob is read with
+  `git cat-file blob`.
+- Added line numbers come only from the `@@` hunk headers of `git diff -U0 --text`
+  (renames diff against their source). A file Git classes as binary (a NUL byte) is
+  still checked; it is never skipped silently.
+- Single-quoted and `$'..'` strings, comments and quoted-delimiter heredoc bodies
+  (`<<'EOF'`) are ignored; unquoted heredoc bodies and double quotes count only for their
+  expansions (`"${v,,}"` is refused, `'${v,,}'` is not).
+- Command words are recognised at line start, after `; & | && || ( {`, `$(`, a backtick,
+  and after `if elif while until then do else ! time`, so `if mapfile ...`,
+  `if ! mapfile ...` and `! mapfile ...` are refused.
+- For `declare` / `local` / `typeset`, every option word up to `--` or the first
+  non-option word is inspected: `-A` or `-n` anywhere (`declare -r -A x`) is refused,
+  `-a` is allowed.
+- Every git call checks its exit status; any failure exits 1 with a message on stderr.
+
+Refused on an added logical line:
 
 | Construct | Portable form |
 | --- | --- |
@@ -60,7 +83,7 @@ Refused on an added line:
 | `${a[-1]}` | `${a[${#a[@]}-1]}` |
 | `shopt -s globstar` / `lastpipe`, `wait -n`, `coproc` | explicit loops, `wait "$pid"` |
 
-A line that must stay bash 4 (Linux-only tooling) carries `# bash32: ok (<reason>)`.
+A logical line that must stay bash 4 (Linux-only tooling) carries `# bash32: ok (<reason>)`.
 
 Not checkable per line, so covered by running the script under `/bin/bash` in tests:
 an empty array expanded as `"${a[@]}"` under `set -u` is "unbound" in bash 3.2. Write
