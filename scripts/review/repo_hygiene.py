@@ -491,9 +491,11 @@ def scan_private_verboten_literals(root: Path, files: list[str]) -> list[str]:
     Registry loading and matching live in scripts/git/private_literal_gate.py; the
     matched value is never reported. The operator identity keys (owner_gmail,
     owner_name) are exempt in IDENTITY_DOC_EXCEPTIONS; every other key applies to
-    every file.
+    every file. Paths are rendered through one PathRedactor so a pathname that itself
+    contains a registered value is withheld behind a stable label.
     """
     registry = private_literal_gate.load_registry(root)
+    redactor = private_literal_gate.PathRedactor(registry)
     errors: list[str] = []
     for rel in files:
         path = root / rel
@@ -506,7 +508,7 @@ def scan_private_verboten_literals(root: Path, files: list[str]) -> list[str]:
         for line in private_literal_gate.scan_text(
             rel, text, registry, identity_exempt_paths=IDENTITY_DOC_EXCEPTIONS
         ):
-            errors.append(f"private verboten literal in tracked file: {rel}:{line}")
+            errors.append(f"private verboten literal in tracked file: {redactor.show(rel)}:{line}")
     return errors
 
 

@@ -94,6 +94,30 @@ def test_git_internal_junk_is_blocked(tmp_path):
     ]
 
 
+def test_scan_private_verboten_literals_withholds_unsafe_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tracked path containing a registered value is reported behind a label, never verbatim."""
+    registry = tmp_path / "registry.local"
+    registry.write_text("forbidden_attribution=zzmachinestem\n", encoding="utf-8")
+    monkeypatch.setenv("OPENCLAW_VERBOTEN_LITERALS", str(registry))
+    repo_hygiene = load_repo_hygiene()
+    sub = tmp_path / "repo" / "dir"
+    sub.mkdir(parents=True)
+    (sub / "zzmachinestem-notes.md").write_text("mentions zzmachinestem here\n", encoding="utf-8")
+    (sub / "plain.md").write_text("also zzmachinestem here\n", encoding="utf-8")
+
+    errors = repo_hygiene.scan_private_verboten_literals(
+        tmp_path / "repo", ["dir/zzmachinestem-notes.md", "dir/plain.md"]
+    )
+
+    output = "\n".join(errors)
+    assert len(errors) == 2
+    assert "<withheld-path-1>" in output
+    assert "zzmachinestem" not in output
+    assert "dir/plain.md:1" in output
+
+
 def test_scan_openclaw_workstation_layout_blocks_machine_path(tmp_path):
     """Reports a machine-specific OpenClaw workspace path in a markdown file."""
     repo_hygiene = load_repo_hygiene()
