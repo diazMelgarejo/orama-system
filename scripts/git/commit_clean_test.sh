@@ -926,6 +926,138 @@ else
   fail "unborn bash 3.2 gate args must be '--staged' (saw: $(cat "$cr/b32-unborn.log" 2>/dev/null))"
 fi
 
+# --- WP-2 cases: verify-staged --base and the Markdown gate -------------------------------------
+vs="$SCRIPT_DIR/verify-staged-for-commit.sh"
+wp2="$tmp/wp2"
+mkdir -p "$wp2"
+
+# (af) verify-staged-for-commit.sh --base <oid> compares the index with <oid>, not the live HEAD;
+# without --base nothing changes.
+va="$wp2/vbase"; make_fixture "$va"
+printf 'two\n' >"$va/two.txt"; git -C "$va" add two.txt; git -C "$va" commit -q -m two
+va_init="$(git -C "$va" rev-parse HEAD^)"
+run_in_repo "$va" bash "$vs" >/dev/null 2>&1 && va_plain=0 || va_plain=$?                 # index == HEAD
+run_in_repo "$va" bash "$vs" --base "$va_init" >/dev/null 2>&1 && va_base=0 || va_base=$?  # index != init
+if [[ "$va_plain" -ne 0 && "$va_base" -eq 0 ]]; then
+  pass "verify-staged --base accepts a delta against the base although the index equals HEAD"
+else
+  fail "verify-staged --base delta (plain rc=${va_plain}, base rc=${va_base})"
+fi
+printf 'three\n' >"$va/three.txt"; git -C "$va" add three.txt
+va_tree="$(git -C "$va" write-tree)"
+va_same="$(git -C "$va" commit-tree "$va_tree" -p HEAD -m same)"
+run_in_repo "$va" bash "$vs" >/dev/null 2>&1 && va_plain=0 || va_plain=$?
+run_in_repo "$va" bash "$vs" --base "$va_same" >/dev/null 2>"$wp2/vbase.err" && va_base=0 || va_base=$?
+if [[ "$va_plain" -eq 0 && "$va_base" -ne 0 ]] && grep -q 'nothing staged\|matches' "$wp2/vbase.err"; then
+  pass "verify-staged --base refuses an index equal to the base tree (empty commit) although HEAD differs"
+else
+  fail "verify-staged --base empty (plain rc=${va_plain}, base rc=${va_base})"
+fi
+va_empty="$(git -C "$va" hash-object -t tree /dev/null)"
+run_in_repo "$va" bash "$vs" --base "$va_empty" >/dev/null 2>&1 && va_e=0 || va_e=$?
+run_in_repo "$va" bash "$vs" --base 0123456789abcdef0123456789abcdef01234567 >/dev/null 2>&1 && va_bad=0 || va_bad=$?
+run_in_repo "$va" bash "$vs" --base >/dev/null 2>&1 && va_none=0 || va_none=$?
+if [[ "$va_e" -eq 0 && "$va_bad" -ne 0 && "$va_none" -ne 0 ]]; then
+  pass "verify-staged --base: empty tree accepted; unknown object and missing value refused"
+else
+  fail "verify-staged --base arguments (empty=${va_e}, unknown=${va_bad}, missing=${va_none})"
+fi
+
+# Markdown gate fixtures: a recording linter stub (argv in $MDREC, NUL separated; every file
+# argument must exist) and a git shim that logs the object ids handed to "git cat-file blob".
+mdbin="$wp2/mdbin"; mkdir -p "$mdbin"
+cat >"$mdbin/markdownlint-cli2" <<'STUB'
+#!/usr/bin/env bash
+for f in "$@"; do
+  plain="${f//\\/}" # the real linter unescapes glob backslashes
+  [[ -f "$plain" ]] || { echo "stub-lint: $f is not a file here" >&2; exit 2; }
+  printf '%s\0' "$f" >>"$MDREC"
+done
+echo "Linting: ${MDCOUNT:-$#} file(s)"
+exit 0
+STUB
+chmod 0755 "$mdbin/markdownlint-cli2"
+# Print the number of NUL-separated records in a file (0 when it does not exist).
+nul_count() { if [[ -f "$1" ]]; then tr -cd '\0' <"$1" | wc -c | tr -d ' '; else echo 0; fi; }
+# Run the Markdown gate in DIR with the recording stub: md_gate DIR [ENV=VAL ...]; sets md_rc.
+md_gate() {
+  local dir="$1"
+  shift
+  rm -f "$dir.rec"
+  md_rc=0
+  run_in_repo "$dir" env PATH="$mdbin:$PATH" MDREC="$dir.rec" "$@" bash "$SCRIPT_DIR/check_markdown_lint.sh" >"$dir.out" 2>"$dir.err" || md_rc=$?
+}
+
+# (ag) A root-level file, a leading-dash directory and a parent directory name ending in a
+# newline are all linted: each is handed to the linter (recorded), and at least one file counts.
+mg="$wp2/md-paths"; make_fixture "$mg"
+nl_dir=$'nl\n'
+mkdir -p "$mg/-drafts" "$mg/$nl_dir"
+printf '# r\n' >"$mg/root.md"; printf '# d\n' >"$mg/-drafts/n.md"; printf '# n\n' >"$mg/${nl_dir}/x.md"
+git -C "$mg" add -- root.md -drafts/n.md "${nl_dir}/x.md"
+md_gate "$mg"
+expected_rec="$wp2/md-paths.expected"
+printf '%s\0' 'root.md' './-drafts/n.md' "${nl_dir}/x.md" >"$expected_rec"
+if [[ "$md_rc" -eq 0 && "$(nul_count "$mg.rec")" -eq 3 ]] \
+  && [[ "$(sort -z "$mg.rec" | tr '\0' '|')" == "$(sort -z "$expected_rec" | tr '\0' '|')" ]]; then
+  pass "root file, leading-dash directory and newline-ending parent directory are all linted (3 files)"
+else
+  fail "markdown paths (rc=${md_rc}, linted=$(nul_count "$mg.rec")): $(tr '\n' ' ' <"$mg.err" | cut -c1-300)"
+fi
+
+# (ah) Glob metacharacters in a staged path are escaped so the path is matched literally.
+mh="$wp2/md-glob"; make_fixture "$mh"
+printf '# g\n' >"$mh/a[1].md"; git -C "$mh" add -- 'a[1].md'
+md_gate "$mh"
+if [[ "$md_rc" -eq 0 && "$(nul_count "$mh.rec")" -eq 1 && "$(tr '\0' '|' <"$mh.rec")" == 'a\[1\].md|' ]]; then
+  pass "glob characters in a staged path are escaped (matched literally)"
+else
+  fail "markdown glob escaping (rc=${md_rc}, rec=$(tr '\0' '|' <"$mh.rec" 2>/dev/null))"
+fi
+
+# (ai) The raw diff uses full object ids: with core.abbrev=4 every blob id given to cat-file is
+# a full-length id.
+mi="$wp2/md-abbrev"; make_fixture "$mi"
+git -C "$mi" config core.abbrev 4
+printf '# a\n' >"$mi/a.md"; printf '# b\n' >"$mi/b.md"; git -C "$mi" add a.md b.md
+mkdir -p "$wp2/idshim"
+printf '#!/bin/bash\nif [ "$1" = cat-file ] && [ "$2" = blob ]; then echo "${#3}" >> "$GITIDS"; fi\nexec "%s" "$@"\n' "$(command -v git)" >"$wp2/idshim/git"
+chmod 0755 "$wp2/idshim/git"
+rm -f "$wp2/ids.log"
+md_gate "$mi" PATH="$wp2/idshim:$mdbin:$PATH" GITIDS="$wp2/ids.log"
+full_len="$(git -C "$mi" rev-parse HEAD | tr -d '\n' | wc -c | tr -d ' ')"
+if [[ "$md_rc" -eq 0 && "$(sort -u "$wp2/ids.log" | tr '\n' ' ')" == "${full_len} " && "$(nul_count "$mi.rec")" -eq 2 ]]; then
+  pass "raw diff ids are full length (core.abbrev=4): every blob lookup uses a ${full_len}-character id"
+else
+  fail "markdown full ids (rc=${md_rc}, id lengths=$(sort -u "$wp2/ids.log" 2>/dev/null | tr '\n' ' '))"
+fi
+
+# (aj) A truncated NUL stream from git diff (metadata with no path) fails the gate.
+mj="$wp2/md-trunc"; make_fixture "$mj"
+printf '# t\n' >"$mj/t.md"; git -C "$mj" add t.md
+mkdir -p "$wp2/truncshim"
+printf '#!/bin/bash\nfor a in "$@"; do if [ "$a" = diff ]; then printf ":100644 100644 %%s %%s M\\0" 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222; exit 0; fi; done\nexec "%s" "$@"\n' "$(command -v git)" >"$wp2/truncshim/git"
+chmod 0755 "$wp2/truncshim/git"
+md_gate "$mj" PATH="$wp2/truncshim:$mdbin:$PATH"
+if [[ "$md_rc" -ne 0 ]] && grep -q 'malformed' "$mj.err" && [[ "$(nul_count "$mj.rec")" -eq 0 ]]; then
+  pass "a truncated NUL diff stream fails the gate instead of linting zero files"
+else
+  fail "truncated NUL stream (rc=${md_rc}): $(tr '\n' ' ' <"$mj.err" | cut -c1-200)"
+fi
+
+# (ak) Linting fewer files than were staged is not a pass: the linter's own count is checked.
+mk2="$wp2/md-count"; make_fixture "$mk2"
+printf '# c\n' >"$mk2/c.md"; git -C "$mk2" add c.md
+md_gate "$mk2" MDCOUNT=0
+md_zero_rc="$md_rc"; cp "$mk2.err" "$mk2.zero.err"
+md_gate "$mk2" MDCOUNT=1
+md_one_rc="$md_rc"
+if [[ "$md_zero_rc" -ne 0 && "$md_one_rc" -eq 0 ]] && grep -q 'linted 0 of 1' "$mk2.zero.err"; then
+  pass "a linter that reports linting zero of the staged files fails the gate; the full count passes"
+else
+  fail "markdown count check (zero rc=${md_zero_rc}, full rc=${md_one_rc})"
+fi
+
 # Concurrency and ref-state cases run in their own file; a failing child counts as a failure here.
 conc_rc_all=0
 "$BASH" "$SCRIPT_DIR/commit_clean_concurrency_test.sh" || conc_rc_all=$?

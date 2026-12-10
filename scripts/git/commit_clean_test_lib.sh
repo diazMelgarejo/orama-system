@@ -110,7 +110,8 @@ make_fixture() {
   local dir="$1"
   shift
   mkdir -p "$dir"
-  git -C "$dir" init -q
+  # FIXTURE_REF_FORMAT=files pins the ref backend (only for callers that probed support).
+  git init -q ${FIXTURE_REF_FORMAT:+--ref-format="$FIXTURE_REF_FORMAT"} "$dir"
   git -C "$dir" config user.name "Test User"
   git -C "$dir" config user.email "codex@openai.com"
   mkdir -p "$dir/scripts/git" "$dir/docs"
