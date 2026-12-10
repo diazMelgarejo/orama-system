@@ -36,8 +36,9 @@
 # unmerged or symlinked dependency, an `extends` that leaves the repository (absolute, ~, ../ above
 # the root), a package-name `extends`, a cycle, and an executable config (.cjs/.mjs, which the linter
 # would execute) are all refused with a message; nothing is guessed. Not supported by design: the
-# linter's "gitignore" option (the snapshot has no .gitignore) and customRules/markdownItPlugins
-# modules (they would not be in the snapshot, so the linter fails and the gate refuses).
+# linter's "gitignore" option (the snapshot has no .gitignore). Staged customRules /
+# markdownItPlugins are refused before the CLI runs (module loading escapes the snapshot);
+# the gate-owned recorder injected via --config is the only allowed custom rule.
 set -uo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT" || exit 1
@@ -224,6 +225,9 @@ def strip_jsonc(text):
     return json.loads("".join(result))
 
 
+MODULE_OPTION_KEYS = ("customRules", "markdownItPlugins")
+
+
 def yaml_extends(text, path):
     """`extends:` scalars of a block-style YAML config; anything cleverer is refused."""
     found = []
@@ -246,16 +250,57 @@ def yaml_extends(text, path):
     return found
 
 
-def extends_of(text, path, kind):
+def yaml_module_option(text):
+    """True when a block-style YAML options file names a module-loading key."""
+    for line in text.split("\n"):
+        if re.match(r"^\s*(?:customRules|markdownItPlugins)\s*:", line):
+            return True
+    return False
+
+
+def refuse_module_options(options, path):
+    """Refuse staged options that ask the pinned CLI to load modules outside the snapshot."""
+    if not isinstance(options, dict):
+        return
+    for key in MODULE_OPTION_KEYS:
+        value = options.get(key)
+        if value:
+            die("staged config %r sets %s (module loading escapes the snapshot); remove it "
+                "(the gate-owned recorder is the only allowed custom rule)" % (path, key))
+
+
+def inspect_options(text, path, kind):
+    """Parse options enough to refuse module-loading keys before the CLI is invoked."""
     try:
         obj = strip_jsonc(text)
     except ValueError:
         if kind == "pkg":
             die("cannot parse %r" % path)
-        return yaml_extends(text, path)
-    if kind in ("cli2", "pkg"):
+        if kind == "cli2" and yaml_module_option(text):
+            die("staged config %r sets customRules or markdownItPlugins (module loading escapes "
+                "the snapshot); remove it (the gate-owned recorder is the only allowed custom "
+                "rule)" % path)
+        return None
+    if not isinstance(obj, dict):
+        return obj
+    if kind == "pkg":
+        options = obj.get("markdownlint-cli2")
+        refuse_module_options(options if isinstance(options, dict) else {}, path)
+        return options
+    if kind == "cli2":
+        refuse_module_options(obj, path)
+        return obj
+    return obj
+
+
+def extends_of(text, path, kind):
+    options = inspect_options(text, path, kind)
+    if options is None:
         if kind == "pkg":
-            obj = obj.get("markdownlint-cli2") if isinstance(obj, dict) else None
+            die("cannot parse %r" % path)
+        return yaml_extends(text, path)
+    obj = options
+    if kind in ("cli2", "pkg"):
         obj = obj.get("config") if isinstance(obj, dict) else None
     refs = obj.get("extends") if isinstance(obj, dict) else None
     if not refs:
@@ -375,8 +420,10 @@ with open(recorder, "w", encoding="utf-8") as handle:
         '  function: (params) => { fs.appendFileSync(process.env.ORAMA_MDLINT_RECORD, params.name + "\\0"); },\n'
         "};\n"
     )
+# customRules only: a competing `config` object here would override inherited Markdown rule
+# settings from a root .markdownlint.json when a child supplies ignores-only CLI2 options.
 with open(os.path.join(work, "gate.markdownlint-cli2.jsonc"), "w", encoding="utf-8") as handle:
-    json.dump({"customRules": [recorder], "config": {"orama-staged-recorder": True}}, handle)
+    json.dump({"customRules": [recorder]}, handle)
 PY
 
 LINT_ARGS=()

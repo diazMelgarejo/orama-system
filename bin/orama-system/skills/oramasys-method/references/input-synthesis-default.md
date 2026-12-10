@@ -23,7 +23,7 @@ Unless the operator narrows it, treat every such request as:
 | Harness | Parallel subagents | Orchestrator |
 | --- | --- | --- |
 | Anthropic Claude (Claude Code, Cowork) | Sonnet 5.5, medium effort (`claude-sonnet-5-5`), via the Agent tool | The session model |
-| OpenAI ChatGPT / Codex | GPT-6.1 Terra, medium | The session model |
+| OpenAI ChatGPT / Codex | GPT-5.6 Terra, medium (`gpt-5.6-terra`) | The session model |
 | Google Antigravity | Gemini 4 Hydrogen, medium | The session model |
 | Any other harness | Its medium tier per `docs/standards/model-governance.md` | The session model |
 
@@ -47,13 +47,18 @@ subagents only. Default to at most five in flight.
    Overlapping ownership is the main way parallel work fails.
 5. **Brief once, dispatch in parallel.** Write one common brief: workspace rules, red→green TDD,
    edit-and-proof-before-test, privacy rules and the report format. Give each package its own
-   isolated checkout. Subagents never stage, commit or push.
-6. **Verify every report yourself.** Re-run the agent's green command. Copy its new tests onto
-   the starting code and confirm they fail there. Probe one behavior by hand. An agent's claim
-   is evidence to check, not a result.
-7. **Integrate as the single committer.** Commit one package at a time, sync canonical to
-   consumers, then run the full suites. Push once per repository, canonical first. Reply to
-   reviews only after the push, citing the real commit.
+   isolated checkout. Subagents never stage, commit or push. Dispatch implementation only when
+   the operator authorized code changes; an analysis/compare/harmonize request stays read-only
+   (verdict table, dedup map, package contracts — no edits, commits or pushes).
+6. **Verify every report yourself.** Re-run the agent's green command when the package added or
+   changed tests: copy those tests onto the starting code and confirm they fail there. When a
+   package has no new tests (documentation-only, config-only, or review-only), verify by
+   re-reading the edited paths against the acceptance notes and probing one behavior by hand
+   instead. An agent's claim is evidence to check, not a result.
+7. **Integrate as the single committer (authorized work only).** When step 5 authorized
+   implementation: commit one package at a time, sync canonical to consumers, then run the full
+   suites. Push once per repository, canonical first. Reply to reviews only after the push,
+   citing the real commit. Skip this step entirely for read-only analysis.
 8. **Crystallize.** Save the synthesized plan and a handoff beside earlier ones. Capture any
    correction as a lesson. List operator-only decisions separately; never decide them.
 

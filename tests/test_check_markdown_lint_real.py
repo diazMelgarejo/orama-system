@@ -44,9 +44,16 @@ def linter(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFact
     return bin_dir
 
 
+def _clean_git_env() -> dict[str, str]:
+    """Environment without inherited GIT_* overrides so fixture setup and the gate share one index."""
+    return {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+
+
 def git(repo: Path, *args: str) -> None:
     """Run a Git command in the fixture repository, failing the test on a non-zero status."""
-    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    subprocess.run(
+        ["git", *args], cwd=repo, check=True, capture_output=True, env=_clean_git_env(),
+    )
 
 
 def stage(tmp_path: Path, files: dict[str, str]) -> Path:
@@ -70,9 +77,7 @@ def stage(tmp_path: Path, files: dict[str, str]) -> Path:
 
 def gate(repo: Path, linter: Path) -> subprocess.CompletedProcess[str]:
     """Run the gate in ``repo`` with the real linter first on PATH; stderr carries its output."""
-    env = {**os.environ, "PATH": f"{linter}:{os.environ['PATH']}"}
-    for var in [v for v in env if v.startswith("GIT_")]:
-        del env[var]
+    env = {**_clean_git_env(), "PATH": f"{linter}:{os.environ['PATH']}"}
     return subprocess.run(
         ["bash", "scripts/git/check_markdown_lint.sh"], cwd=repo, env=env,
         capture_output=True, text=True, timeout=240, check=False,
@@ -528,3 +533,32 @@ def test_diamond_extends_is_not_a_cycle(tmp_path: Path, linter: Path) -> None:
     repo = build(tmp_path, base, {"sub/x.md": BAD})
     result = gate(repo, linter)
     assert result.returncode == 0, result.stderr
+
+
+def test_root_rule_file_inherited_by_ignores_only_child(tmp_path: Path, linter: Path) -> None:
+    """A root .markdownlint.json still governs a child that only sets CLI2 ignores."""
+    if not linter.name.startswith(f"lint-{PIN}"):
+        pytest.skip("rule-inheritance probe is pinned to the gate's markdownlint-cli2 release")
+    long_ok = "# Title\n\n" + ("word " * 40).rstrip() + "\n"
+    base = {
+        ".markdownlint.json": '{"MD013":false,"default":true}\n',
+        "sub/.markdownlint-cli2.jsonc": '{"ignores":["skip.md"]}\n',
+    }
+    repo = build(tmp_path, base, {"sub/long.md": long_ok, "sub/skip.md": BAD, "root.md": "# Root\n"})
+    result = gate(repo, linter)
+    assert result.returncode == 0, result.stderr
+    assert "MD013" not in result.stderr, result.stderr
+    assert "sub/skip.md" in result.stderr, result.stderr
+    # The CLI may still print Linting: 3 while the recorder skips the ignored path.
+    assert "1 of 3 staged Markdown file(s) not linted" in result.stderr, result.stderr
+
+
+def test_staged_custom_rules_are_refused_before_the_linter(tmp_path: Path, linter: Path) -> None:
+    """Staged customRules would load modules outside the snapshot; refuse before invoking the CLI."""
+    base = {".markdownlint-cli2.jsonc": '{"customRules":["./evil.cjs"],"config":{"default":true}}\n',
+            "evil.cjs": "module.exports = {};\n"}
+    repo = build(tmp_path, base, {"a.md": "# A\n"})
+    result = gate(repo, linter)
+    assert result.returncode != 0
+    assert "customRules" in result.stderr, result.stderr
+    assert "Linting:" not in result.stderr, result.stderr

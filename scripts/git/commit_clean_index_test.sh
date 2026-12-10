@@ -309,6 +309,24 @@ if [[ "$cc_rc" -eq 0 ]] && [[ "$(git -C "$h" show HEAD:alt.txt)" == "alt" ]] \
 else
   fail "alt index commit (rc=${cc_rc}): $(tr '\n' ' ' <"$h.ok.err" | cut -c1-300)"
 fi
+# Trailing newline in the selected index path must not collapse onto a sibling without one.
+nl_wrong="$h/.git/idxa"
+nl_right="$h/.git/idxa"$'\n'
+cp -- "$alt" "$nl_wrong"
+GIT_INDEX_FILE="$nl_right" git -C "$h" read-tree HEAD
+printf 'nl\n' >"$h/nl.txt"
+GIT_INDEX_FILE="$nl_right" git -C "$h" add nl.txt
+def_before="$(fsha "$h/.git/index")"
+cc_env=(GIT_INDEX_FILE="$nl_right")
+cc_at "$h/sub" "$h.nl" -m "newline index path"
+cc_env=()
+if [[ "$cc_rc" -eq 0 ]] && [[ "$(git -C "$h" show HEAD:nl.txt)" == "nl" ]] \
+  && ! git -C "$h" cat-file -e HEAD:default.txt 2>/dev/null \
+  && [[ "$(fsha "$h/.git/index")" == "$def_before" ]]; then
+  pass "GIT_INDEX_FILE path ending in a newline selects that index, not the sibling without one"
+else
+  fail "newline index path (rc=${cc_rc}): $(tr '\n' ' ' <"$h.nl.err" | cut -c1-300)"
+fi
 }
 run_case h_git_index_file case_h_git_index_file
 

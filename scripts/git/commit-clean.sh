@@ -71,10 +71,25 @@ repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || {
 # absolute, relative (against the worktree root, as Git does) or unset GIT_INDEX_FILE, and a
 # linked worktree's own index. --git-path prints it relative to this directory when it is
 # relative. From here on only a private copy of this file is ever read.
-index_path="$(git rev-parse --git-path index 2>/dev/null)" || {
+#
+# Preserve exact path bytes: a bare $(...) strips every trailing newline, so a GIT_INDEX_FILE
+# whose last character is a newline would collapse onto a shorter sibling path. Capture with a
+# sentinel, then drop only the sentinel and Git's single output delimiter newline.
+index_path="$(
+  git rev-parse --git-path index || exit $?
+  printf x
+)" || {
   echo "error: cannot locate the index; nothing committed" >&2
   exit 1
 }
+index_path="${index_path%x}"
+case "$index_path" in
+  *$'\n') index_path="${index_path%$'\n'}" ;;
+  *)
+    echo "error: cannot locate the index (git --git-path index produced no trailing delimiter); nothing committed" >&2
+    exit 1
+    ;;
+esac
 case "$index_path" in
   /*) ;;
   *) index_path="$PWD/$index_path" ;;
