@@ -11,9 +11,11 @@
 #   verify-pr-body-not-clobbered.sh owner/repo 314     # single PR
 #
 # Exit codes:
-#   0 — all checked PRs contain ## Summary (or no open PRs)
+#   0 — all checked PRs contain ## Summary (or the listing succeeded and was empty)
 #   1 — one or more PR bodies missing ## Summary
 #   2 — usage / gh unavailable
+#   3 — listing open PRs failed (API/auth error): never reported as "no open PRs"
+#   4 — listing succeeded but its output is not a list of PR numbers
 set -euo pipefail
 
 if ! command -v gh >/dev/null 2>&1; then
@@ -63,11 +65,23 @@ rc=0
 if [[ -n "$pr_number" ]]; then
   check_pr "$pr_number" || rc=1
 else
+  # Listing is fail-closed: a failed call is an error, only a successful empty list is "no PRs".
+  list_err="$(mktemp)"
+  trap 'rm -f "$list_err"' EXIT
+  if ! listing="$(gh pr list --repo "$repo" --state open --json number -q '.[].number' 2>"$list_err")"; then
+    echo "error: could not list open PRs in ${repo}: $(cat "$list_err")" >&2
+    exit 3
+  fi
   # while-read, not mapfile: macOS /bin/bash is 3.2 (no mapfile; empty arrays trip set -u).
   open_prs=()
   while IFS= read -r num; do
-    if [[ -n "$num" ]]; then open_prs+=("$num"); fi
-  done < <(gh pr list --repo "$repo" --state open --json number -q '.[].number' 2>/dev/null || true)
+    [[ -n "$num" ]] || continue
+    if [[ ! "$num" =~ ^[0-9]+$ ]]; then
+      echo "error: unparseable open-PR listing for ${repo}: ${num}" >&2
+      exit 4
+    fi
+    open_prs+=("$num")
+  done <<<"$listing"
   if [[ ${#open_prs[@]} -eq 0 ]]; then
     echo "OK  no open PRs in ${repo}"
     exit 0
