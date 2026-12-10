@@ -27,7 +27,7 @@ jobs:
           git config user.email "Lawrence@cyre.me"
 
       - name: Install ripgrep
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
+        run: bash scripts/ci/install-ripgrep.sh
 
       - name: Install mandatory repo hooks
         run: bash scripts/git/install-local-hooks.sh
@@ -142,7 +142,7 @@ jobs:
         run: test -f "$PERPETUATOOLSROOT/orchestrator/dispatch_guard.py"
 
       - name: Install ripgrep
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
+        run: bash scripts/ci/install-ripgrep.sh
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v6
