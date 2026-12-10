@@ -37,8 +37,8 @@
 # the root), a package-name `extends`, a cycle, and an executable config (.cjs/.mjs, which the linter
 # would execute) are all refused with a message; nothing is guessed. Not supported by design: the
 # linter's "gitignore" option (the snapshot has no .gitignore). Staged customRules /
-# markdownItPlugins are refused before the CLI runs (module loading escapes the snapshot);
-# the gate-owned recorder injected via --config is the only allowed custom rule.
+# markdownItPlugins / outputFormatters are refused before the CLI runs (module loading escapes
+# the snapshot); the gate-owned recorder injected via --config is the only allowed custom rule.
 set -uo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT" || exit 1
@@ -225,7 +225,7 @@ def strip_jsonc(text):
     return json.loads("".join(result))
 
 
-MODULE_OPTION_KEYS = ("customRules", "markdownItPlugins")
+MODULE_OPTION_KEYS = ("customRules", "markdownItPlugins", "outputFormatters")
 
 
 def yaml_extends(text, path):
@@ -253,7 +253,7 @@ def yaml_extends(text, path):
 def yaml_module_option(text):
     """True when a block-style YAML options file names a module-loading key."""
     for line in text.split("\n"):
-        if re.match(r"^\s*(?:customRules|markdownItPlugins)\s*:", line):
+        if re.match(r"^\s*(?:customRules|markdownItPlugins|outputFormatters)\s*:", line):
             return True
     return False
 
@@ -277,9 +277,9 @@ def inspect_options(text, path, kind):
         if kind == "pkg":
             die("cannot parse %r" % path)
         if kind == "cli2" and yaml_module_option(text):
-            die("staged config %r sets customRules or markdownItPlugins (module loading escapes "
-                "the snapshot); remove it (the gate-owned recorder is the only allowed custom "
-                "rule)" % path)
+            die("staged config %r sets customRules, markdownItPlugins, or outputFormatters "
+                "(module loading escapes the snapshot); remove it (the gate-owned recorder is "
+                "the only allowed custom rule)" % path)
         return None
     if not isinstance(obj, dict):
         return obj

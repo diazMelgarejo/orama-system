@@ -562,3 +562,16 @@ def test_staged_custom_rules_are_refused_before_the_linter(tmp_path: Path, linte
     assert result.returncode != 0
     assert "customRules" in result.stderr, result.stderr
     assert "Linting:" not in result.stderr, result.stderr
+
+
+def test_staged_output_formatters_are_refused_before_the_linter(tmp_path: Path, linter: Path) -> None:
+    """Staged outputFormatters would load modules outside the snapshot; refuse before the CLI."""
+    base = {
+        ".markdownlint-cli2.jsonc": '{"outputFormatters":[["./fmt.cjs"]],"config":{"default":true}}\n',
+        "fmt.cjs": "module.exports = [];\n",
+    }
+    repo = build(tmp_path, base, {"a.md": "# A\n"})
+    result = gate(repo, linter)
+    assert result.returncode != 0
+    assert "outputFormatters" in result.stderr, result.stderr
+    assert "Linting:" not in result.stderr, result.stderr
