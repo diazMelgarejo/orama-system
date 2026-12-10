@@ -324,33 +324,26 @@ else
   fail "verify-staged --base arguments (empty=${va_e}, unknown=${va_bad}, missing=${va_none})"
 fi
 
-# Markdown gate fixtures: a recording linter stub (argv in $MDREC, NUL separated; every file
-# argument must exist) and a git shim that logs the object ids handed to "git cat-file blob".
-mdbin="$wp2/mdbin"; mkdir -p "$mdbin"
-cat >"$mdbin/markdownlint-cli2" <<'STUB'
-#!/usr/bin/env bash
-for f in "$@"; do
-  plain="${f//\\/}" # the real linter unescapes glob backslashes
-  [[ -f "$plain" ]] || { echo "stub-lint: $f is not a file here" >&2; exit 2; }
-  printf '%s\0' "$f" >>"$MDREC"
-done
-echo "Linting: ${MDCOUNT:-$#} file(s)"
-exit 0
-STUB
-chmod 0755 "$mdbin/markdownlint-cli2"
+# Markdown gate fixtures: the shared contract stub (install_md_lint_stub) with its observation
+# knobs: CC_LINT_ARGS (the gate's globs, NUL separated) and CC_LINT_SEEN (the snapshot-relative
+# files it processed), plus a git shim that logs the object ids handed to "git cat-file blob".
+mdbin="$wp2/mdbin"
+install_md_lint_stub "$mdbin"
 # Print the number of NUL-separated records in a file (0 when it does not exist).
 nul_count() { if [[ -f "$1" ]]; then tr -cd '\0' <"$1" | wc -c | tr -d ' '; else echo 0; fi; }
-# Run the Markdown gate in DIR with the recording stub: md_gate DIR [ENV=VAL ...]; sets md_rc.
+# Run the Markdown gate in DIR with the stub: md_gate DIR [ENV=VAL ...]; sets md_rc. The globs the
+# gate passed land in DIR.args, the files processed in DIR.seen (both removed first).
 md_gate() {
   local dir="$1"
   shift
-  rm -f "$dir.rec"
+  rm -f "$dir.args" "$dir.seen"
   md_rc=0
-  run_in_repo "$dir" env PATH="$mdbin:$PATH" MDREC="$dir.rec" "$@" bash "$SCRIPT_DIR/check_markdown_lint.sh" >"$dir.out" 2>"$dir.err" || md_rc=$?
+  run_in_repo "$dir" env PATH="$mdbin:$PATH" CC_LINT_ARGS="$dir.args" CC_LINT_SEEN="$dir.seen" "$@" bash "$SCRIPT_DIR/check_markdown_lint.sh" >"$dir.out" 2>"$dir.err" || md_rc=$?
 }
 
 # (ag) A root-level file, a leading-dash directory and a parent directory name ending in a
-# newline are all linted: each is handed to the linter (recorded), and at least one file counts.
+# newline are all linted: the linter's walker processes the first two, the newline name (which the
+# walker cannot see) reaches it as an escaped static glob; every staged file is processed.
 mg="$wp2/md-paths"; make_fixture "$mg"
 nl_dir=$'nl\n'
 mkdir -p "$mg/-drafts" "$mg/$nl_dir"
@@ -358,22 +351,31 @@ printf '# r\n' >"$mg/root.md"; printf '# d\n' >"$mg/-drafts/n.md"; printf '# n\n
 git -C "$mg" add -- root.md -drafts/n.md "${nl_dir}/x.md"
 md_gate "$mg"
 expected_rec="$wp2/md-paths.expected"
-printf '%s\0' 'root.md' './-drafts/n.md' "${nl_dir}/x.md" >"$expected_rec"
-if [[ "$md_rc" -eq 0 && "$(nul_count "$mg.rec")" -eq 3 ]] \
-  && same_nul_records "$mg.rec" "$expected_rec"; then
+printf '%s\0' 'root.md' '-drafts/n.md' "${nl_dir}/x.md" >"$expected_rec"
+expected_args="$wp2/md-paths.args.expected"
+printf '%s\0' '**/*.md' "${nl_dir}/x.md" >"$expected_args"
+if [[ "$md_rc" -eq 0 && "$(nul_count "$mg.seen")" -eq 3 ]] \
+  && same_nul_records "$mg.seen" "$expected_rec" && cmp -s "$mg.args" "$expected_args"; then
   pass "root file, leading-dash directory and newline-ending parent directory are all linted (3 files)"
 else
-  fail "markdown paths (rc=${md_rc}, linted=$(nul_count "$mg.rec")): $(tr '\n' ' ' <"$mg.err" | cut -c1-300)"
+  fail "markdown paths (rc=${md_rc}, linted=$(nul_count "$mg.seen")): $(tr '\n' ' ' <"$mg.err" | cut -c1-300)"
 fi
 
-# (ah) Glob metacharacters in a staged path are escaped so the path is matched literally.
+# (ah) Glob metacharacters in a staged path never reach a glob engine: a plain name such as a[1].md
+# or {a,b}.md is found by the linter's own enumeration (no argument but '**/*.md'), and a name that
+# also needs the static route (newline + metacharacters) is handed escaped, so it is matched literally.
 mh="$wp2/md-glob"; make_fixture "$mh"
-printf '# g\n' >"$mh/a[1].md"; git -C "$mh" add -- 'a[1].md'
+gnl=$'g*\n[1].md'
+printf '# g\n' >"$mh/a[1].md"; printf '# b\n' >"$mh/{a,b}.md"; printf '# n\n' >"$mh/$gnl"
+git -C "$mh" add -- 'a[1].md' '{a,b}.md' "$gnl"
 md_gate "$mh"
-if [[ "$md_rc" -eq 0 && "$(nul_count "$mh.rec")" -eq 1 && "$(tr '\0' '|' <"$mh.rec")" == 'a\[1\].md|' ]]; then
-  pass "glob characters in a staged path are escaped (matched literally)"
+printf '%s\0' 'a[1].md' '{a,b}.md' "$gnl" >"$wp2/md-glob.expected"
+printf '%s\0' '**/*.md' 'g\*'$'\n''\[1\].md' >"$wp2/md-glob.args.expected"
+if [[ "$md_rc" -eq 0 && "$(nul_count "$mh.seen")" -eq 3 ]] && same_nul_records "$mh.seen" "$wp2/md-glob.expected" \
+  && cmp -s "$mh.args" "$wp2/md-glob.args.expected"; then
+  pass "glob characters in staged paths are enumerated, not globbed (static globs only for newline names, escaped)"
 else
-  fail "markdown glob escaping (rc=${md_rc}, rec=$(tr '\0' '|' <"$mh.rec" 2>/dev/null))"
+  fail "markdown glob handling (rc=${md_rc}, seen=$(tr '\0' '|' <"$mh.seen" 2>/dev/null), args=$(tr '\0' '|' <"$mh.args" 2>/dev/null))"
 fi
 
 # (ai) The raw diff uses full object ids: with core.abbrev=4 every blob id given to cat-file is
@@ -387,7 +389,7 @@ chmod 0755 "$wp2/idshim/git"
 rm -f "$wp2/ids.log"
 md_gate "$mi" PATH="$wp2/idshim:$mdbin:$PATH" GITIDS="$wp2/ids.log"
 full_len="$(git -C "$mi" rev-parse HEAD | tr -d '\n' | wc -c | tr -d ' ')"
-if [[ "$md_rc" -eq 0 && "$(sort -u "$wp2/ids.log" | tr '\n' ' ')" == "${full_len} " && "$(nul_count "$mi.rec")" -eq 2 ]]; then
+if [[ "$md_rc" -eq 0 && "$(sort -u "$wp2/ids.log" | tr '\n' ' ')" == "${full_len} " && "$(nul_count "$mi.seen")" -eq 2 ]]; then
   pass "raw diff ids are full length (core.abbrev=4): every blob lookup uses a ${full_len}-character id"
 else
   fail "markdown full ids (rc=${md_rc}, id lengths=$(sort -u "$wp2/ids.log" 2>/dev/null | tr '\n' ' '))"
@@ -400,23 +402,33 @@ mkdir -p "$wp2/truncshim"
 printf '#!/bin/bash\nfor a in "$@"; do if [ "$a" = diff ]; then printf ":100644 100644 %%s %%s M\\0" 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222; exit 0; fi; done\nexec "%s" "$@"\n' "$(command -v git)" >"$wp2/truncshim/git"
 chmod 0755 "$wp2/truncshim/git"
 md_gate "$mj" PATH="$wp2/truncshim:$mdbin:$PATH"
-if [[ "$md_rc" -ne 0 ]] && grep -q 'malformed' "$mj.err" && [[ "$(nul_count "$mj.rec")" -eq 0 ]]; then
+if [[ "$md_rc" -ne 0 ]] && grep -q 'malformed' "$mj.err" && [[ "$(nul_count "$mj.seen")" -eq 0 ]]; then
   pass "a truncated NUL diff stream fails the gate instead of linting zero files"
 else
   fail "truncated NUL stream (rc=${md_rc}): $(tr '\n' ' ' <"$mj.err" | cut -c1-200)"
 fi
 
-# (ak) Linting fewer files than were staged is not a pass: the linter's own count is checked.
+# (ak) The linter's own count line is checked and fails closed: a count below what was processed,
+# and a missing, malformed or repeated count line, are refusals; the honest count passes.
 mk2="$wp2/md-count"; make_fixture "$mk2"
 printf '# c\n' >"$mk2/c.md"; git -C "$mk2" add c.md
-md_gate "$mk2" MDCOUNT=0
+md_gate "$mk2" CC_LINT_COUNT=0
 md_zero_rc="$md_rc"; cp "$mk2.err" "$mk2.zero.err"
-md_gate "$mk2" MDCOUNT=1
+md_gate "$mk2" CC_LINT_MODE=lie-missing
+md_miss_rc="$md_rc"; cp "$mk2.err" "$mk2.miss.err"
+md_gate "$mk2" CC_LINT_MODE=lie-malformed
+md_mal_rc="$md_rc"; cp "$mk2.err" "$mk2.mal.err"
+md_gate "$mk2" CC_LINT_MODE=lie-dup
+md_dup_rc="$md_rc"; cp "$mk2.err" "$mk2.dup.err"
+md_gate "$mk2"
 md_one_rc="$md_rc"
-if [[ "$md_zero_rc" -ne 0 && "$md_one_rc" -eq 0 ]] && grep -q 'linted 0 of 1' "$mk2.zero.err"; then
-  pass "a linter that reports linting zero of the staged files fails the gate; the full count passes"
+if [[ "$md_zero_rc" -ne 0 && "$md_miss_rc" -ne 0 && "$md_mal_rc" -ne 0 && "$md_dup_rc" -ne 0 && "$md_one_rc" -eq 0 ]] \
+  && grep -q 'count 0 is inconsistent with 1 processed of 1' "$mk2.zero.err" \
+  && grep -q 'count line is missing' "$mk2.miss.err" && grep -q 'count line is malformed' "$mk2.mal.err" \
+  && grep -q 'count line is repeated' "$mk2.dup.err"; then
+  pass "a linter whose count is wrong, missing, malformed or repeated fails the gate; the honest count passes"
 else
-  fail "markdown count check (zero rc=${md_zero_rc}, full rc=${md_one_rc})"
+  fail "markdown count check (zero=${md_zero_rc}, missing=${md_miss_rc}, malformed=${md_mal_rc}, dup=${md_dup_rc}, full=${md_one_rc})"
 fi
 
 lib_finish commit_clean_gates_test

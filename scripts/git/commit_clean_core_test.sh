@@ -247,26 +247,10 @@ fi
 
 # --- Frozen-tree, stdout-contract and compare-and-swap cases (WP3) -------------------------
 wp3="$tmp/wp3"
-mkdir -p "$wp3/bin"
-# Fake markdownlint-cli2 (no network): chatty on stdout, fails when a linted file contains
-# BADLINT, and insists the tracked config files are materialized next to the linted files.
-cat >"$wp3/bin/markdownlint-cli2" <<'STUB'
-#!/usr/bin/env bash
-echo "stub-lint: noisy stdout line"
-[[ -e .markdownlint-cli2.jsonc ]] || { echo "stub-lint: root config missing" >&2; exit 3; }
-for f in "$@"; do
-  [[ -f "$f" ]] || { echo "stub-lint: $f not materialized" >&2; exit 2; }
-  case "$f" in
-    docs/*) [[ -e docs/.markdownlint.json ]] || { echo "stub-lint: nested config missing" >&2; exit 3; } ;;
-  esac
-  if grep -q BADLINT "$f"; then
-    echo "stub-lint: $f has BADLINT" >&2
-    exit 1
-  fi
-done
-exit 0
-STUB
-chmod 0755 "$wp3/bin/markdownlint-cli2"
+mkdir -p "$wp3"
+# The shared contract stub in noisy mode (no network): chatty on stdout, fails when a linted file
+# contains BADLINT, and insists the tracked config files are materialized in the snapshot.
+install_md_lint_stub "$wp3/bin" noisy
 
 # (a) Noisy gates and a noisy linter must not leak onto stdout: exactly one line, the new SHA.
 a_dir="$wp3/a"
