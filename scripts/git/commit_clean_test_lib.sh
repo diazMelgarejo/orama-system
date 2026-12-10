@@ -48,12 +48,18 @@ failure_count() {
 # The case directory is $cr inside the case.
 run_case() {
   local name="$1" func="$2" case_rc=0
+  # Keep the case subshell outside an OR-list: as the left operand of `||`, Bash would
+  # ignore `set -e` inside the case and an unchecked setup failure could still pass.
+  set +e
   (
+    set -euo pipefail
     cr="$tmp/case-$name"
     mkdir -p "$cr"
     trap 'rm -rf -- "$cr"' EXIT
     "$func"
-  ) || case_rc=$?
+  )
+  case_rc=$?
+  set -e
   if [[ "$case_rc" -ne 0 ]]; then
     fail "case ${name} aborted (exit ${case_rc})"
   fi

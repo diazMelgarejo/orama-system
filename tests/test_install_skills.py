@@ -48,6 +48,7 @@ def _env(home: Path) -> Dict[str, str]:
     )
     env.pop("ORAMA_SKILLS_NO_FETCH", None)
     env.pop("ORAMA_SKILLS_REF", None)
+    env.pop("ORAMA_SKILLS_ALLOW_UNPINNED", None)
     return env
 
 
@@ -384,6 +385,26 @@ def test_install_fallback_is_labelled_unpinned(world: World) -> None:
     assert r.returncode == 0, r.stderr
     assert "UNPINNED" in r.stdout
     assert not _installed(world, "oramasys-method/.canonical-source").exists()
+
+
+def test_unpinned_install_removes_stale_canonical_stamp(world: World) -> None:
+    """Pinned then unpinned install must clear .canonical-source so it cannot mislabel content."""
+    assert _run(world).returncode == 0
+    stamp = _installed(world, "oramasys-method/.canonical-source")
+    assert stamp.is_file()
+    lone = world["tmp"] / "lone-after-pin"
+    env = world["env"]
+    _git(world["tmp"], "init", "-q", "-b", "main", str(lone), env=env)
+    _write_tree(lone, "TREE")
+    (lone / "scripts").mkdir()
+    shutil.copy(SCRIPT, lone / "scripts" / "install-skills.sh")
+    _git(lone, "add", "-A", env=env)
+    _git(lone, "commit", "-qm", "x", env=env)
+    r = _run(world, clone=lone)
+    assert r.returncode == 0, r.stderr
+    assert "UNPINNED" in r.stdout
+    assert not stamp.exists()
+    assert _installed(world, "oramasys-method/SKILL.md").read_text() == f"{METHOD} TREE\n"
 
 
 def test_destination_only_extras_are_retained_and_not_drift(world: World) -> None:

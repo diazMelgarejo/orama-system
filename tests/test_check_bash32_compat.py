@@ -388,6 +388,34 @@ def test_heredoc_substitution_keeps_physical_line_numbers() -> None:
     assert mod.scan_script(src, {2}) == []
 
 
+def test_nested_unquoted_heredocs_finish_and_still_report_depth2() -> None:
+    """Boundary scans skip body segmentation so deep nesting stays linear; depth-2 still fires."""
+    import time
+
+    def nested(depth: int) -> str:
+        """Build an unquoted heredoc whose body nests ``depth`` command substitutions with heredocs."""
+        parts = ["#!/usr/bin/env bash\ncat <<EOF\n"]
+        for i in range(depth):
+            parts.append(f"$(cat <<EOF{i}\n")
+        # Expansion kept by unquoted-heredoc masking (plain mapfile there is data).
+        parts.append("value ${v,,}\n")
+        for i in range(depth - 1, -1, -1):
+            parts.append(f"EOF{i}\n)\n")
+        parts.append("EOF\n")
+        return "".join(parts)
+
+    depth2 = nested(2)
+    # Physical line of ${v,,}: shebang(1) cat(2) open0(3) open1(4) value(5)
+    found = mod.scan_script(depth2, {5})
+    assert found and found[0][0] == 5, found
+
+    t0 = time.perf_counter()
+    segs = mod.lex(nested(18))
+    elapsed = time.perf_counter() - t0
+    assert len(segs) >= 2
+    assert elapsed < 2.0, f"nested heredoc lex took {elapsed:.3f}s (expected linear)"
+
+
 def test_pragma_only_from_a_real_comment() -> None:
     """The marker inside quotes is data; a trailing comment pragma still suppresses."""
     quoted = "printf '%s\\n' 'bash32: ok' \"${v,,}\"\n"

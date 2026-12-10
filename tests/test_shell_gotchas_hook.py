@@ -324,7 +324,7 @@ def test_chained_edit_without_postcondition_warns(cwd: str) -> None:
 
 def test_postcondition_between_edit_and_test_silences_the_warning(cwd: str) -> None:
     """A check that fails when the edit is absent, chained with `&&`, counts as proof."""
-    for proof in ("grep -q b f.py", "cmp -s f.py g.py", "! grep -q a f.py"):
+    for proof in ("grep -q b f.py", "cmp -s f.py g.py"):
         assert UNPROVEN not in _ids(f"sed -i '' 's/a/b/' f.py && {proof} && pytest -q", cwd), proof
 
 
@@ -443,10 +443,10 @@ def test_size_or_existence_forms_never_prove_the_replacement_landed(proof: str, 
 
 @pytest.mark.parametrize("proof", [
     "grep -q new f.py", "grep -Fq new f.py", "grep -q -- new f.py", "grep -qE 'new|newer' f.py",
-    "! grep -q old f.py", "cmp -s f.py expected.py", "diff -q f.py expected.py",
+    "cmp -s f.py expected.py", "diff -q f.py expected.py",
 ])
 def test_content_checks_with_a_meaningful_operand_prove_it(proof: str, cwd: str) -> None:
-    """Positive control: new text present, or old text absent, or the file equals the expected one."""
+    """Positive control: new text present, or the file equals the expected one."""
     assert UNPROVEN not in _ids(f"{EDIT} && {proof} && pytest -q", cwd), proof
 
 
@@ -454,7 +454,10 @@ def test_content_checks_with_a_meaningful_operand_prove_it(proof: str, cwd: str)
     "grep -q . f.py", "grep -q '' f.py", "grep -q '.*' f.py", "grep -q new", "grep -q new < f.py",
     "grep -vq new f.py", "grep -q new f.py | cat", "cmp -s f.py", "! cmp -s f.py expected.py",
     "grep -q old f.py",  # wrong polarity: the old text still being there is the failure, not the proof
-    "! grep -q new f.py",  # wrong polarity: asserts the new text is absent
+    "! grep -q new f.py",  # `!` hides grep exit 2 on a missing file
+    "! grep -q old f.py",  # same: absence via `! grep` is not a distinguishing proof
+    "grep -q -f patterns.txt f.py",  # pattern-file semantics are not established here
+    "grep -qf patterns.txt f.py",
 ])
 def test_empty_operand_missing_file_or_wrong_polarity_is_advisory(proof: str, cwd: str) -> None:
     """A check with a vacuous pattern, no file, or the wrong polarity warns (never denies)."""
@@ -507,7 +510,6 @@ def test_errexit_changes_between_edit_and_proof_apply_in_order(command: str, unp
     "sed -i f.py; echo \"status: $?\"; pytest -q",
     "sed -i f.py; printf '%s\\n' $?; pytest -q",
     "sed -i f.py; if [ $? -ne 0 ]; then echo failed; fi; pytest -q",
-    "sed -i f.py; if [ $? -ne 0 ]; then exit 0; fi; pytest -q",
     "sed -i f.py; echo $?; test $? -eq 0 || exit 1; pytest -q",  # `$?` is echo's status here
     "sed -i f.py; [ $? -eq 0 ] && echo ok; pytest -q",
 ])
@@ -518,6 +520,7 @@ def test_observing_the_status_does_not_stop_the_test(command: str, cwd: str) -> 
 
 @pytest.mark.parametrize("command", [
     "sed -i f.py; if [ $? -ne 0 ]; then exit 1; fi; pytest -q",
+    "sed -i f.py; if [ $? -ne 0 ]; then exit 0; fi; pytest -q",
     "sed -i f.py\nif [ $? -ne 0 ]; then\n  exit 1\nfi\npytest -q",
     "sed -i f.py; if [[ $? -ne 0 ]]; then return 1; fi; pytest -q",
     "sed -i f.py; [ $? -ne 0 ] && exit 1; pytest -q",
@@ -527,7 +530,7 @@ def test_observing_the_status_does_not_stop_the_test(command: str, cwd: str) -> 
     "if ! sed -i f.py; then return 2; fi\npytest -q",
 ])
 def test_demonstrated_failure_exit_on_the_status_branch_counts(command: str, cwd: str) -> None:
-    """Positive control: a failure exit or return on the failing branch makes the test unreachable."""
+    """Positive control: any exit/return on the failing branch makes the test unreachable."""
     assert UNCHAINED not in _ids(command, cwd), command
 
 
@@ -539,8 +542,17 @@ def test_guarded_proof_with_if_not_exit_is_a_proof(cwd: str) -> None:
     assert UNPROVEN in _ids(echoed, cwd)
 
 
+@pytest.mark.parametrize("command", [
+    "env -u UNUSED python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+    "sudo -u root python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+])
+def test_wrapper_option_operands_do_not_hide_the_interpreter(command: str, cwd: str) -> None:
+    """`env -u NAME` / `sudo -u user` operands are skipped so the heredoc stays a code write."""
+    assert UNCHAINED in _ids(command, cwd), command
+
+
 def test_registry_text_says_size_checks_and_status_printing_are_not_proof() -> None:
     """The hints state the new rules so the generated SKILL.md table teaches them."""
     rules = {r.id: r for r in sg.RULES}
-    assert "test -s" in rules[UNPROVEN].hint and "! grep -q" in rules[UNPROVEN].hint
+    assert "test -s" in rules[UNPROVEN].hint and "! grep" in rules[UNPROVEN].hint
     assert "$?" in rules[UNCHAINED].hint

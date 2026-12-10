@@ -248,6 +248,14 @@ SINGLE_PIPE = re.compile(r"(?<!\|)\|(?!\|)")
 CODE_CONSUMER = re.compile(r"(?:python|pypy)[\d.]*|node(?:js)?|deno|bun|ruby|perl|php")
 SHELL_CONSUMER = re.compile(r"(?:ba|z|da|k|)sh")
 WRAPPERS = {"sudo", "env", "time", "command", "nice", "exec", "nohup"}
+# Wrapper flags that take a following operand (so `env -u UNUSED python3` skips UNUSED).
+WRAPPER_VALUE_OPTS = {
+    "env": frozenset({"-u", "-C", "-P", "-S", "--unset", "--chdir", "--path", "--split-string"}),
+    "sudo": frozenset({"-u", "-g", "-h", "-p", "-C", "-T", "-r", "-t",
+                       "--user", "--group", "--host", "--prompt", "--close-from", "--role", "--type"}),
+    "nice": frozenset({"-n", "--adjustment"}),
+    "time": frozenset({"-f", "-o", "--format", "--output"}),
+}
 # Writes made by code in a heredoc body (python, node, ruby, perl); a bare `>` there is a comparison.
 CODE_WRITE = re.compile(r"\.write_(?:text|bytes)\(|\bopen\([^)]*['\"][wax]\+?b?['\"]|\bos\.replace\("
                         r"|\bshutil\.(?:copy|move)|\b(?:write|append)FileSync\(|\bFile\.(?:write|open)\("
@@ -262,8 +270,9 @@ FAILURE_EXIT = re.compile(r"\|\|[ \t]*(?:\{[^}]*\b(?:exit|return)\b(?![ \t]+0\b)
                           r"|(?:exit|return)\b(?![ \t]+0\b)[^;&|\n]*)")
 SUCCESS_EXIT = re.compile(r"&&[ \t]*(?:exit|return)\b(?![ \t]+0\b)[^;&|\n]*")
 # `if ! CMD; then exit N; fi` leaves the shell when CMD fails; so does an `if [ $? -ne 0 ]; then exit N; fi`
-# that directly follows the command it inspects. A `then` branch that only prints does neither.
-_THEN_EXIT = r"(?:;|\n)\s*then\s+(?:exit|return)\b(?![ \t]+0\b)[^;\n]*(?:;|\n)\s*fi\b"
+# that directly follows the command it inspects. Any `exit`/`return` in the `then` branch terminates
+# (including `exit 0`); a `then` branch that only prints does neither.
+_THEN_EXIT = r"(?:;|\n)\s*then\s+(?:exit|return)\b[^;\n]*(?:;|\n)\s*fi\b"
 GUARD_NOT = re.compile(r"\bif[ \t]+![ \t]+(?P<cmd>[^;\n]+?)[ \t]*" + _THEN_EXIT)
 GUARD_STATUS = re.compile(r"[ \t]*(?:;|\n)[ \t]*if[ \t]+(?:\[\[?|test)[ \t]+\"?\$\?\"?[ \t]+(?:-ne|!=|-gt)[ \t]+\"?0\"?"
                           r"[ \t]*(?:\]\]?)?[ \t]*" + _THEN_EXIT)
@@ -282,8 +291,32 @@ def _first_command(stage: str) -> str:
         words = shlex.split(stage)
     except ValueError:
         words = stage.split()
-    for word in words:
-        if re.fullmatch(r"\w+=.*", word) or word in WRAPPERS or word.startswith("-"):
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if re.fullmatch(r"\w+=.*", word):
+            i += 1
+            continue
+        if word in WRAPPERS:
+            wrapper, i = word, i + 1
+            while i < len(words):
+                opt = words[i]
+                if re.fullmatch(r"\w+=.*", opt):
+                    i += 1
+                    continue
+                if opt == "--":
+                    i += 1
+                    break
+                if not opt.startswith("-") or opt == "-":
+                    break
+                name, _, attached = opt.partition("=")
+                i += 1
+                if not attached and name in WRAPPER_VALUE_OPTS.get(wrapper, ()):
+                    if i < len(words):
+                        i += 1
+            continue
+        if word.startswith("-"):
+            i += 1
             continue
         return os.path.basename(word)
     return ""
@@ -474,7 +507,14 @@ def _edit_then_test_unchained(command: str, _cwd: str) -> bool:
 
 
 def _grep_proves(tokens: list[str], negated: bool, old: str | None, new: str | None) -> bool:
-    """`grep` with a real pattern and a file: new text present, or (negated) old text absent."""
+    """`grep` with a real pattern and a file: new text present.
+
+    Negated `! grep` is never proof: a missing file makes grep exit 2, and `!` turns that error into
+    success. Pattern-file forms (`-f`/`--file`) are also rejected when their patterns cannot be
+    established from the command text alone.
+    """
+    if negated:
+        return False
     pattern, files, i, invert = None, [], 1, False
     while i < len(tokens):
         token = tokens[i]
@@ -485,7 +525,11 @@ def _grep_proves(tokens: list[str], negated: bool, old: str | None, new: str | N
         if token in ("-e", "--regexp") and i + 1 < len(tokens):
             pattern, i = tokens[i + 1], i + 2
             continue
+        if token in ("-f", "--file") or token.startswith("--file="):
+            return False  # pattern-file semantics are not visible here
         if token.startswith("-") and token != "-":
+            if not token.startswith("--") and "f" in token:
+                return False
             invert = invert or token == "--invert-match" or (not token.startswith("--") and "v" in token)
         elif pattern is None:
             pattern = token
@@ -496,18 +540,19 @@ def _grep_proves(tokens: list[str], negated: bool, old: str | None, new: str | N
         return False  # `-v` succeeds on any other line; a vacuous pattern or stdin proves nothing
     if any(f in ("-", "/dev/null") or f[:1] in "<>|" or ">&" in f for f in files):
         return False
-    if not negated and old is not None and pattern == old:
+    if old is not None and pattern == old:
         return False  # finding the old text is the failure, not the proof
-    return not (negated and new is not None and pattern == new)
+    return True
 
 
 def _is_proof(raw: str, edit_raw: str) -> bool:
     """Whether *raw* exits non-zero when the requested replacement is absent, by verifying content.
 
-    Content checks only: `grep` for the new text, `! grep` for the old text, or `cmp -s`/`diff -q`
-    of the file against an expected one. File size (`test -s`) and a bare `git diff` succeed or fail
-    regardless of what the file says, so they are not proof. A `sed s/old/new/` edit also fixes the
-    polarity: looking for the old text, or for the absence of the new text, is not a proof.
+    Content checks only: `grep` for the new text, or `cmp -s`/`diff -q` of the file against an
+    expected one. `! grep` is not proof (a missing file exits 2 and `!` hides that error). File
+    size (`test -s`) and a bare `git diff` succeed or fail regardless of what the file says, so
+    they are not proof. A `sed s/old/new/` edit also fixes the polarity: looking for the old text
+    is not a proof.
     """
     text = raw.strip()
     negated = text.startswith("!")
@@ -636,6 +681,7 @@ RULES: tuple[Rule, ...] = (
          _edit_then_test_unchained,
          ("sed -i '' 's/a/b/' f.py; pytest -q",
           "python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+          "env -u UNUSED python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
           "cat > f.py <<'EOF'\nx = 1\nEOF\npytest -q",
           "tee f.py <<'EOF'\nx = 1\nEOF\npytest -q",
           "set -e; set +e; sed -i '' 's/a/b/' f.py; pytest -q",
@@ -648,6 +694,7 @@ RULES: tuple[Rule, ...] = (
           "cat <<'EOF' | python3 -\nopen('f.py', 'w').write('x')\nEOF\npytest -q"),
          ("cat <<'EOF'\nPath('f.py').write_text('x')\nEOF\npytest -q",
           "sed -i f.py; if [ $? -ne 0 ]; then exit 1; fi; pytest -q",
+          "sed -i f.py; if [ $? -ne 0 ]; then exit 0; fi; pytest -q",
           "if ! sed -i f.py; then exit 1; fi; pytest -q",
           "sed -i '' 's/a/b/' f.py && grep -q b f.py && pytest -q",
           "python3 - <<'EOF'\nprint(1)\nEOF\npytest -q",
@@ -662,9 +709,10 @@ RULES: tuple[Rule, ...] = (
     Rule("edit-then-test-unproven", "warn",
          "the test may run against code the edit never reached: nothing checks that the edit landed",
          "put a check that fails when the edit is absent between edit and test: "
-         "`grep -q '<expected new text>' <file>`, `! grep -q '<old text>' <file>` or `cmp -s <file> <expected>` "
-         "(file size such as `test -s` proves nothing, `git diff --stat` succeeds "
-         "when nothing changed, and `|| true` discards the check)",
+         "`grep -q '<expected new text>' <file>` or `cmp -s <file> <expected>` "
+         "(`! grep` is not proof: a missing file exits 2 and `!` hides it; file size such as "
+         "`test -s` proves nothing; `git diff --stat` succeeds when nothing changed; and "
+         "`|| true` discards the check)",
          _edit_then_test_unproven,
          ("sed -i '' 's/a/b/' f.py && pytest -q",
           "sed -i '' 's/a/b/' f.py && git diff --stat -- f.py && pytest -q",
@@ -672,9 +720,10 @@ RULES: tuple[Rule, ...] = (
           "sed -i '' 's/a/b/' f.py && test -s f.py && pytest -q",
           "sed -i '' 's/a/b/' f.py && grep -q . f.py && pytest -q",
           "sed -i '' 's/old/new/' f.py && grep -q old f.py && pytest -q",
+          "sed -i '' 's/old/new/' f.py && ! grep -q old f.py && pytest -q",
+          "sed -i '' 's/old/new/' f.py && grep -q -f patterns.txt f.py && pytest -q",
           "set -e; sed -i f.py && true; set +e; grep -q b f.py; pytest -q"),
          ("sed -i '' 's/a/b/' f.py && grep -q b f.py && pytest -q", "pytest -q",
-          "sed -i '' 's/old/new/' f.py && ! grep -q old f.py && pytest -q",
           "sed -i '' 's/a/b/' f.py && cmp -s f.py g.py && pytest -q"), raw=True),
     Rule("gnu-only-flags", "deny", "GNU-only flags that BSD tools on macOS reject (`date -d`, `stat -c`, `find -printf`, ...)",
          "use `date -v`, `stat -f`, `python3`, `base64 | tr -d '\\n'`, `sed '$d'`, `xargs -0`",

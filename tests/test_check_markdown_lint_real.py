@@ -116,3 +116,15 @@ def test_real_violation_is_still_refused(tmp_path: Path, linter: Path) -> None:
     result = gate(repo, linter)
     assert result.returncode != 0
     assert "MD018" in result.stderr, result.stderr
+
+
+def test_configured_ignores_are_excluded_from_expected_lint_count(tmp_path: Path, linter: Path) -> None:
+    """A successful lint that skips ignored paths (e.g. SKILL.md) must not fail the count check."""
+    repo = stage(tmp_path, {"root.md": "# Root\n", "nested/SKILL.md": "# Skill\n\n" + ("word " * 40) + "\n"})
+    (repo / ".markdownlint-cli2.jsonc").write_text(
+        '{"config":{"default":true},"ignores":["**/SKILL.md"]}\n', encoding="utf-8"
+    )
+    git(repo, "add", ".markdownlint-cli2.jsonc")
+    result = gate(repo, linter)
+    assert result.returncode == 0, result.stderr
+    assert linted_count(result) == 1, result.stderr

@@ -15,7 +15,8 @@
 # stream fails the gate), the parent directory is derived with parameter expansion (a name that
 # ends in a newline survives, unlike command substitution), glob metacharacters are escaped before
 # a path reaches the linter, and the linter's own "Linting: N file(s)" line is compared with the
-# number of staged files so that linting fewer files than were staged is never a pass.
+# number of staged files that remain after configured ignores, so ignored paths cannot make a
+# successful lint look under-counted.
 set -uo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT" || exit 1
@@ -163,16 +164,48 @@ if [ "$lint_rc" -ne 0 ]; then
   echo "  Rule of thumb: wrap prose at 100 columns (tables, headings, code are exempt)." >&2
   exit 1
 fi
+# Count staged paths the configured ignores leave eligible. The linter reports its count after
+# applying those ignores, so comparing against the raw staged total rejects valid commits that
+# include **/SKILL.md (and similar) alongside a real Markdown change.
+ELIGIBLE="$(
+  ROOT="$ROOT" SNAP="$SNAP" python3 - "${FILES[@]}" <<'PY'
+import fnmatch, json, os, re, sys
+from pathlib import Path
+
+def ignored(path: str, patterns: list[str]) -> bool:
+    return path == "CHANGELOG.md" or any(
+        fnmatch.fnmatchcase(path, pattern)
+        or fnmatch.fnmatchcase("x/" + path, pattern)
+        for pattern in patterns
+    )
+
+snap = Path(os.environ["SNAP"])
+root = Path(os.environ["ROOT"])
+cfg = snap / ".markdownlint-cli2.jsonc"
+if not cfg.is_file():
+    cfg = root / ".markdownlint-cli2.jsonc"
+patterns: list[str] = []
+if cfg.is_file():
+    text = re.sub(r"(?m)^\s*//.*$", "", cfg.read_text(encoding="utf-8"))
+    patterns = list(json.loads(text).get("ignores", []))
+files = sys.argv[1:]
+print(sum(1 for path in files if not ignored(path, patterns)))
+PY
+)" || {
+  echo "check_markdown_lint: cannot compute eligible staged Markdown paths; not trusting the result" >&2
+  exit 1
+}
+
 # The linter says how many files it processed ("Linting: N file(s)" / "Linting: N files"). Fewer
-# than the staged count means a path was silently not matched (for example one the glob engine
-# cannot express): fail closed. A linter that prints no such line cannot be checked this way.
+# than the eligible staged count means a path was silently not matched (for example one the glob
+# engine cannot express): fail closed. A linter that prints no such line cannot be checked this way.
 linted="$(sed -n 's/^Linting: \([0-9][0-9]*\) file.*/\1/p' "$LINT_OUT")"
 sed_rc=$?
 if [ "$sed_rc" -ne 0 ]; then
   echo "check_markdown_lint: cannot read the linter output; not trusting the result" >&2
   exit 1
 fi
-if [ -n "$linted" ] && [ "$linted" -ne "${#FILES[@]}" ]; then
-  echo "check_markdown_lint: linted ${linted} of ${#FILES[@]} staged Markdown file(s); a path was not matched, refusing" >&2
+if [ -n "$linted" ] && [ "$ELIGIBLE" -gt 0 ] && [ "$linted" -ne "$ELIGIBLE" ]; then
+  echo "check_markdown_lint: linted ${linted} of ${ELIGIBLE} eligible staged Markdown file(s); a path was not matched, refusing" >&2
   exit 1
 fi

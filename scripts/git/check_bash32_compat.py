@@ -199,8 +199,13 @@ class _Lexer:
         self.i = j
         return True
 
-    def _heredoc_bodies(self) -> None:
-        """Consume pending heredoc bodies that start at the current line."""
+    def _heredoc_bodies(self, *, collect: bool = True) -> None:
+        """Consume pending heredoc bodies that start at the current line.
+
+        When ``collect`` is False (boundary scan inside ``end_of_expansion``), still walk each
+        body through its delimiter but skip ``_body_segments``. The final ``lexer.run()`` pass
+        collects segments so nested-heredoc violations remain reported without exponential work.
+        """
         for delimiter, quoted, strip in self.pending:
             first, lines = self.line, []
             while self.i < self.n:
@@ -214,7 +219,7 @@ class _Lexer:
                 if check == delimiter:
                     break
                 lines.append(body)
-            if not quoted and lines:
+            if collect and not quoted and lines:
                 self.segments.extend(_body_segments("\n".join(lines), first))
         self.pending = []
 
@@ -229,7 +234,7 @@ class _Lexer:
         self.line += 1
         self.i += 1
         if self.pending:
-            self._heredoc_bodies()
+            self._heredoc_bodies(collect=not self.stop_when_empty)
         self._restart()
 
     def _open_expansion(self) -> bool:

@@ -153,9 +153,14 @@ prepare_source() {
         existing=(${existing[@]+"${existing[@]}"} "$path")
       fi
     done
-    mkdir -p "$WORKDIR/src"
+    mkdir -p "$WORKDIR/src" || return 2
     if [ "${#existing[@]}" -gt 0 ]; then
-      git -C "$REPO_ROOT" archive "$oid" -- "${existing[@]}" | tar -xp -C "$WORKDIR/src"
+      # Explicit status check: under `if ! prepare_source`, `set -e` is off inside this
+      # function, so a failed archive|tar pipeline must not fall through to return 0.
+      if ! git -C "$REPO_ROOT" archive "$oid" -- "${existing[@]}" | tar -xp -C "$WORKDIR/src"; then
+        echo "[install-skills] ERROR: failed to extract archive for $oid" >&2
+        return 2
+      fi
     fi
     SRC_ROOT="$WORKDIR/src"
     STAMP_LINE="$REF $oid"
@@ -206,9 +211,15 @@ has_changes() {
 }
 
 # Write the "<ref> <sha>" stamp only when it differs from what is recorded.
+# An unpinned install clears any existing stamp so it cannot mislabel the new content.
 write_stamp() {
   local stamp="$1/$STAMP_NAME"
-  [ -n "$STAMP_LINE" ] || return 0
+  if [ -z "$STAMP_LINE" ]; then
+    if [ "$CHECK_MODE" != "1" ] && [ -e "$stamp" ]; then
+      rm -f -- "$stamp"
+    fi
+    return 0
+  fi
   if [ "$(cat "$stamp" 2>/dev/null || true)" != "$STAMP_LINE" ]; then
     printf '%s\n' "$STAMP_LINE" > "$stamp"
   fi
