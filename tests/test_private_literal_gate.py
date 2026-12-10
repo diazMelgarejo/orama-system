@@ -793,3 +793,109 @@ def test_read_error_messages_never_carry_a_registered_value(tmp_path: Path, monk
     assert gate.main(["--tracked", "--repo", str(repo), "--identity-exempt-list", "zzmachinestem-list.txt"]) == 1
     err = capsys.readouterr().err
     assert STEM not in err and "<withheld-path-" in err
+
+
+# --- literal backslash paths and content-free registry metadata errors --------------------
+
+
+def test_scan_text_does_not_fold_a_literal_backslash_in_the_scanned_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A POSIX name containing a backslash is a distinct file; it never matches an exempt path."""
+    _registry(tmp_path, monkeypatch, IDENTITY_REGISTRY)
+    reg = gate.load_registry(tmp_path)
+    exempt = frozenset({"docs/IDENTITY.md"})
+    assert gate.scan_text("docs/IDENTITY.md", "zzowner\n", reg, exempt) == []
+    assert gate.scan_text("docs\\IDENTITY.md", "zzowner\n", reg, exempt) == [1]
+
+
+def test_exempt_list_entries_with_windows_separators_fold_but_scanned_paths_do_not(tmp_path: Path) -> None:
+    """Documented rule: a backslash in an exempt-list ENTRY is a Windows-style separator."""
+    repo = _staged_repo(tmp_path, {"exempt.txt": "docs\\IDENTITY.md\n"})
+    for staged in (True, False):
+        assert gate.load_identity_exempt_list(repo, "exempt.txt", staged=staged) == frozenset({"docs/IDENTITY.md"})
+
+
+def test_cli_scans_a_literal_backslash_filename_but_exempts_the_real_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """End to end: docs/IDENTITY.md is exempt; the distinct file `docs\\IDENTITY.md` is reported."""
+    _registry(tmp_path, monkeypatch, IDENTITY_REGISTRY)
+    repo = _staged_repo(
+        tmp_path,
+        {"docs/IDENTITY.md": "zzowner\n", "docs\\IDENTITY.md": "zzowner\n", "exempt.txt": "docs/IDENTITY.md\n"},
+    )
+    for mode in ("--staged", "--tracked"):
+        proc = _cli(repo, mode, "--identity-exempt-list", "exempt.txt")
+        assert proc.returncode == 1, mode
+        assert "IDENTITY.md" in proc.stderr and "zzowner" not in proc.stderr
+        assert proc.stderr.count(":1") == 1, proc.stderr  # exactly one finding
+    solo = tmp_path / "solo"
+    solo.mkdir()
+    only_real = _staged_repo(solo, {"docs/IDENTITY.md": "zzowner\n", "exempt.txt": "docs/IDENTITY.md\n"})
+    assert _cli(only_real, "--staged", "--identity-exempt-list", "exempt.txt").returncode == 0
+
+
+def _registry_state_cases(tmp_path: Path) -> dict[str, tuple[Path, str]]:
+    """Return name -> (registry path, expected state) for the metadata cases."""
+    directory = tmp_path / "a-dir"
+    directory.mkdir()
+    bad = tmp_path / "bad-encoding.local"
+    bad.write_bytes(b"\xff\xfe\xfa bad")
+    return {
+        "missing": (tmp_path / "absent.local", gate.STATE_MISSING),
+        "too-long": (tmp_path / ("x" * 300) / "registry.local", gate.STATE_UNREADABLE),
+        "too-long-leaf": (tmp_path / ("y" * 300), gate.STATE_UNREADABLE),
+        "directory": (directory, gate.STATE_UNREADABLE),
+        "bad-encoding": (bad, gate.STATE_UNREADABLE),
+    }
+
+
+@pytest.mark.parametrize("case", ["missing", "too-long", "too-long-leaf", "directory", "bad-encoding"])
+def test_load_registry_classifies_metadata_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    """Metadata errors classify as unreadable; only a genuinely absent file is missing; none raise."""
+    path, expected = _registry_state_cases(tmp_path)[case]
+    monkeypatch.setenv("OPENCLAW_VERBOTEN_LITERALS", str(path))
+    assert gate.load_registry(tmp_path).state == expected
+
+
+@pytest.mark.parametrize("case", ["missing", "too-long", "too-long-leaf", "directory", "bad-encoding"])
+@pytest.mark.parametrize("mode", ["--status", "--staged", "--tracked"])
+def test_cli_registry_metadata_errors_are_content_free(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, mode: str) -> None:
+    """No traceback, no registry path, on stdout or stderr, through every CLI mode."""
+    path, _ = _registry_state_cases(tmp_path)[case]
+    repo = _staged_repo(tmp_path, {"a.txt": "clean\n"})
+    monkeypatch.setenv("OPENCLAW_VERBOTEN_LITERALS", str(path))
+    proc = _cli(repo, mode)
+    for stream in (proc.stdout, proc.stderr):
+        assert "Traceback" not in stream
+        assert str(path) not in stream and path.name not in stream
+        assert "xxxxxxxx" not in stream and "yyyyyyyy" not in stream
+    if case == "missing":
+        assert proc.returncode == 0
+    else:
+        assert proc.returncode == 1 and "unreadable" in proc.stderr
+
+
+def test_load_registry_read_failure_is_unreadable_and_path_free(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """A permission-style failure (injected: the sandbox runs as root) is unreadable, never raised."""
+    path = _registry(tmp_path, monkeypatch)
+    real_open = os.open
+
+    def denied(target, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        if str(target) == str(path):
+            raise PermissionError(13, "Permission denied", str(target))
+        return real_open(target, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", denied)
+    assert gate.load_registry(tmp_path).state == gate.STATE_UNREADABLE
+    repo = _staged_repo(tmp_path, {"a.txt": "clean\n"})
+    for mode in ("--status", "--staged", "--tracked"):
+        assert gate.main([mode, "--repo", str(repo)]) == 1
+        captured = capsys.readouterr()
+        for stream in (captured.out, captured.err):
+            assert str(path) not in stream and "Traceback" not in stream
+
+
+def test_load_registry_non_regular_file_is_unreadable_without_blocking(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A FIFO registry keeps the non-regular-path policy (unreadable) and never blocks on open."""
+    fifo = tmp_path / "registry.fifo"
+    os.mkfifo(fifo)
+    monkeypatch.setenv("OPENCLAW_VERBOTEN_LITERALS", str(fifo))
+    assert gate.load_registry(tmp_path).state == gate.STATE_UNREADABLE
