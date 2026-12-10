@@ -247,13 +247,16 @@ SINGLE_PIPE = re.compile(r"(?<!\|)\|(?!\|)")
 # What a heredoc body is, decided by the command that consumes it (never by what the body mentions).
 CODE_CONSUMER = re.compile(r"(?:python|pypy)[\d.]*|node(?:js)?|deno|bun|ruby|perl|php")
 SHELL_CONSUMER = re.compile(r"(?:ba|z|da|k|)sh")
-WRAPPERS = {"sudo", "env", "time", "command", "nice", "exec", "nohup"}
+WRAPPERS = {"sudo", "env", "time", "command", "nice", "exec", "nohup", "timeout"}
+# Wrappers whose first non-option word is an operand (`timeout 5 cmd`), not the command.
+WRAPPER_POSITIONAL = {"timeout": 1}
 # Wrapper flags that take a following operand (so `env -u UNUSED python3` skips UNUSED).
 WRAPPER_VALUE_OPTS = {
     "env": frozenset({"-u", "-C", "-P", "-S", "--unset", "--chdir", "--path", "--split-string"}),
     "sudo": frozenset({"-u", "-g", "-h", "-p", "-C", "-T", "-r", "-t",
                        "--user", "--group", "--host", "--prompt", "--close-from", "--role", "--type"}),
     "nice": frozenset({"-n", "--adjustment"}),
+    "timeout": frozenset({"-s", "-k", "--signal", "--kill-after"}),
     "time": frozenset({"-f", "-o", "--format", "--output"}),
 }
 # Writes made by code in a heredoc body (python, node, ruby, perl); a bare `>` there is a comparison.
@@ -314,6 +317,7 @@ def _first_command(stage: str) -> str:
                 if not attached and name in WRAPPER_VALUE_OPTS.get(wrapper, ()):
                     if i < len(words):
                         i += 1
+            i += WRAPPER_POSITIONAL.get(wrapper, 0)  # e.g. the DURATION of `timeout 5 cmd`
             continue
         if word.startswith("-"):
             i += 1

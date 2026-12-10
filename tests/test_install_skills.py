@@ -68,6 +68,12 @@ def _write_tree(root: Path, version: str) -> None:
 
 
 @pytest.fixture
+def outer_unpinned_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Export ORAMA_SKILLS_ALLOW_UNPINNED=1 in the outer (pytest) environment, before `world` is built."""
+    monkeypatch.setenv("ORAMA_SKILLS_ALLOW_UNPINNED", "1")
+
+
+@pytest.fixture
 def world(tmp_path: Path) -> World:
     """Build origin, a clone on an OLD feature branch, and an isolated HOME."""
     (tmp_path / "home").mkdir()
@@ -435,3 +441,78 @@ def test_check_without_rsync_is_not_a_qualification(world: World) -> None:
     r = _run(world, "--check", env=env)
     assert r.returncode == 2, r.stdout + r.stderr
     assert "rsync not found" in r.stderr
+
+
+def _lone_clone(world: World, name: str) -> Path:
+    """A repo with no origin/main, so the default ref cannot resolve."""
+    lone = world["tmp"] / name
+    env = world["env"]
+    _git(world["tmp"], "init", "-q", "-b", "main", str(lone), env=env)
+    _write_tree(lone, "TREE")
+    (lone / "scripts").mkdir()
+    shutil.copy(SCRIPT, lone / "scripts" / "install-skills.sh")
+    _git(lone, "add", "-A", env=env)
+    _git(lone, "commit", "-qm", "x", env=env)
+    return lone
+
+
+def test_default_refusal_holds_with_outer_unpinned_override_set(
+    outer_unpinned_override: None, world: World
+) -> None:
+    """The scrubbed test env ignores an inherited ALLOW_UNPINNED=1: the default is still refusal."""
+    assert os.environ["ORAMA_SKILLS_ALLOW_UNPINNED"] == "1"
+    assert "ORAMA_SKILLS_ALLOW_UNPINNED" not in world["env"]
+    lone = _lone_clone(world, "lone-outer")
+    assert _run(world, clone=lone).returncode == 0  # install fallback still works
+    r = _run(world, "--check", clone=lone)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "unpinned" in r.stderr.lower()
+
+
+def test_explicit_opt_in_works_with_outer_unpinned_override_set(
+    outer_unpinned_override: None, world: World
+) -> None:
+    """Explicit opt-in (set in the child env) is honoured and labelled, regardless of the outer export."""
+    lone = _lone_clone(world, "lone-optin")
+    assert _run(world, clone=lone).returncode == 0
+    r = _run(world, "--check", clone=lone, env=dict(world["env"], ORAMA_SKILLS_ALLOW_UNPINNED="1"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "UNPINNED" in r.stdout
+
+
+def test_unpinned_check_leaves_stale_stamp_alone(world: World) -> None:
+    """--check stays read-only: an allowed unpinned comparison never removes a recorded stamp."""
+    assert _run(world).returncode == 0
+    stamp = _installed(world, "oramasys-method/.canonical-source")
+    assert stamp.is_file()
+    lone = _lone_clone(world, "lone-ro")
+    before = _snapshot(world)
+    _run(world, "--check", clone=lone, env=dict(world["env"], ORAMA_SKILLS_ALLOW_UNPINNED="1"))
+    assert stamp.is_file()
+    assert _snapshot(world) == before
+
+
+@pytest.mark.parametrize("tool", ["git-archive", "tar"])
+def test_failed_archive_or_extractor_stops_before_any_change(world: World, tool: str) -> None:
+    """A failing `git archive` or `tar -x` is an error (2): no install, no stamp change, no 'synced'."""
+    assert _run(world).returncode == 0
+    _advance_origin(world, "NEWER")
+    real_git = shutil.which("git")
+    if tool == "git-archive":
+        stub_env = _stub_dir(
+            world, "git",
+            'for a in "$@"; do\n  if [ "$a" = archive ]; then echo boom >&2; exit 1; fi\ndone\n'
+            f'exec {real_git} "$@"\n',
+        )
+    else:
+        stub_env = _stub_dir(world, "tar", "cat >/dev/null; echo boom >&2; exit 2\n")
+    stub_env["ORAMA_SKILLS_NO_FETCH"] = "1"  # ref was fetched below, outside the stub
+    _git(world["clone"], "fetch", "-q", "origin", "main", env=world["env"])
+    before = _snapshot(world)
+    r = _run(world, env=stub_env)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "failed to extract" in r.stderr
+    assert "synced" not in r.stdout and "unchanged" not in r.stdout
+    after = _snapshot(world)
+    assert after["files"] == before["files"]  # destination content and every stamp untouched
+    assert _installed(world, "oramasys-method/SKILL.md").read_text() == f"{METHOD} NEW\n"

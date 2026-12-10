@@ -458,6 +458,10 @@ def test_content_checks_with_a_meaningful_operand_prove_it(proof: str, cwd: str)
     "! grep -q old f.py",  # same: absence via `! grep` is not a distinguishing proof
     "grep -q -f patterns.txt f.py",  # pattern-file semantics are not established here
     "grep -qf patterns.txt f.py",
+    "grep -q --file=patterns.txt f.py",
+    "grep -q --file patterns.txt f.py",
+    "grep -q -e new -f patterns.txt f.py",
+    "! grep -q old missing.py",  # a negated grep on a missing file exits 2 and `!` turns it into success
 ])
 def test_empty_operand_missing_file_or_wrong_polarity_is_advisory(proof: str, cwd: str) -> None:
     """A check with a vacuous pattern, no file, or the wrong polarity warns (never denies)."""
@@ -521,6 +525,8 @@ def test_observing_the_status_does_not_stop_the_test(command: str, cwd: str) -> 
 @pytest.mark.parametrize("command", [
     "sed -i f.py; if [ $? -ne 0 ]; then exit 1; fi; pytest -q",
     "sed -i f.py; if [ $? -ne 0 ]; then exit 0; fi; pytest -q",
+    "sed -i f.py; if [ $? -ne 0 ]; then return 0; fi; pytest -q",
+    "if ! sed -i f.py; then exit 0; fi; pytest -q",
     "sed -i f.py\nif [ $? -ne 0 ]; then\n  exit 1\nfi\npytest -q",
     "sed -i f.py; if [[ $? -ne 0 ]]; then return 1; fi; pytest -q",
     "sed -i f.py; [ $? -ne 0 ] && exit 1; pytest -q",
@@ -545,10 +551,24 @@ def test_guarded_proof_with_if_not_exit_is_a_proof(cwd: str) -> None:
 @pytest.mark.parametrize("command", [
     "env -u UNUSED python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
     "sudo -u root python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+    "nice -n 5 python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+    "timeout -s KILL 5 python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+    "timeout --signal=KILL -k 2 5 python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+    "timeout 5 python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
 ])
 def test_wrapper_option_operands_do_not_hide_the_interpreter(command: str, cwd: str) -> None:
     """`env -u NAME` / `sudo -u user` operands are skipped so the heredoc stays a code write."""
     assert UNCHAINED in _ids(command, cwd), command
+
+
+@pytest.mark.parametrize("command", [
+    "env -u python3 cat <<'EOF'\nPath('f.py').write_text('x')\nEOF\npytest -q",
+    "timeout -s KILL 5 cat <<'EOF'\nPath('f.py').write_text('x')\nEOF\npytest -q",
+    "nice -n 5 cat <<'EOF'\nPath('f.py').write_text('x')\nEOF\npytest -q",
+])
+def test_wrapper_operands_are_not_mistaken_for_the_interpreter_either_way(command: str, cwd: str) -> None:
+    """Negative control: the real command (cat) is what is classified, not an operand named python3."""
+    assert UNCHAINED not in _ids(command, cwd), command
 
 
 def test_registry_text_says_size_checks_and_status_printing_are_not_proof() -> None:
