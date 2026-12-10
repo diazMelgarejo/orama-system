@@ -4,7 +4,8 @@
 and [integrative-merge.md](integrative-merge.md) (synthesize, never amputate).
 **Trigger (default, no keyword needed):** the request supplies input files, pasted texts, plans,
 handoffs or reviews, or asks to analyze, compare, harmonize or synthesize them. Small factual
-lookups (AFRP Type A) and one-file trivial edits keep their direct path.
+lookups (AFRP Type A), small Type B work (Mode 1, no subagents), and one-file trivial edits keep
+their direct / inline path.
 
 ## The standing directive
 
@@ -13,7 +14,7 @@ Unless the operator narrows it, treat every such request as:
 > Review the durability and elegance of the following input files or texts (and reviews) for the
 > best solution. Improve it at its weakest, give the best possible interpretation of its best
 > intentions, and be creative in implementing them better. Use subagents to finish all of it in
-> parallel.
+> parallel — except small Type B work, which stays inline (Mode 1, no subagents).
 
 "Just review", "no subagents", "inline" or "plan only" from the operator narrows it. Silence does not.
 
