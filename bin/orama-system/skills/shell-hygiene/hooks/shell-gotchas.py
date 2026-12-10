@@ -243,34 +243,81 @@ EDIT_STMT = re.compile(STMT + r"(?:sed[ \t]+(?:-[A-Za-z]*[ \t]+)*(?:-i|--in-plac
 # A `cat`/`tee` command line that sends its stdin to a file (`>&2` and `/dev/null` are not files).
 HEREDOC_WRITER = re.compile(r"\b(?:cat|tee)\b[^\n]*(?:>(?!&|[ \t]*/dev/null)|\btee\b)|\btee[ \t]")
 HEREDOC_OPERATOR = re.compile(r"<<-?[ \t]*(['\"]?)\w+\1")
-SHELL_INTERPRETER = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:ba|z|da|k)?sh\b")
-# Writes made by code in a heredoc body (python, node, ...); a bare `>` there is a comparison.
+SINGLE_PIPE = re.compile(r"(?<!\|)\|(?!\|)")
+# What a heredoc body is, decided by the command that consumes it (never by what the body mentions).
+CODE_CONSUMER = re.compile(r"(?:python|pypy)[\d.]*|node(?:js)?|deno|bun|ruby|perl|php")
+SHELL_CONSUMER = re.compile(r"(?:ba|z|da|k|)sh")
+WRAPPERS = {"sudo", "env", "time", "command", "nice", "exec", "nohup"}
+# Writes made by code in a heredoc body (python, node, ruby, perl); a bare `>` there is a comparison.
 CODE_WRITE = re.compile(r"\.write_(?:text|bytes)\(|\bopen\([^)]*['\"][wax]\+?b?['\"]|\bos\.replace\("
-                        r"|\bshutil\.(?:copy|move)|\b(?:write|append)FileSync\(")
+                        r"|\bshutil\.(?:copy|move)|\b(?:write|append)FileSync\(|\bFile\.(?:write|open)\("
+                        r"|\bopen\b[^;\n]*['\"]>>?['\"]")
 # Writes made by shell text in a heredoc body (only when the body is fed to a shell).
 SHELL_WRITE = re.compile(r"\bsed[ \t]+-i|^[^#\n]*[^<>&\d]>[ \t]*[\w./\"'$]", re.M)
 TEST_STMT = re.compile(STMT + r"(?P<cmd>(?:python3?[ \t]+-m[ \t]+)?pytest\b|(?:bash[ \t]+)?\S*_test\.sh\b"
                        r"|python3?[ \t]+-m[ \t]+unittest\b|npm[ \t]+(?:run[ \t]+)?test\b|bash[ \t]+-n\b)", re.M)
 SET_STMT = re.compile(STMT + r"set(?P<args>[ \t][^;&|\n]*)", re.M)
-# Checks that exit non-zero when the edit is absent. A bare `git diff` is not one: it succeeds either way.
-PROOF = re.compile(r"\bgrep[ \t]+-[A-Za-z]*[qc]|!?[ \t]*\bgit[ \t]+diff\b[^;&|\n]*--(?:quiet|exit-code)"
-                   r"|\bcmp\b|\bdiff[ \t]+-q|\btest[ \t]+-s|\[[ \t]+-s")
 # `|| exit 1`, `|| return 1` and `|| { ...; exit 1; }` leave the shell when the command before them fails.
 FAILURE_EXIT = re.compile(r"\|\|[ \t]*(?:\{[^}]*\b(?:exit|return)\b(?![ \t]+0\b)[^}]*\}"
                           r"|(?:exit|return)\b(?![ \t]+0\b)[^;&|\n]*)")
-EXIT_MARK = "@EXIT@"
+SUCCESS_EXIT = re.compile(r"&&[ \t]*(?:exit|return)\b(?![ \t]+0\b)[^;&|\n]*")
+# `if ! CMD; then exit N; fi` leaves the shell when CMD fails; so does an `if [ $? -ne 0 ]; then exit N; fi`
+# that directly follows the command it inspects. A `then` branch that only prints does neither.
+_THEN_EXIT = r"(?:;|\n)\s*then\s+(?:exit|return)\b(?![ \t]+0\b)[^;\n]*(?:;|\n)\s*fi\b"
+GUARD_NOT = re.compile(r"\bif[ \t]+![ \t]+(?P<cmd>[^;\n]+?)[ \t]*" + _THEN_EXIT)
+GUARD_STATUS = re.compile(r"[ \t]*(?:;|\n)[ \t]*if[ \t]+(?:\[\[?|test)[ \t]+\"?\$\?\"?[ \t]+(?:-ne|!=|-gt)[ \t]+\"?0\"?"
+                          r"[ \t]*(?:\]\]?)?[ \t]*" + _THEN_EXIT)
+# A `$?` comparison as a command of its own: its status follows the status of the command before it.
+STATUS_TEST = re.compile(r"(?:\[\[?|test)[ \t]+\"?\$\?\"?[ \t]+(?P<op>-ne|!=|-gt|-eq|==)[ \t]+\"?0\"?[ \t]*(?:\]\]?)?")
+SET_ELEMENT = re.compile(r"set(?P<args>[ \t].*)?$")
+TRIVIAL_PATTERNS = {"", ".", ".*", "^", "$", "^$", "^.*$", ".+", "\\w", "[[:space:]]", "*"}
+SUBSTITUTION = re.compile(r"s(?P<d>[^\w\s\\])(?P<old>.*?)(?P=d)(?P<new>.*?)(?P=d)[gIp0-9]*$")
+EXIT_MARK = "\x00EXIT\x00"  # cannot occur in typed text, so a command cannot spoof an exit
 LIST_SEPARATORS = re.compile(r"(&&|\|\||;|\n|(?<![&>|])&(?![&>]))")
 
 
-def _heredoc_writes(prefix: str, header: str, body: str) -> bool:
-    """True when a heredoc writes a file: a `cat`/`tee` writer, or a body that writes.
+def _first_command(stage: str) -> str:
+    """The program a pipeline stage runs: leading assignments and wrappers skipped, path and version kept."""
+    try:
+        words = shlex.split(stage)
+    except ValueError:
+        words = stage.split()
+    for word in words:
+        if re.fullmatch(r"\w+=.*", word) or word in WRAPPERS or word.startswith("-"):
+            continue
+        return os.path.basename(word)
+    return ""
 
-    *prefix* is the command text before `<<` on its line, *header* the rest of that line. A
-    shell body is scanned for redirects; code bodies (python, node) only for real write calls.
+
+def _heredoc_consumer(prefix: str, header: str) -> str:
+    """Classify a heredoc body as "code", "shell" or "data" by the command that consumes it.
+
+    `cat <<EOF` and `grep <<EOF` read data, whatever the body mentions; the exception is a `cat`
+    whose output is piped straight into an interpreter, which then runs the body.
+    """
+    stages = [prefix.split("|")[-1]] + SINGLE_PIPE.split(HEREDOC_OPERATOR.sub("", header, count=1))[1:]
+    for stage in stages:
+        program = _first_command(stage)
+        if CODE_CONSUMER.fullmatch(program):
+            return "code"
+        if SHELL_CONSUMER.fullmatch(program):
+            return "shell"
+        if program not in ("cat", "tee", ""):
+            break  # another program reads it as data and nothing downstream runs it as code
+    return "data"
+
+
+def _heredoc_writes(prefix: str, header: str, body: str) -> bool:
+    """True when a heredoc writes a file: a `cat`/`tee` writer, or a code or shell body that writes.
+
+    *prefix* is the command text before `<<` on its line, *header* the rest of that line. Only the
+    consuming command makes a body code: python/node/ruby/perl bodies are scanned for real write
+    calls, shell bodies for redirects, and a `cat <<EOF` data block is never scanned.
     """
     if HEREDOC_WRITER.search(prefix + header):
         return True
-    return bool(CODE_WRITE.search(body) or (SHELL_INTERPRETER.search(prefix) and SHELL_WRITE.search(body)))
+    kind = _heredoc_consumer(prefix, header)
+    return bool((kind == "code" and CODE_WRITE.search(body)) or (kind == "shell" and SHELL_WRITE.search(body)))
 
 
 def _heredoc_edit_ends(command: str) -> list[int]:
@@ -288,29 +335,60 @@ def _heredoc_edit_ends(command: str) -> list[int]:
     return ends
 
 
+def _errexit_after(args: str, on: bool) -> bool:
+    """The errexit state after `set <args>`, starting from *on*."""
+    tokens, i = args.split(), 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token in ("-o", "+o") and i + 1 < len(tokens):
+            on = (token == "-o") if tokens[i + 1] == "errexit" else on
+            i += 2
+            continue
+        if re.fullmatch(r"[-+][A-Za-z]+", token) and "e" in token:
+            on = token[0] == "-"
+        i += 1
+    return on
+
+
 def _errexit_before(masked: str, end: int) -> bool:
     """Whether `set -e` / `set -o errexit` is the effective option state at offset *end*."""
     on = False
     for m in SET_STMT.finditer(masked, 0, end):
-        tokens, i = m.group("args").split(), 0
-        while i < len(tokens):
-            token = tokens[i]
-            if token in ("-o", "+o") and i + 1 < len(tokens):
-                on = (token == "-o") if tokens[i + 1] == "errexit" else on
-                i += 2
-                continue
-            if re.fullmatch(r"[-+][A-Za-z]+", token) and "e" in token:
-                on = token[0] == "-"
-            i += 1
+        on = _errexit_after(m.group("args"), on)
     return on
 
 
-def _edit_test_pairs(command: str) -> list[tuple[str, bool]]:
-    """Return (text between an edit and the next test, errexit effective at the edit) per edit.
+def _normalize_guards(command: str) -> str:
+    """Rewrite `if ! CMD; then exit 1; fi` and `CMD; if [ $? -ne 0 ]; then exit 1; fi` as `CMD || exit`.
+
+    Only text outside heredoc bodies is touched. A `then` branch without a failure exit is left alone.
+    """
+    out, last = [], 0
+    for m in HEREDOC.finditer(command):
+        body_start = m.start() + len(m.group(0).partition("\n")[0])
+        out.append(command[last:body_start])
+        out.append(None)
+        out.append(command[body_start:m.end()])
+        last = m.end()
+    out.append(command[last:])
+    rewritten = []
+    for i, piece in enumerate(out):
+        if piece is None or (i and out[i - 1] is None):
+            rewritten.append(piece or "")
+            continue
+        piece = GUARD_NOT.sub(lambda g: g.group("cmd") + " || " + EXIT_MARK, piece)
+        rewritten.append(GUARD_STATUS.sub(" || " + EXIT_MARK, piece))
+    return "".join(rewritten)
+
+
+def _edit_test_pairs(command: str) -> list[tuple[str, str, bool]]:
+    """Return (masked text, raw text, errexit effective at the edit) between each edit and the next test.
 
     Edits: `sed -i`, `perl -i`, `git apply`, `patch`, and heredocs that write files (a writing
-    `cat`/`tee` command line, or a body that writes). Quoted text is ignored.
+    `cat`/`tee` command line, or a body that writes). Quoted text is ignored in the masked text; the
+    raw text, the same length, keeps it so that a proof's pattern can be read.
     """
+    command = _normalize_guards(command)
     stripped = strip_heredocs(command)
     masked = _mask_quotes(stripped)
     edits = [m.end() for m in EDIT_STMT.finditer(masked)] + _heredoc_edit_ends(command)
@@ -319,32 +397,44 @@ def _edit_test_pairs(command: str) -> list[tuple[str, bool]]:
     for e in sorted(edits):
         later = [t for t in tests if t >= e]
         if later:
-            pairs.append((masked[e:later[0]], _errexit_before(masked, e)))
+            pairs.append((masked[e:later[0]], stripped[e:later[0]], _errexit_before(masked, e)))
     return pairs
 
 
-def _command_list(between: str) -> list[tuple[str, str]]:
-    """Split the text from an edit to its test into [(separator before, command)] elements.
+def _sub(masked: str, raw: str, pattern: re.Pattern[str], replace: Callable[[re.Match[str]], str]) -> tuple[str, str]:
+    """Apply one rewrite, found in *masked*, to both strings so that they stay the same length."""
+    spans = [(m.start(), m.end(), replace(m)) for m in pattern.finditer(masked)]
+    for start, end, text in reversed(spans):
+        masked, raw = masked[:start] + text + masked[end:], raw[:start] + text + raw[end:]
+    return masked, raw
+
+
+def _command_list(between: str, raw: str) -> list[tuple[str, str, str]]:
+    """Split the text from an edit to its test into [(separator before, command, raw command)].
 
     The first element is the rest of the edit command; a final empty-text element stands for the test.
     """
-    joined = re.sub(r"(&&|\|\|)[ \t]*\\?\n|\\\n", lambda m: (m.group(1) or "") + " ", between)
-    joined = FAILURE_EXIT.sub(f"|| {EXIT_MARK}", joined)
-    parts = LIST_SEPARATORS.split(joined)
-    elements = [("", parts[0].strip())]
-    for sep, text in zip(parts[1::2], parts[2::2]):
-        elements.append((sep, text.strip()))
+    pad = lambda m: (m.group(1) or "") + " " * (len(m.group(0)) - len(m.group(1) or ""))  # noqa: E731
+    between, raw = _sub(between, raw, re.compile(r"(&&|\|\|)[ \t]*\\?\n|\\\n"), pad)
+    between, raw = _sub(between, raw, FAILURE_EXIT, lambda _m: f"|| {EXIT_MARK}")
+    between, raw = _sub(between, raw, SUCCESS_EXIT, lambda _m: f"&& {EXIT_MARK}")
+    elements, last, sep = [], 0, ""
+    for m in LIST_SEPARATORS.finditer(between):
+        elements.append((sep, between[last:m.start()].strip(), raw[last:m.start()].strip()))
+        sep, last = m.group(1), m.end()
+    elements.append((sep, between[last:].strip(), raw[last:].strip()))
     if not elements[-1][1] and len(elements) > 1:
         return elements  # the trailing separator already introduced the test
-    return elements + [(";", "")]
+    return elements + [(";", "", "")]
 
 
-def _test_reached(elements: list[tuple[str, str]], failing: int, errexit: bool) -> bool:
+def _test_reached(elements: list[tuple[str, str, str]], failing: int, errexit: bool) -> bool:
     """Simulate bash over *elements*: does the last one (the test) still run?
 
-    Element *failing* exits non-zero and the others succeed. `&&`/`||` follow the status of the
-    command before them; errexit stops the shell only on a failing final command of a list, never on
-    the exempt non-final commands of an `&&`/`||` list. `EXIT_MARK` leaves the shell.
+    Element *failing* exits non-zero and the others succeed, except a `$?` comparison, whose status
+    follows the command before it. `&&`/`||` follow the status of the command before them; errexit
+    (changed in statement order by `set` elements) stops the shell only on a failing final command
+    of a list, never on the exempt non-final commands of an `&&`/`||` list. `EXIT_MARK` leaves the shell.
     """
     status, i, last = 0, 0, len(elements) - 1
     while i <= last:
@@ -353,14 +443,22 @@ def _test_reached(elements: list[tuple[str, str]], failing: int, errexit: bool) 
             j += 1
         ran = None
         for k in range(i, j):
-            sep, text = elements[k]
+            sep, text, _raw = elements[k]
             if k > i and (status != 0) == (sep == "&&"):
                 continue  # `&&` skips after a failure, `||` after a success
             if k == last:
                 return True
             if text == EXIT_MARK:
                 return False
-            status, ran = (1 if k == failing else 0), k
+            check = STATUS_TEST.fullmatch(text)
+            if check:
+                status = int((status == 0) == (check.group("op") in ("-ne", "!=", "-gt")))
+            else:
+                status = 1 if k == failing else 0
+            setting = SET_ELEMENT.fullmatch(text)
+            if setting and k != failing:
+                errexit = _errexit_after(setting.group("args") or "", errexit)
+            ran = k
         if errexit and status != 0 and ran == j - 1:
             return False
         i = j
@@ -368,24 +466,80 @@ def _test_reached(elements: list[tuple[str, str]], failing: int, errexit: bool) 
 
 
 def _edit_then_test_unchained(command: str, _cwd: str) -> bool:
-    """A test still runs after the edit before it failed: `;`, a newline or `||`, errexit not covering it."""
-    for between, errexit in _edit_test_pairs(command):
-        if "$?" in between:
-            continue  # the status is inspected by hand; do not second-guess it
-        if _test_reached(_command_list(between), 0, errexit):
-            return True
-    return False
+    """A test still runs after the edit before it failed: `;`, a newline or `||`, errexit not covering it.
+
+    Printing or comparing `$?` is not handling: only a failure exit on the failing branch stops the test.
+    """
+    return any(_test_reached(_command_list(between, raw), 0, errexit) for between, raw, errexit in _edit_test_pairs(command))
+
+
+def _grep_proves(tokens: list[str], negated: bool, old: str | None, new: str | None) -> bool:
+    """`grep` with a real pattern and a file: new text present, or (negated) old text absent."""
+    pattern, files, i, invert = None, [], 1, False
+    while i < len(tokens):
+        token = tokens[i]
+        if token == "--":
+            rest = tokens[i + 1:]
+            pattern, files = (pattern, files + rest) if pattern is not None else (rest[0] if rest else None, files + rest[1:])
+            break
+        if token in ("-e", "--regexp") and i + 1 < len(tokens):
+            pattern, i = tokens[i + 1], i + 2
+            continue
+        if token.startswith("-") and token != "-":
+            invert = invert or token == "--invert-match" or (not token.startswith("--") and "v" in token)
+        elif pattern is None:
+            pattern = token
+        else:
+            files.append(token)
+        i += 1
+    if invert or pattern is None or pattern.strip() in TRIVIAL_PATTERNS or not files:
+        return False  # `-v` succeeds on any other line; a vacuous pattern or stdin proves nothing
+    if any(f in ("-", "/dev/null") or f[:1] in "<>|" or ">&" in f for f in files):
+        return False
+    if not negated and old is not None and pattern == old:
+        return False  # finding the old text is the failure, not the proof
+    return not (negated and new is not None and pattern == new)
+
+
+def _is_proof(raw: str, edit_raw: str) -> bool:
+    """Whether *raw* exits non-zero when the requested replacement is absent, by verifying content.
+
+    Content checks only: `grep` for the new text, `! grep` for the old text, or `cmp -s`/`diff -q`
+    of the file against an expected one. File size (`test -s`) and a bare `git diff` succeed or fail
+    regardless of what the file says, so they are not proof. A `sed s/old/new/` edit also fixes the
+    polarity: looking for the old text, or for the absence of the new text, is not a proof.
+    """
+    text = raw.strip()
+    negated = text.startswith("!")
+    try:
+        tokens = shlex.split(text[1:] if negated else text)
+        edit_tokens = shlex.split(edit_raw)
+    except ValueError:
+        return False
+    if not tokens or "|" in tokens or any(t in ("&", "<", ">") for t in tokens):
+        return False
+    old = new = None
+    for token in edit_tokens:
+        sub = SUBSTITUTION.match(token)
+        if sub:
+            old, new = sub.group("old"), sub.group("new")
+    if tokens[0] == "grep":
+        return _grep_proves(tokens, negated, old, new)
+    operands = [t for t in tokens[1:] if not t.startswith("-")]
+    expected = tokens[0] == "cmp" and "-s" in tokens or tokens[0] == "diff" and ("-q" in tokens or "--brief" in tokens)
+    return bool(expected and not negated and len(operands) == 2 and operands[0] != operands[1])
 
 
 def _edit_then_test_unproven(command: str, _cwd: str) -> bool:
     """A fail-fast edit is followed by a test with no usable check that the edit landed.
 
-    A proof counts only when its own failure keeps the test from running (not swallowed by `|| true`).
+    A proof counts only when it verifies content (see `_is_proof`) and its own failure keeps the
+    test from running (not swallowed by `|| true`, and under the errexit state in force at that point).
     """
-    for between, errexit in _edit_test_pairs(command):
-        elements = _command_list(between)
-        if not any(PROOF.search(text) and not _test_reached(elements, k, errexit)
-                   for k, (_, text) in enumerate(elements)):
+    for between, raw, errexit in _edit_test_pairs(command):
+        elements = _command_list(between, raw)
+        if not any(_is_proof(element[2], elements[0][2]) and not _test_reached(elements, k, errexit)
+                   for k, element in enumerate(elements)):
             return True
     return False
 
@@ -477,7 +631,8 @@ RULES: tuple[Rule, ...] = (
          "chain edit, proof and test with `&&`, e.g. `edit && grep -q '<expected new text>' <file> && pytest`; "
          "`set -e` is weaker: it does not abort on failures in if-conditions or non-final commands of "
          "`&&`/`||` lists (`set -e; git apply missing.patch || pytest -q` still runs pytest), "
-         "and `|| exit 1` is needed for a handled failure",
+         "and `|| exit 1` (or `if ! ...; then exit 1; fi`) is needed for a handled failure; "
+         "printing `$?` does not stop anything",
          _edit_then_test_unchained,
          ("sed -i '' 's/a/b/' f.py; pytest -q",
           "python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
@@ -487,8 +642,14 @@ RULES: tuple[Rule, ...] = (
           "set -e; set +o errexit; sed -i '' 's/a/b/' f.py; pytest -q",
           "set -e; sed -i '' 's/a/b/' f.py && cmp -s f.py g.py || true; pytest -q",
           "set -e; git apply missing.patch || pytest -q",
-          "sed -i '' 's/a/b/' f.py || echo failed; pytest -q"),
-         ("sed -i '' 's/a/b/' f.py && grep -q b f.py && pytest -q",
+          "sed -i '' 's/a/b/' f.py || echo failed; pytest -q",
+          "sed -i f.py; echo $?; pytest -q",
+          "sed -i f.py; if [ $? -ne 0 ]; then echo failed; fi; pytest -q",
+          "cat <<'EOF' | python3 -\nopen('f.py', 'w').write('x')\nEOF\npytest -q"),
+         ("cat <<'EOF'\nPath('f.py').write_text('x')\nEOF\npytest -q",
+          "sed -i f.py; if [ $? -ne 0 ]; then exit 1; fi; pytest -q",
+          "if ! sed -i f.py; then exit 1; fi; pytest -q",
+          "sed -i '' 's/a/b/' f.py && grep -q b f.py && pytest -q",
           "python3 - <<'EOF'\nprint(1)\nEOF\npytest -q",
           "python3 - <<'EOF'\nprint(1 > 0)\nEOF\npytest -q",
           "cat <<'EOF'\nx > y\nEOF\npytest -q",
@@ -501,13 +662,19 @@ RULES: tuple[Rule, ...] = (
     Rule("edit-then-test-unproven", "warn",
          "the test may run against code the edit never reached: nothing checks that the edit landed",
          "put a check that fails when the edit is absent between edit and test: "
-         "`grep -q '<expected new text>' <file>` or `cmp -s <file> <expected>` (`git diff --stat` succeeds "
+         "`grep -q '<expected new text>' <file>`, `! grep -q '<old text>' <file>` or `cmp -s <file> <expected>` "
+         "(file size such as `test -s` proves nothing, `git diff --stat` succeeds "
          "when nothing changed, and `|| true` discards the check)",
          _edit_then_test_unproven,
          ("sed -i '' 's/a/b/' f.py && pytest -q",
           "sed -i '' 's/a/b/' f.py && git diff --stat -- f.py && pytest -q",
-          "set -e; sed -i '' 's/a/b/' f.py && cmp -s f.py g.py || true; pytest -q"),
+          "set -e; sed -i '' 's/a/b/' f.py && cmp -s f.py g.py || true; pytest -q",
+          "sed -i '' 's/a/b/' f.py && test -s f.py && pytest -q",
+          "sed -i '' 's/a/b/' f.py && grep -q . f.py && pytest -q",
+          "sed -i '' 's/old/new/' f.py && grep -q old f.py && pytest -q",
+          "set -e; sed -i f.py && true; set +e; grep -q b f.py; pytest -q"),
          ("sed -i '' 's/a/b/' f.py && grep -q b f.py && pytest -q", "pytest -q",
+          "sed -i '' 's/old/new/' f.py && ! grep -q old f.py && pytest -q",
           "sed -i '' 's/a/b/' f.py && cmp -s f.py g.py && pytest -q"), raw=True),
     Rule("gnu-only-flags", "deny", "GNU-only flags that BSD tools on macOS reject (`date -d`, `stat -c`, `find -printf`, ...)",
          "use `date -v`, `stat -f`, `python3`, `base64 | tr -d '\\n'`, `sed '$d'`, `xargs -0`",

@@ -324,7 +324,7 @@ def test_chained_edit_without_postcondition_warns(cwd: str) -> None:
 
 def test_postcondition_between_edit_and_test_silences_the_warning(cwd: str) -> None:
     """A check that fails when the edit is absent, chained with `&&`, counts as proof."""
-    for proof in ("grep -q b f.py", "cmp -s f.py g.py", "[ -s f.py ]"):
+    for proof in ("grep -q b f.py", "cmp -s f.py g.py", "! grep -q a f.py"):
         assert UNPROVEN not in _ids(f"sed -i '' 's/a/b/' f.py && {proof} && pytest -q", cwd), proof
 
 
@@ -424,3 +424,123 @@ def test_registry_text_qualifies_errexit_and_names_a_real_proof() -> None:
     assert "non-final" in unchained.hint and "&&" in unchained.hint
     assert "grep -q" in unproven.hint
     assert "git diff --stat" in unproven.hint and "nothing changed" in unproven.hint
+
+
+# --- round 4 (WP-5): content-verifying proofs, interpreter-aware heredocs, ordered status ------
+
+EDIT = "sed -i '' 's/old/new/' f.py"
+
+
+@pytest.mark.parametrize("proof", [
+    "test -s f.py", "[ -s f.py ]", "[[ -s f.py ]]", "test -f f.py", "wc -c < f.py", "stat -f %z f.py",
+    "git diff --quiet -- f.py", "git diff --exit-code -- f.py",
+])
+def test_size_or_existence_forms_never_prove_the_replacement_landed(proof: str, cwd: str) -> None:
+    """Negative control: a non-empty file says nothing about whether the new text is in it."""
+    assert UNPROVEN in _ids(f"{EDIT} && {proof} && pytest -q", cwd), proof
+    assert UNCHAINED not in _ids(f"{EDIT} && {proof} && pytest -q", cwd)
+
+
+@pytest.mark.parametrize("proof", [
+    "grep -q new f.py", "grep -Fq new f.py", "grep -q -- new f.py", "grep -qE 'new|newer' f.py",
+    "! grep -q old f.py", "cmp -s f.py expected.py", "diff -q f.py expected.py",
+])
+def test_content_checks_with_a_meaningful_operand_prove_it(proof: str, cwd: str) -> None:
+    """Positive control: new text present, or old text absent, or the file equals the expected one."""
+    assert UNPROVEN not in _ids(f"{EDIT} && {proof} && pytest -q", cwd), proof
+
+
+@pytest.mark.parametrize("proof", [
+    "grep -q . f.py", "grep -q '' f.py", "grep -q '.*' f.py", "grep -q new", "grep -q new < f.py",
+    "grep -vq new f.py", "grep -q new f.py | cat", "cmp -s f.py", "! cmp -s f.py expected.py",
+    "grep -q old f.py",  # wrong polarity: the old text still being there is the failure, not the proof
+    "! grep -q new f.py",  # wrong polarity: asserts the new text is absent
+])
+def test_empty_operand_missing_file_or_wrong_polarity_is_advisory(proof: str, cwd: str) -> None:
+    """A check with a vacuous pattern, no file, or the wrong polarity warns (never denies)."""
+    ids = _ids(f"{EDIT} && {proof} && pytest -q", cwd)
+    assert UNPROVEN in ids and UNCHAINED not in ids, proof
+
+
+@pytest.mark.parametrize("command", [
+    "cat <<'EOF'\nfrom pathlib import Path\nPath('f.py').write_text('x')\nEOF\npytest -q",
+    "cat <<'EOF'\nUse python3 and open('f', 'w') to write\nEOF\npytest -q",
+    "cat <<'EOF'\nsed -i s/a/b/ f.py\nEOF\npytest -q",
+    "echo done <<'EOF'\nPath('f').write_text('x')\nEOF\npytest -q",
+    "grep -c x <<'EOF'\nos.replace('a', 'b')\nEOF\npytest -q",
+])
+def test_data_heredoc_that_mentions_code_is_not_an_edit(command: str, cwd: str) -> None:
+    """Negative control: the consuming command decides; `cat` and `grep` read data, not code."""
+    assert not ({UNCHAINED, UNPROVEN} & _ids(command, cwd)), command
+
+
+@pytest.mark.parametrize("command", [
+    "python3.12 <<'EOF'\nopen('f', 'w').write('x')\nEOF\npytest -q",
+    "sudo python3 - <<'EOF'\nopen('f', 'w').write('x')\nEOF\npytest -q",
+    "node <<'EOF'\nrequire('fs').writeFileSync('f', 'x')\nEOF\npytest -q",
+    "ruby <<'EOF'\nFile.write('f', 'x')\nEOF\npytest -q",
+    "perl <<'EOF'\nopen(my $h, '>', 'f'); print $h 'x';\nEOF\npytest -q",
+    "sh <<'EOF'\necho x > f\nEOF\npytest -q",
+    "cat <<'EOF' | python3 -\nopen('f', 'w').write('x')\nEOF\npytest -q",
+    "cat <<'EOF' | bash\necho x > f\nEOF\npytest -q",
+])
+def test_interpreter_consumed_heredoc_writes_still_count(command: str, cwd: str) -> None:
+    """Positive control: the same bodies fed to a real interpreter are edits."""
+    assert UNCHAINED in _ids(command, cwd), command
+
+
+@pytest.mark.parametrize(("command", "unproven"), [
+    ("set -e\nsed -i f.py && true\nset +e\ngrep -q b f.py\npytest -q", True),
+    ("set -e\nsed -i f.py && true\nset +o errexit\ngrep -q b f.py\npytest -q", True),
+    ("set -e\nsed -i f.py && true\nset +e\nset -e\ngrep -q b f.py\npytest -q", False),
+    ("sed -i f.py && true\nset -e\ngrep -q b f.py\npytest -q", False),
+    ("sed -i f.py && true\nset -o errexit\ngrep -q b f.py\npytest -q", False),
+    ("sed -i f.py && true\ngrep -q b f.py\npytest -q", True),
+])
+def test_errexit_changes_between_edit_and_proof_apply_in_order(command: str, unproven: bool, cwd: str) -> None:
+    """The proof protects the test only under the errexit state in force when it runs."""
+    assert (UNPROVEN in _ids(command, cwd)) is unproven, command
+
+
+@pytest.mark.parametrize("command", [
+    "sed -i f.py; echo $?; pytest -q",
+    "sed -i f.py; echo \"status: $?\"; pytest -q",
+    "sed -i f.py; printf '%s\\n' $?; pytest -q",
+    "sed -i f.py; if [ $? -ne 0 ]; then echo failed; fi; pytest -q",
+    "sed -i f.py; if [ $? -ne 0 ]; then exit 0; fi; pytest -q",
+    "sed -i f.py; echo $?; test $? -eq 0 || exit 1; pytest -q",  # `$?` is echo's status here
+    "sed -i f.py; [ $? -eq 0 ] && echo ok; pytest -q",
+])
+def test_observing_the_status_does_not_stop_the_test(command: str, cwd: str) -> None:
+    """Negative control: printing or branching without a failure exit still runs the test."""
+    assert UNCHAINED in _ids(command, cwd), command
+
+
+@pytest.mark.parametrize("command", [
+    "sed -i f.py; if [ $? -ne 0 ]; then exit 1; fi; pytest -q",
+    "sed -i f.py\nif [ $? -ne 0 ]; then\n  exit 1\nfi\npytest -q",
+    "sed -i f.py; if [[ $? -ne 0 ]]; then return 1; fi; pytest -q",
+    "sed -i f.py; [ $? -ne 0 ] && exit 1; pytest -q",
+    "sed -i f.py; [ $? -eq 0 ] || exit 1; pytest -q",
+    "sed -i f.py; test $? -eq 0 || exit 1; pytest -q",
+    "if ! sed -i f.py; then exit 1; fi; pytest -q",
+    "if ! sed -i f.py; then return 2; fi\npytest -q",
+])
+def test_demonstrated_failure_exit_on_the_status_branch_counts(command: str, cwd: str) -> None:
+    """Positive control: a failure exit or return on the failing branch makes the test unreachable."""
+    assert UNCHAINED not in _ids(command, cwd), command
+
+
+def test_guarded_proof_with_if_not_exit_is_a_proof(cwd: str) -> None:
+    """`if ! grep -q new f; then exit 1; fi` between edit and test proves the edit landed."""
+    guarded = "set -e\n" + EDIT + "\nif ! grep -q new f.py; then exit 1; fi\npytest -q"
+    assert not ({UNCHAINED, UNPROVEN} & _ids(guarded, cwd))
+    echoed = "set -e\n" + EDIT + "\nif ! grep -q new f.py; then echo missing; fi\npytest -q"
+    assert UNPROVEN in _ids(echoed, cwd)
+
+
+def test_registry_text_says_size_checks_and_status_printing_are_not_proof() -> None:
+    """The hints state the new rules so the generated SKILL.md table teaches them."""
+    rules = {r.id: r for r in sg.RULES}
+    assert "test -s" in rules[UNPROVEN].hint and "! grep -q" in rules[UNPROVEN].hint
+    assert "$?" in rules[UNCHAINED].hint
