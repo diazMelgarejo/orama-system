@@ -158,6 +158,80 @@ def test_guard_stderr_noise_on_success_is_not_parsed(tmp_path: Path) -> None:
     assert "OK  PR #101" in done.stdout
 
 
+# --- round 4: a single PR body fetch must fail closed ------------------------------------
+
+
+def _run_single(tmp_path: Path, view_body: str, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run the guard on one PR with a stub gh whose ``pr view`` runs *view_body* (shell)."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    gh = bin_dir / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'case "$1 $2" in\n'
+        "  'pr list') : ;;\n"
+        f"  'pr view') {view_body} ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}/usr/bin:/bin"}
+    return subprocess.run(
+        ["bash", str(GUARD), "example/repo", *(args or ("7",))],
+        capture_output=True, text=True, env=env, check=False, timeout=60,
+    )
+
+
+@pytest.mark.parametrize("stderr_text", ["HTTP 401: Bad credentials", "HTTP 503: unavailable"])
+def test_guard_single_pr_api_failure_exits_3(tmp_path: Path, stderr_text: str) -> None:
+    """A failed gh pr view is exit 3 with its diagnostic, never an 'empty body' verdict."""
+    done = _run_single(tmp_path, f"echo '{stderr_text}' >&2; exit 1")
+    assert done.returncode == 3, (done.stdout, done.stderr)
+    assert "empty body" not in done.stdout
+    assert "could not fetch body of PR #7" in done.stderr
+    assert stderr_text in done.stderr
+
+
+def test_guard_single_pr_successful_empty_body_is_a_failed_check(tmp_path: Path) -> None:
+    """A successful fetch of an empty body is exit 1 (clobbered), distinct from an API failure."""
+    done = _run_single(tmp_path, ": ")
+    assert done.returncode == 1, (done.stdout, done.stderr)
+    assert "FAIL PR #7: empty body" in done.stdout
+
+
+def test_guard_single_pr_with_summary_passes(tmp_path: Path) -> None:
+    """A body with ## Summary is exit 0 on the single-PR path."""
+    done = _run_single(tmp_path, "printf '## Summary\\nok\\n'")
+    assert done.returncode == 0, (done.stdout, done.stderr)
+
+
+def test_guard_single_pr_non_numeric_number_exits_4(tmp_path: Path) -> None:
+    """A PR argument that is not a number is a parse failure (exit 4), and gh is never called."""
+    done = _run_single(tmp_path, "exit 1", "not-a-number")
+    assert done.returncode == 4, (done.stdout, done.stderr)
+    assert "not numeric" in done.stderr
+
+
+def test_guard_listed_pr_fetch_failure_outranks_missing_summary(tmp_path: Path) -> None:
+    """In the all-PRs path one failed fetch makes the whole run exit 3 after checking the rest."""
+    _stub_gh(tmp_path / "bin", "printf '101\\n102\\n'")
+    gh = tmp_path / "bin" / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'case "$1 $2" in\n'
+        "  'pr list') printf '101\\n102\\n' ;;\n"
+        "  'pr view') case \"$3\" in 101) echo 'HTTP 500' >&2; exit 1 ;; *) printf 'no heading\\n' ;; esac ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    env = {**os.environ, "PATH": f"{tmp_path / 'bin'}{os.pathsep}/usr/bin:/bin"}
+    done = subprocess.run(["bash", str(GUARD), "example/repo"], capture_output=True, text=True,
+                          env=env, check=False, timeout=60)
+    assert done.returncode == 3, (done.stdout, done.stderr)
+    assert "FAIL PR #102: missing ## Summary" in done.stdout
+    assert "could not fetch body of PR #101" in done.stderr
+
+
 # --- round 4: AlphaClaw replay under Bash 3.2 nounset ------------------------------------
 
 REALIGN = ROOT / "scripts" / "git" / "alphaclaw-realign-contrib-branches.sh"
