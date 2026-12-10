@@ -15,6 +15,7 @@ CC_TEST_SUITES=(
   commit_clean_core_test.sh
   commit_clean_modes_test.sh
   commit_clean_gates_test.sh
+  commit_clean_index_test.sh
   commit_clean_concurrency_test.sh
 )
 

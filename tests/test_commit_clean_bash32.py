@@ -22,6 +22,7 @@ SCRIPTS = (
     "scripts/git/commit_clean_core_test.sh",
     "scripts/git/commit_clean_modes_test.sh",
     "scripts/git/commit_clean_gates_test.sh",
+    "scripts/git/commit_clean_index_test.sh",
     "scripts/git/commit_clean_concurrency_test.sh",
     "scripts/git/commit_clean_test_lib.sh",
 )
