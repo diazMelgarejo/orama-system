@@ -81,7 +81,9 @@ run_in_repo() {
   local work="$1"
   shift
   (
-    cd "$work"
+    # `|| exit 1` keeps a missing fixture directory from running the command in the caller's
+    # checkout when the caller's errexit is suppressed (OR-list, `if`, `&&`).
+    cd "$work" || exit 1
     "$@"
   )
 }
@@ -204,4 +206,30 @@ conc_refused() {
   local dir="$1" action="$2"
   [[ "$conc_rc" -ne 0 && ! -s "$dir.out" && -e "$action.done" && ! -e "$action.failed" \
     && -z "$(leftover_private "$dir")" ]]
+}
+
+# Compare two NUL-separated record files as unordered sets: each sort goes to its own file, both
+# exit statuses are checked independently (a failing sort must fail the check, never compare as
+# two empty strings), then the sorted files are compared byte for byte.
+same_nul_records() {
+  local sorted_a sorted_b
+  sorted_a="$(mktemp "$tmp/sorted.XXXXXX")" || return 1
+  sorted_b="$(mktemp "$tmp/sorted.XXXXXX")" || return 1
+  sort -z "$1" >"$sorted_a" || return 1
+  sort -z "$2" >"$sorted_b" || return 1
+  cmp -s "$sorted_a" "$sorted_b"
+}
+
+# Common checks after a published-but-cleanup-pending outcome of the commit-clean run in DIR
+# (status in cc_rc): status 3, stdout byte for byte the new commit id plus one newline, the branch
+# advanced exactly once from TIP to it. cleanup_pending_basics DIR TIP.
+cleanup_pending_basics() {
+  local dir="$1" tip="$2" new
+  new="$(git -C "$dir" rev-parse main)"
+  printf '%s\n' "$new" >"$dir.expected"
+  [[ "$cc_rc" -eq 3 && "$new" != "$tip" ]] \
+    && cmp -s "$dir.out" "$dir.expected" \
+    && [[ "$(cat "$dir.refs" 2>/dev/null)" == "$tip $new" ]] \
+    && [[ "$(git -C "$dir" rev-parse "${new}^")" == "$tip" ]] \
+    && ! grep -q 'nothing committed\|no commit' "$dir.err"
 }
