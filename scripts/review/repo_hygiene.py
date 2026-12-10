@@ -284,10 +284,30 @@ def _private_network_line_allowed(
     return bool(PRIVATE_NETWORK_LINE_OK_RE.search(check_line))
 
 
+def _redactor_for(
+    redactor: private_literal_gate.PathRedactor | None,
+    root: Path | None = None,
+) -> private_literal_gate.PathRedactor:
+    """Return ``redactor``, or build one from a single registry snapshot for a standalone call.
+
+    Every path this checker prints goes through the returned redactor: a pathname that matches
+    the private-literal registry is withheld as ``<withheld-path-N>`` and control characters in
+    any other path are escaped. An empty registry still escapes control characters.
+    """
+    if redactor is not None:
+        return redactor
+    return private_literal_gate.PathRedactor(private_literal_gate.load_registry(root))
+
+
 def _read_tracked_file_text(
-    root: Path, rel: str, *, use_git_index: bool
+    root: Path,
+    rel: str,
+    *,
+    use_git_index: bool,
+    redactor: private_literal_gate.PathRedactor | None = None,
 ) -> tuple[str | None, str | None]:
     """Return (text, error). error is set when the scan must fail closed."""
+    show = _redactor_for(redactor, root).show
     if use_git_index:
         proc = subprocess.run(
             ["git", "-C", str(root), "show", f":{rel}"],
@@ -297,21 +317,21 @@ def _read_tracked_file_text(
         )
         if proc.returncode != 0:
             detail = proc.stderr.decode("utf-8", errors="replace").strip()
-            msg = f"LINT-013: cannot read staged blob for {rel}"
+            msg = f"LINT-013: cannot read staged blob for {show(rel)}"
             if detail:
                 msg = f"{msg} ({detail})"
             return None, msg
         try:
             return proc.stdout.decode("utf-8"), None
         except UnicodeDecodeError:
-            return None, f"LINT-013: cannot decode staged blob for {rel} as UTF-8"
+            return None, f"LINT-013: cannot decode staged blob for {show(rel)} as UTF-8"
     path = root / rel
     if not path.is_file():
         return None, None
     try:
         return path.read_text(encoding="utf-8"), None
     except UnicodeDecodeError:
-        return None, f"LINT-013: cannot decode {rel} as UTF-8"
+        return None, f"LINT-013: cannot decode {show(rel)} as UTF-8"
 
 class PhoneNumberPattern:
     """A channel-prefixed or +E.164 number of 10 to 15 digits, solid or grouped in any way.
@@ -465,8 +485,11 @@ def is_binary(path: Path) -> bool:
     return b"\0" in chunk
 
 
-def scan_forbidden_identity(root: Path, files: list[str]) -> list[str]:
+def scan_forbidden_identity(
+    root: Path, files: list[str], *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """Report tracked files that carry a forbidden identity token."""
+    show = _redactor_for(redactor, root).show
     errors: list[str] = []
     for rel in files:
         if rel in IDENTITY_DOC_EXCEPTIONS:
@@ -480,12 +503,18 @@ def scan_forbidden_identity(root: Path, files: list[str]) -> list[str]:
             continue
         for token in FORBIDDEN_TOKENS:
             if token in text:
-                errors.append(f"forbidden identity token in tracked file: {rel}")
+                errors.append(f"forbidden identity token in tracked file: {show(rel)}")
                 break
     return errors
 
 
-def scan_private_verboten_literals(root: Path, files: list[str]) -> list[str]:
+def scan_private_verboten_literals(
+    root: Path,
+    files: list[str],
+    *,
+    redactor: private_literal_gate.PathRedactor | None = None,
+    registry: private_literal_gate.Registry | None = None,
+) -> list[str]:
     """Report ``path:line`` for tracked files that contain private-registry literals.
 
     Registry loading and matching live in scripts/git/private_literal_gate.py; the
@@ -494,8 +523,10 @@ def scan_private_verboten_literals(root: Path, files: list[str]) -> list[str]:
     every file. Paths are rendered through one PathRedactor so a pathname that itself
     contains a registered value is withheld behind a stable label.
     """
-    registry = private_literal_gate.load_registry(root)
-    redactor = private_literal_gate.PathRedactor(registry)
+    if registry is None:
+        registry = private_literal_gate.load_registry(root)
+    if redactor is None:
+        redactor = private_literal_gate.PathRedactor(registry)
     errors: list[str] = []
     for rel in files:
         path = root / rel
@@ -512,8 +543,11 @@ def scan_private_verboten_literals(root: Path, files: list[str]) -> list[str]:
     return errors
 
 
-def scan_openclaw_workstation_layout(root: Path, files: list[str]) -> list[str]:
+def scan_openclaw_workstation_layout(
+    root: Path, files: list[str], *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """Block committed references to the legacy machine-specific OpenClaw tree path."""
+    show = _redactor_for(redactor, root).show
     errors: list[str] = []
     for rel in files:
         if rel in OPENCLAW_WORKSTATION_EXCEPTIONS:
@@ -529,20 +563,23 @@ def scan_openclaw_workstation_layout(root: Path, files: list[str]) -> list[str]:
             if not OPENCLAW_WORKSTATION_LAYOUT.search(line):
                 continue
             errors.append(
-                f"machine-specific OpenClaw path in tracked file: {rel}:{line_no} — "
+                f"machine-specific OpenClaw path in tracked file: {show(rel)}:{line_no} — "
                 "use $OPENCLAW_ROOT, detect_openclaw_root(), or ORAMA_INSTALL_DIR"
             )
             break
     return errors
 
 
-def scan_personal_paths(root: Path, files: list[str]) -> list[str]:
+def scan_personal_paths(
+    root: Path, files: list[str], *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """Block absolute /Users/<name>/ or /home/<name>/ paths in tracked files.
 
     Workstation paths in committed files are an OpSec leak (developer name,
     directory layout, sometimes machine hostname). They also break portability.
     Use ~, $REPO_ROOT, or <workspace> placeholders instead.
     """
+    show = _redactor_for(redactor, root).show
     errors: list[str] = []
     for rel in files:
         if rel in PERSONAL_PATH_EXCEPTIONS:
@@ -563,7 +600,7 @@ def scan_personal_paths(root: Path, files: list[str]) -> list[str]:
             if username and username in PERSONAL_PATH_PLACEHOLDERS:
                 continue
             errors.append(
-                f"personal absolute path in tracked file: {rel}:{line_no}: "
+                f"personal absolute path in tracked file: {show(rel)}:{line_no}: "
                 f"matched {m.group(0)!r} — use $HOME/, %USERPROFILE%\\, or $REPO_ROOT"
             )
             break
@@ -586,7 +623,9 @@ _DISCOVER_TRACKED_CONFIG_WRITE_PATTERN = re.compile(
 _DISCOVER_REGRESSION_FUNCTION_NAMES = ("patch_devices_yml", "patch_models_yml")
 
 
-def scan_discover_tracked_config_writes(root: Path, files: list[str]) -> list[str]:
+def scan_discover_tracked_config_writes(
+    root: Path, files: list[str], *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """Block discover.py from writing live LAN topology into tracked config/*.yml.
 
     See the note above _DISCOVER_TRACKED_CONFIG_WRITE_PATTERN for the incident
@@ -595,6 +634,7 @@ def scan_discover_tracked_config_writes(root: Path, files: list[str]) -> list[st
     never in git-tracked Perpetua-Tools config/devices.yml or config/models.yml.
     """
     target = "scripts/discover.py"
+    show = _redactor_for(redactor, root).show
     if target not in files:
         return []
     path = root / target
@@ -608,7 +648,7 @@ def scan_discover_tracked_config_writes(root: Path, files: list[str]) -> list[st
     for line_no, line in enumerate(text.splitlines(), 1):
         if _DISCOVER_TRACKED_CONFIG_WRITE_PATTERN.search(line):
             errors.append(
-                f"discover.py regression: {target}:{line_no}: constructs a path into "
+                f"discover.py regression: {show(target)}:{line_no}: constructs a path into "
                 "PT's tracked config/devices.yml or config/models.yml — live LAN "
                 "topology must only go to ~/.openclaw/state/last_discovery.json "
                 "and .env.lmstudio (gitignored), never tracked YAML"
@@ -616,20 +656,23 @@ def scan_discover_tracked_config_writes(root: Path, files: list[str]) -> list[st
         for fn_name in _DISCOVER_REGRESSION_FUNCTION_NAMES:
             if f"def {fn_name}(" in line:
                 errors.append(
-                    f"discover.py regression: {target}:{line_no}: reintroduces "
+                    f"discover.py regression: {show(target)}:{line_no}: reintroduces "
                     f"{fn_name}() — removed 2026-07-08 as a doxxing/hygiene risk, "
                     "see the comment above write_env_lmstudio() in this file"
                 )
     return errors
 
 
-def scan_bidi_controls(root: Path, files: list[str]) -> list[str]:
+def scan_bidi_controls(
+    root: Path, files: list[str], *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """Block Unicode BiDi control characters (Trojan-Source defense).
 
     These invisible characters can reorder source code so the rendered
     text differs from the parsed AST. CVE-2021-42574. Mostly relevant
     in code, but markdown can hide them in code fences too.
     """
+    show = _redactor_for(redactor, root).show
     errors: list[str] = []
     for rel in files:
         if rel in BIDI_CONTROL_EXCEPTIONS:
@@ -645,7 +688,7 @@ def scan_bidi_controls(root: Path, files: list[str]) -> list[str]:
             for ch, name in BIDI_CONTROL_CHARS.items():
                 if ch in line:
                     errors.append(
-                        f"BiDi control char in tracked file: {rel}:{line_no}: "
+                        f"BiDi control char in tracked file: {show(rel)}:{line_no}: "
                         f"U+{ord(ch):04X} ({name})"
                     )
                     break
@@ -669,7 +712,9 @@ MOJIBAKE_RE = re.compile(
 )
 
 
-def scan_mojibake(root: Path, files: list[str]) -> list[str]:
+def scan_mojibake(
+    root: Path, files: list[str], *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """Block UTF-8 mojibake byte pairs in tracked text (LINT-007).
 
     Mojibake is text written in one charset and read as another — classically
@@ -681,6 +726,7 @@ def scan_mojibake(root: Path, files: list[str]) -> list[str]:
     Describe mojibake by codepoint, never with a literal example, or this gate will
     flag your own doc — there are intentionally no content exceptions.
     """
+    show = _redactor_for(redactor, root).show
     errors: list[str] = []
     for rel in files:
         path = root / rel
@@ -694,7 +740,7 @@ def scan_mojibake(root: Path, files: list[str]) -> list[str]:
             m = MOJIBAKE_RE.search(line)
             if m:
                 errors.append(
-                    f"UTF-8 mojibake in tracked file: {rel}:{line_no}: "
+                    f"UTF-8 mojibake in tracked file: {show(rel)}:{line_no}: "
                     f"U+{ord(m.group()[0]):04X} mis-decoded sequence "
                     f"(see docs/LESSONS.md 2026-06-10 / CIDF LINT-007)"
                 )
@@ -702,17 +748,23 @@ def scan_mojibake(root: Path, files: list[str]) -> list[str]:
     return errors
 
 
-def check_private_generated_tracking(files: list[str]) -> list[str]:
+def check_private_generated_tracking(
+    files: list[str], *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """Report tracked paths that belong to private generated output."""
+    show = _redactor_for(redactor).show
     return [
-        f"private/generated config is tracked: {rel}"
+        f"private/generated config is tracked: {show(rel)}"
         for rel in files
         if rel in PRIVATE_GENERATED_TRACKED
     ]
 
 
-def check_markdown_link_hygiene(root: Path, files: list[str]) -> list[str]:
+def check_markdown_link_hygiene(
+    root: Path, files: list[str], *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """Report broken or non-portable links in tracked markdown files."""
+    show = _redactor_for(redactor, root).show
     errors: list[str] = []
     for rel in files:
         if not rel.endswith(".md"):
@@ -731,7 +783,7 @@ def check_markdown_link_hygiene(root: Path, files: list[str]) -> list[str]:
             if normalized.startswith(("http://", "https://", "#", "mailto:")):
                 continue
             if normalized.startswith("file://") or normalized.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", normalized):
-                errors.append(f"markdown link must be repo-relative: {rel} -> {normalized}")
+                errors.append(f"markdown link must be repo-relative: {show(rel)} -> {normalized}")
     return errors
 
 
@@ -759,8 +811,11 @@ def check_markdown_size_warnings(
     files: list[str],
     changed: set[str] | None = None,
     existing: set[str] | None = None,
+    *,
+    redactor: private_literal_gate.PathRedactor | None = None,
 ) -> list[str]:
     """Report oversized markdown files as warnings."""
+    show = _redactor_for(redactor, root).show
     warnings: list[str] = []
     changed = changed_markdown_files(root) if changed is None else changed
     for rel in sorted(changed):
@@ -776,25 +831,28 @@ def check_markdown_size_warnings(
         existed_before = rel in existing if existing is not None else exists_in_head(root, rel)
         if not existed_before and line_count > NEW_MARKDOWN_LINE_WARN:
             warnings.append(
-                f"{rel} has {line_count} lines; new markdown files over "
+                f"{show(rel)} has {line_count} lines; new markdown files over "
                 f"{NEW_MARKDOWN_LINE_WARN} lines should ask the user about offloading "
                 "related content to references/ or sub-skills"
             )
         if existed_before and line_count > EXISTING_MARKDOWN_LINE_WARN:
             warnings.append(
-                f"{rel} has {line_count} lines; existing markdown files over "
+                f"{show(rel)} has {line_count} lines; existing markdown files over "
                 f"{EXISTING_MARKDOWN_LINE_WARN} lines should ask the user about splitting "
                 "or redirecting detailed content elsewhere"
             )
     return warnings
 
 
-def check_generated_artifact_tracking(files: list[str]) -> list[str]:
+def check_generated_artifact_tracking(
+    files: list[str], *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """Report tracked generated artifacts that must not be committed."""
+    show = _redactor_for(redactor).show
     errors: list[str] = []
     for rel in files:
         if any(fnmatch.fnmatch(rel, pattern) for pattern in GENERATED_ARTIFACT_PATTERNS):
-            errors.append(f"generated artifact is tracked: {rel}")
+            errors.append(f"generated artifact is tracked: {show(rel)}")
     return errors
 
 
@@ -805,7 +863,9 @@ MACOS_DEDUP_EXCLUDED_DIRS = frozenset({".git", ".venv", "node_modules", ".tox"})
 STALE_LOCK_AGE_SECONDS = 300  # 5 min — well past any single git op, short of a crash
 
 
-def scan_stale_git_locks(root: Path) -> list[str]:
+def scan_stale_git_locks(
+    root: Path, *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """Block stale .git/*.lock files (D5) — these wedge git operations.
 
     Interrupted git operations or macOS Finder activity can leave .lock files
@@ -823,6 +883,7 @@ def scan_stale_git_locks(root: Path) -> list[str]:
     lock younger than STALE_LOCK_AGE_SECONDS is presumed to be the current
     operation holding it, not an abandoned one.
     """
+    show = _redactor_for(redactor, root).show
     errors: list[str] = []
     git_dir = root / ".git"
     if not git_dir.exists():
@@ -841,12 +902,14 @@ def scan_stale_git_locks(root: Path) -> list[str]:
                 continue
             rel = repo_relative(full, root)
             errors.append(
-                f"stale lock file: {rel} — fix: find .git -name '*.lock' -delete"
+                f"stale lock file: {show(rel)} — fix: find .git -name '*.lock' -delete"
             )
     return errors
 
 
-def scan_macos_dedup_dirs(root: Path) -> list[str]:
+def scan_macos_dedup_dirs(
+    root: Path, *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """Block macOS Finder dedup directories (D6) — '<name> 2/', '<name> 3/'.
 
     When Finder copies into a directory that already contains a file/dir of
@@ -854,6 +917,7 @@ def scan_macos_dedup_dirs(root: Path) -> list[str]:
     contaminate git status / worktree state. Doctrine fix: delete the dir
     and ensure `.gitignore` contains the dedup patterns.
     """
+    show = _redactor_for(redactor, root).show
     errors: list[str] = []
     if not root.exists():
         return errors
@@ -865,8 +929,8 @@ def scan_macos_dedup_dirs(root: Path) -> list[str]:
                 full = Path(dirpath) / d
                 rel = repo_relative(full, root)
                 errors.append(
-                    f"macOS Finder dedup directory: {rel} — "
-                    f"fix: rm -rf '{rel}' and verify .gitignore contains '*\\ <N>/' pattern"
+                    f"macOS Finder dedup directory: {show(rel)} — "
+                    f"fix: rm -rf '{show(rel)}' and verify .gitignore contains '*\\ <N>/' pattern"
                 )
     return errors
 
@@ -875,7 +939,9 @@ def scan_macos_dedup_dirs(root: Path) -> list[str]:
 _DOCV2_ORDINAL_PATTERN = re.compile(r"^(\d+)-")
 
 
-def scan_macos_ghost_git_refs(root: Path) -> list[str]:
+def scan_macos_ghost_git_refs(
+    root: Path, *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """Detect macOS APFS ghost files in .git/refs/ (D10 — ghost git ref files).
 
     When APFS deduplication or Finder copies a git refs directory, it may
@@ -890,6 +956,7 @@ def scan_macos_ghost_git_refs(root: Path) -> list[str]:
     the matching loose ref or packed-refs entry, and they carry no useful
     information.
     """
+    show = _redactor_for(redactor, root).show
     errors: list[str] = []
     git_refs = root / ".git" / "refs"
     if not git_refs.is_dir():
@@ -899,13 +966,16 @@ def scan_macos_ghost_git_refs(root: Path) -> list[str]:
         if path.is_file() and _ghost_pattern.match(path.name):
             rel = repo_relative(path, root)
             errors.append(
-                f"macOS ghost git ref file: {rel} — "
-                f"fix: rm '{rel}' (duplicate of '{(path.parent / path.name.rsplit(' ', 1)[0]).as_posix()}')"
+                f"macOS ghost git ref file: {show(rel)} — "
+                f"fix: rm '{show(rel)}' (duplicate of "
+                f"'{show((path.parent / path.name.rsplit(' ', 1)[0]).as_posix())}')"
             )
     return errors
 
 
-def scan_docv2_ordinal_collision(root: Path) -> list[str]:
+def scan_docv2_ordinal_collision(
+    root: Path, *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """Detect duplicate numeric prefixes in docs/v2/ (D7 — multi-agent collision).
 
     When parallel agents independently add a docs/v2/NN-*.md file, they each
@@ -919,6 +989,7 @@ def scan_docv2_ordinal_collision(root: Path) -> list[str]:
     to determine the highest existing number, then claim next_free = highest + 1.
     Update docs/v2/README.md "Next free slot" line accordingly.
     """
+    show = _redactor_for(redactor, root).show
     docv2 = root / "docs" / "v2"
     if not docv2.is_dir():
         return []
@@ -933,7 +1004,7 @@ def scan_docv2_ordinal_collision(root: Path) -> list[str]:
     errors: list[str] = []
     for n, names in sorted(seen.items()):
         if len(names) > 1:
-            colliders = ", ".join(sorted(names))
+            colliders = ", ".join(show(name) for name in sorted(names))
             errors.append(
                 f"docs/v2 ordinal collision on prefix {n:02d}: {colliders} — "
                 f"rename all but the oldest to the next free slot and update refs"
@@ -941,19 +1012,22 @@ def scan_docv2_ordinal_collision(root: Path) -> list[str]:
     return errors
 
 
-def check_git_internal_junk(root: Path) -> list[str]:
+def check_git_internal_junk(
+    root: Path, *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """
     Detect macOS metadata files stored under the repository's Git refs directory.
     
     Returns:
         list[str]: A list of error messages, one for each `.DS_Store` file found under `.git/refs`, or an empty list if the refs directory does not exist.
     """
+    show = _redactor_for(redactor, root).show
     git_dir = root / ".git"
     refs_dir = git_dir / "refs"
     if not refs_dir.exists():
         return []
     return [
-        f"macOS metadata file inside git refs: {repo_relative(path, root)}"
+        f"macOS metadata file inside git refs: {show(repo_relative(path, root))}"
         for path in refs_dir.rglob(".DS_Store")
     ]
 
@@ -1077,8 +1151,11 @@ def check_cc_openclaw_gitlink(root: Path) -> list[str]:
     return errors
 
 
-def check_workflow_permissions(root: Path) -> list[str]:
+def check_workflow_permissions(
+    root: Path, *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """Report workflows that may write but lack an explicit write permission."""
+    show = _redactor_for(redactor, root).show
     errors: list[str] = []
     workflow_dir = root / ".github" / "workflows"
     if not workflow_dir.exists():
@@ -1094,12 +1171,15 @@ def check_workflow_permissions(root: Path) -> list[str]:
             and "pull-requests: write" not in text
             and "issues: write" not in text
         ):
-            errors.append(f"workflow may write but lacks explicit write permission: {rel}")
+            errors.append(f"workflow may write but lacks explicit write permission: {show(rel)}")
     return errors
 
 
-def check_stale_skill_path_refs(root: Path, files: list[str]) -> list[str]:
+def check_stale_skill_path_refs(
+    root: Path, files: list[str], *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """Report references to skill paths that no longer exist."""
+    show = _redactor_for(redactor, root).show
     errors: list[str] = []
     for rel in files:
         path = root / rel
@@ -1111,7 +1191,7 @@ def check_stale_skill_path_refs(root: Path, files: list[str]) -> list[str]:
             continue
         for token in STALE_SKILL_REF_TOKENS:
             if token in text:
-                errors.append(f"stale skill path/module reference in tracked file: {rel} -> {token}")
+                errors.append(f"stale skill path/module reference in tracked file: {show(rel)} -> {token}")
                 break
     return errors
 
@@ -1121,7 +1201,9 @@ def _line_has_secret_placeholder(line: str) -> bool:
     return any(marker in line for marker in SECRET_PLACEHOLDER_MARKERS)
 
 
-def check_skill_quality(root: Path, files: list[str]) -> list[str]:
+def check_skill_quality(
+    root: Path, files: list[str], *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """LINT-010/011/012 — catch three recurring silent failures in SKILL.md files.
 
     LINT-010: all-``1.`` numbered lists in ``## Procedure`` sections.
@@ -1139,6 +1221,7 @@ def check_skill_quality(root: Path, files: list[str]) -> list[str]:
     """
     import re
 
+    show = _redactor_for(redactor, root).show
     errors: list[str] = []
     PROCEDURE_FENCE_RE = re.compile(r"```[a-z]*\n.*?```", re.DOTALL)
     ALL_ONES_RE = re.compile(r"(?m)^1\. .+\n(?:(?!^[^1]).*\n)*?1\. ")
@@ -1160,7 +1243,7 @@ def check_skill_quality(root: Path, files: list[str]) -> list[str]:
         # LINT-011: (deprecated) in trigger strings
         if DEPRECATED_TRIGGER_RE.search(text):
             errors.append(
-                f"LINT-011: (deprecated) inside trigger: string — breaks routing: {rel}"
+                f"LINT-011: (deprecated) inside trigger: string — breaks routing: {show(rel)}"
             )
 
         # LINT-012: hermes -z
@@ -1168,7 +1251,7 @@ def check_skill_quality(root: Path, files: list[str]) -> list[str]:
         lint012_exempt = "<!-- lint-ignore LINT-012 -->" in text
         if not lint012_exempt and "hermes -z" in text:
             errors.append(
-                f"LINT-012: retired 'hermes -z' flag in markdown — use 'hermes chat --query': {rel}"
+                f"LINT-012: retired 'hermes -z' flag in markdown — use 'hermes chat --query': {show(rel)}"
             )
 
         # LINT-013: raw LAN IP literals in skill, plan, or reference docs.
@@ -1193,7 +1276,7 @@ def check_skill_quality(root: Path, files: list[str]) -> list[str]:
                         _ip_hits.append(f"{match.group()}:{line_no}")
             if _ip_hits:
                 errors.append(
-                    f"LINT-013: raw LAN IP literal(s) {_ip_hits[:3]} in {rel}"
+                    f"LINT-013: raw LAN IP literal(s) {_ip_hits[:3]} in {show(rel)}"
                     " — use $WIN_IP/$MAC_IP/LM_STUDIO_*_ENDPOINT env vars"
                     " or line-level <!-- LINT-013-ok -->"
                 )
@@ -1210,7 +1293,7 @@ def check_skill_quality(root: Path, files: list[str]) -> list[str]:
             )
             if _ARGV_SECRET_RE.search(text):
                 errors.append(
-                    f"LINT-014: argv secret passing in {rel}"
+                    f"LINT-014: argv secret passing in {show(rel)}"
                     " — use store_keychain_secret.sh (stdin pipe)"
                 )
 
@@ -1233,7 +1316,7 @@ def check_skill_quality(root: Path, files: list[str]) -> list[str]:
                 if re.match(r"^```\s*$", ln):
                     if fence_depth % 2 == 0:  # opening fence
                         errors.append(
-                            f"LINT-015: unlabeled fenced code block at {rel}:{lno} "
+                            f"LINT-015: unlabeled fenced code block at {show(rel)}:{lno} "
                             "— add a language specifier (bash/python/text/yaml/json/…)"
                         )
                     fence_depth += 1
@@ -1251,7 +1334,7 @@ def check_skill_quality(root: Path, files: list[str]) -> list[str]:
         stripped = PROCEDURE_FENCE_RE.sub("", proc_text)
         if ALL_ONES_RE.search(stripped):
             errors.append(
-                f"LINT-010: all-'1.' numbered list in ## Procedure (steps not sequential): {rel}"
+                f"LINT-010: all-'1.' numbered list in ## Procedure (steps not sequential): {show(rel)}"
             )
 
     return errors
@@ -1262,8 +1345,11 @@ def scan_tracked_private_network_literals(
     files: list[str],
     *,
     use_git_index: bool = False,
+    redactor: private_literal_gate.PathRedactor | None = None,
 ) -> list[str]:
     """Block committed private/link-local IPs in tracked config/registry files."""
+    redactor = _redactor_for(redactor, root)
+    show = redactor.show
     errors: list[str] = []
     for rel in files:
         if rel in PRIVATE_NETWORK_SCAN_FILE_EXCEPTIONS:
@@ -1274,7 +1360,9 @@ def scan_tracked_private_network_literals(
             continue
         if not rel.endswith((".json", ".yml", ".yaml")):
             continue
-        text, read_err = _read_tracked_file_text(root, rel, use_git_index=use_git_index)
+        text, read_err = _read_tracked_file_text(
+            root, rel, use_git_index=use_git_index, redactor=redactor
+        )
         if read_err:
             errors.append(read_err)
             continue
@@ -1290,15 +1378,18 @@ def scan_tracked_private_network_literals(
                 hits.append(f"{match.group()}:{line_no}")
         if hits:
             errors.append(
-                f"LINT-013: private network literal(s) {hits[:3]} in {rel}"
+                f"LINT-013: private network literal(s) {hits[:3]} in {show(rel)}"
                 " — use ${env:LM_STUDIO_*_ENDPOINTS} or runtime discovery;"
                 " affinity slugs (hardware tier categories) stay in config, not IPs"
             )
     return errors
 
 
-def scan_tracked_secrets(root: Path, files: list[str]) -> list[str]:
+def scan_tracked_secrets(
+    root: Path, files: list[str], *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
     """Block committed API keys, bot tokens, and other high-confidence secrets."""
+    show = _redactor_for(redactor, root).show
     errors: list[str] = []
     for rel in files:
         if rel in SECRET_PATTERN_EXCEPTIONS:
@@ -1318,7 +1409,7 @@ def scan_tracked_secrets(root: Path, files: list[str]) -> list[str]:
                     detected = any(not _line_has_secret_placeholder(match.group()) for match in pattern.finditer(line))
                 if detected:
                     errors.append(
-                        f"tracked secret pattern ({kind}): {rel}:{line_no} — {label}; "
+                        f"tracked secret pattern ({kind}): {show(rel)}:{line_no} — {label}; "
                         "use ${env:VAR} placeholders or move to .env"
                     )
                     break
@@ -1488,6 +1579,7 @@ def scan_staged_prohibited_address_literals(
     *,
     diff_base: str | None = None,
     diff_head: str | None = None,
+    redactor: private_literal_gate.PathRedactor | None = None,
 ) -> list[str]:
     """Block prohibited address literals on added lines.
 
@@ -1496,6 +1588,7 @@ def scan_staged_prohibited_address_literals(
     range, because a CI checkout has an empty index. Error text names the
     path, line, and address class, never the literal.
     """
+    show = _redactor_for(redactor, root).show
     spec = _address_scan_diff_spec(diff_base, diff_head)
     if isinstance(spec, str):
         return [f"prohibited private-range scan failed: {spec}"]
@@ -1522,18 +1615,31 @@ def scan_staged_prohibited_address_literals(
                 continue
             reported.add(key)
             errors.append(
-                f"prohibited private-range literal ({kind}) in {where}: {rel}:{line_no}"
+                f"prohibited private-range literal ({kind}) in {where}: {show(rel)}:{line_no}"
             )
     return errors
 
 
-def report_status(root: Path) -> list[str]:
-    """Return the repository status summary lines."""
+def _redact_status_line(line: str, show) -> str:
+    """Render the paths of one ``git status --short`` line through ``show``; branch lines pass."""
+    if line.startswith("##") or len(line) < 4:
+        return line
+    paths = line[3:].split(" -> ")
+    return f"{line[:3]}{' -> '.join(show(path) for path in paths)}"
+
+
+def report_status(
+    root: Path, *, redactor: private_literal_gate.PathRedactor | None = None
+) -> list[str]:
+    """Return the repository status summary lines (paths rendered through the redactor)."""
+    show = _redactor_for(redactor, root).show
     warnings: list[str] = []
     status = run_git(root, "status", "--short", "--branch")
     if status.returncode != 0:
-        return [f"git status failed: {status.stderr.strip()}"]
-    warnings.append(status.stdout.strip())
+        return [f"git status failed: {show(status.stderr.strip())}"]
+    warnings.append(
+        "\n".join(_redact_status_line(line, show) for line in status.stdout.strip().splitlines())
+    )
 
     shallow = run_git(root, "rev-parse", "--is-shallow-repository")
     if shallow.returncode == 0:
@@ -1562,18 +1668,22 @@ def main() -> int:
     print(f"private-literal registry: {private_literal_gate.registry_status(root=root)}", file=sys.stderr)
 
     errors: list[str] = []
-    registry_problem = private_literal_gate.require_usable_registry(root=root)
+    registry = private_literal_gate.load_registry(root)
+    redactor = private_literal_gate.PathRedactor(registry)
+    registry_problem = private_literal_gate.require_usable_registry(registry, root=root)
     if registry_problem:
         errors.append(registry_problem)
     errors.extend(check_identity(root))
-    errors.extend(scan_forbidden_identity(root, files))
-    errors.extend(scan_private_verboten_literals(root, files))
-    errors.extend(scan_personal_paths(root, files))
-    errors.extend(scan_discover_tracked_config_writes(root, files))
-    errors.extend(scan_openclaw_workstation_layout(root, files))
-    errors.extend(scan_bidi_controls(root, files))
-    errors.extend(scan_mojibake(root, files))
-    errors.extend(scan_tracked_secrets(root, files))
+    errors.extend(scan_forbidden_identity(root, files, redactor=redactor))
+    errors.extend(
+        scan_private_verboten_literals(root, files, redactor=redactor, registry=registry)
+    )
+    errors.extend(scan_personal_paths(root, files, redactor=redactor))
+    errors.extend(scan_discover_tracked_config_writes(root, files, redactor=redactor))
+    errors.extend(scan_openclaw_workstation_layout(root, files, redactor=redactor))
+    errors.extend(scan_bidi_controls(root, files, redactor=redactor))
+    errors.extend(scan_mojibake(root, files, redactor=redactor))
+    errors.extend(scan_tracked_secrets(root, files, redactor=redactor))
     staged = staged_tracked_files(root)
     staged_set = set(staged)
     config_scan_files = [
@@ -1589,38 +1699,39 @@ def main() -> int:
     if staged_configs:
         errors.extend(
             scan_tracked_private_network_literals(
-                root, staged_configs, use_git_index=True
+                root, staged_configs, use_git_index=True, redactor=redactor
             )
         )
     if other_configs:
         errors.extend(
             scan_tracked_private_network_literals(
-                root, other_configs, use_git_index=False
+                root, other_configs, use_git_index=False, redactor=redactor
             )
         )
-    errors.extend(check_private_generated_tracking(files))
-    errors.extend(check_markdown_link_hygiene(root, files))
-    errors.extend(check_generated_artifact_tracking(files))
+    errors.extend(check_private_generated_tracking(files, redactor=redactor))
+    errors.extend(check_markdown_link_hygiene(root, files, redactor=redactor))
+    errors.extend(check_generated_artifact_tracking(files, redactor=redactor))
     errors.extend(check_ecc(root, files))
     errors.extend(check_cc_openclaw_gitlink(root))
-    errors.extend(check_workflow_permissions(root))
-    errors.extend(check_stale_skill_path_refs(root, files))
-    errors.extend(check_git_internal_junk(root))
-    errors.extend(scan_stale_git_locks(root))
-    errors.extend(scan_macos_dedup_dirs(root))
-    errors.extend(scan_macos_ghost_git_refs(root))
-    errors.extend(scan_docv2_ordinal_collision(root))
+    errors.extend(check_workflow_permissions(root, redactor=redactor))
+    errors.extend(check_stale_skill_path_refs(root, files, redactor=redactor))
+    errors.extend(check_git_internal_junk(root, redactor=redactor))
+    errors.extend(scan_stale_git_locks(root, redactor=redactor))
+    errors.extend(scan_macos_dedup_dirs(root, redactor=redactor))
+    errors.extend(scan_macos_ghost_git_refs(root, redactor=redactor))
+    errors.extend(scan_docv2_ordinal_collision(root, redactor=redactor))
     errors.extend(
         scan_staged_prohibited_address_literals(
             root,
             diff_base=args.address_diff_base,
             diff_head=args.address_diff_head,
+            redactor=redactor,
         )
     )
-    warnings = check_markdown_size_warnings(root, files)
+    warnings = check_markdown_size_warnings(root, files, redactor=redactor)
     active_legacy, historical_legacy = classify_legacy_name_refs(root, files)
 
-    for line in report_status(root):
+    for line in report_status(root, redactor=redactor):
         print(f"INFO: {line}")
     print(
         "INFO: legacy name references "
