@@ -190,7 +190,8 @@ def test_scan_tracked_private_network_literals_blocks_config_ips(tmp_path: Path)
     )
 
     assert len(errors) == 1
-    assert "192.168.8.153" in errors[0]
+    assert "line 1" in errors[0]
+    assert "192.168.8.153" not in errors[0]
 
 
 @pytest.mark.unit
@@ -245,7 +246,8 @@ def test_scan_tracked_private_network_literals_ignores_marker_inside_json_string
     )
 
     assert len(errors) == 1
-    assert "192.168.8.153" in errors[0]
+    assert "line 1" in errors[0]
+    assert "192.168.8.153" not in errors[0]
 
 
 @pytest.mark.unit
@@ -268,7 +270,8 @@ def test_scan_tracked_private_network_literals_ignores_marker_inside_yaml_string
     )
 
     assert len(errors) == 1
-    assert "192.168.1.20" in errors[0]
+    assert "line 1" in errors[0]
+    assert "192.168.1.20" not in errors[0]
 
 
 @pytest.mark.unit
@@ -329,7 +332,8 @@ def test_scan_tracked_private_network_literals_staged_index_reads_index_blob(
     )
 
     assert len(errors) == 1
-    assert "192.168.8.153" in errors[0]
+    assert "line 1" in errors[0]
+    assert "192.168.8.153" not in errors[0]
 
 
 def test_scan_personal_paths_blocks_user_home(tmp_path):
@@ -347,7 +351,8 @@ def test_scan_personal_paths_blocks_user_home(tmp_path):
 
     assert len(errors) == 1
     assert "personal absolute path" in errors[0]
-    assert "/Users/janedoe/" in errors[0]
+    assert ":1" in errors[0]
+    assert "/Users/janedoe/" not in errors[0]
 
 
 def test_markdown_link_hygiene_blocks_absolute_paths(tmp_path):

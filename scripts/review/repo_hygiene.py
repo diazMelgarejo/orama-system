@@ -299,6 +299,22 @@ def _redactor_for(
     return private_literal_gate.PathRedactor(private_literal_gate.load_registry(root))
 
 
+def _format_line_refs(line_numbers: list[int], *, limit: int = 3) -> str:
+    """Return a short, literal-free summary of one-based line numbers (for stderr messages)."""
+    shown = sorted(set(line_numbers))[:limit]
+    if not shown:
+        return "unknown line"
+    if len(shown) == 1:
+        return f"line {shown[0]}"
+    return "lines " + ", ".join(str(n) for n in shown)
+
+
+def _emit_hygiene_errors(errors: list[str], redactor: private_literal_gate.PathRedactor) -> None:
+    """Print hygiene failures without echoing matched secret or literal material (CodeQL-safe)."""
+    for error in errors:
+        print(f"ERROR: {redactor.scrub_message(error)}", file=sys.stderr)
+
+
 def _read_tracked_file_text(
     root: Path,
     rel: str,
@@ -600,8 +616,8 @@ def scan_personal_paths(
             if username and username in PERSONAL_PATH_PLACEHOLDERS:
                 continue
             errors.append(
-                f"personal absolute path in tracked file: {show(rel)}:{line_no}: "
-                f"matched {m.group(0)!r} — use $HOME/, %USERPROFILE%\\, or $REPO_ROOT"
+                f"personal absolute path in tracked file: {show(rel)}:{line_no} "
+                "— use $HOME/, %USERPROFILE%\\, or $REPO_ROOT"
             )
             break
     return errors
@@ -1201,6 +1217,16 @@ def _line_has_secret_placeholder(line: str) -> bool:
     return any(marker in line for marker in SECRET_PLACEHOLDER_MARKERS)
 
 
+def _tracked_secret_on_line(line: str, pattern: re.Pattern[str] | PhoneNumberPattern) -> bool:
+    """Return True when ``line`` matches a high-confidence secret pattern (never returns the match)."""
+    if isinstance(pattern, PhoneNumberPattern):
+        return pattern.search(line) is not None
+    return any(
+        not _line_has_secret_placeholder(match.group())
+        for match in pattern.finditer(line)
+    )
+
+
 def check_skill_quality(
     root: Path, files: list[str], *, redactor: private_literal_gate.PathRedactor | None = None
 ) -> list[str]:
@@ -1272,11 +1298,11 @@ def check_skill_quality(
                 for line_no, line in enumerate(text.splitlines(), start=1):
                     if _LINE_OK_RE.search(line):
                         continue
-                    for match in _LAN_RE.finditer(line):
-                        _ip_hits.append(f"{match.group()}:{line_no}")
+                    if _LAN_RE.search(line):
+                        _ip_hits.append(line_no)
             if _ip_hits:
                 errors.append(
-                    f"LINT-013: raw LAN IP literal(s) {_ip_hits[:3]} in {show(rel)}"
+                    f"LINT-013: raw LAN IP literal at {_format_line_refs(_ip_hits)} in {show(rel)}"
                     " — use $WIN_IP/$MAC_IP/LM_STUDIO_*_ENDPOINT env vars"
                     " or line-level <!-- LINT-013-ok -->"
                 )
@@ -1374,11 +1400,11 @@ def scan_tracked_private_network_literals(
         for line_no, line in enumerate(text.splitlines(), start=1):
             if _private_network_line_allowed(line, is_json=is_json, is_yaml=is_yaml):
                 continue
-            for match in PRIVATE_NETWORK_LITERAL_RE.finditer(line):
-                hits.append(f"{match.group()}:{line_no}")
+            if PRIVATE_NETWORK_LITERAL_RE.search(line):
+                hits.append(line_no)
         if hits:
             errors.append(
-                f"LINT-013: private network literal(s) {hits[:3]} in {show(rel)}"
+                f"LINT-013: private network literal at {_format_line_refs(hits)} in {show(rel)}"
                 " — use ${env:LM_STUDIO_*_ENDPOINTS} or runtime discovery;"
                 " affinity slugs (hardware tier categories) stay in config, not IPs"
             )
@@ -1403,11 +1429,7 @@ def scan_tracked_secrets(
             continue
         for line_no, line in enumerate(text.splitlines(), 1):
             for kind, pattern, label in SECRET_PATTERNS:
-                if isinstance(pattern, PhoneNumberPattern):
-                    detected = pattern.search(line) is not None
-                else:
-                    detected = any(not _line_has_secret_placeholder(match.group()) for match in pattern.finditer(line))
-                if detected:
+                if _tracked_secret_on_line(line, pattern):
                     errors.append(
                         f"tracked secret pattern ({kind}): {show(rel)}:{line_no} — {label}; "
                         "use ${env:VAR} placeholders or move to .env"
@@ -1741,8 +1763,7 @@ def main() -> int:
         print(f"WARNING: {warning}")
 
     if errors:
-        for error in errors:
-            print(f"ERROR: {error}", file=sys.stderr)
+        _emit_hygiene_errors(errors, redactor)
         return 1
 
     print("OK: repo hygiene checks passed")

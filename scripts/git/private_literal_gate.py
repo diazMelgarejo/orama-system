@@ -516,6 +516,33 @@ class PathRedactor:
             return self._labels.setdefault(path, f"<withheld-path-{len(self._labels) + 1}>")
         return escaped
 
+    def scrub_message(self, message: str) -> str:
+        """Return diagnostic text with registry literals and private IPs redacted (safe for stderr)."""
+        if not message:
+            return message
+        reg = self._registry
+        text = message
+        for token in (
+            *reg.attribution,
+            *reg.get("owner_gmail"),
+            *reg.get("owner_name"),
+            *reg.fragments,
+        ):
+            if len(token) < 2:
+                continue
+            text = re.sub(re.escape(token), "<withheld-literal>", text, flags=re.IGNORECASE)
+        for pattern in reg.words:
+            text = pattern.sub("<withheld-literal>", text)
+        for pattern in reg.phones:
+            text = pattern.sub("<withheld-literal>", text)
+        text = _PRIVATE_IP_SCRUB_RE.sub("<private-ip>", text)
+        return escape_path(text)
+
+
+_PRIVATE_IP_SCRUB_RE = re.compile(
+    r"(?<!\w)(?:192\.168\.|10\.\d+\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)\d+\.\d+(?!\w)"
+)
+
 
 def format_finding(path: str, line: int, redactor: PathRedactor) -> str:
     """Return the content-free finding line for ``path:line`` (hygiene callers reuse this)."""
