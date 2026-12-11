@@ -108,7 +108,13 @@ PERSONAL_PATH_EXCEPTIONS = {
     "scripts/review/repo_hygiene.py",
     # Hygiene test asserts the rule against fixture content — must contain
     # a sample personal path to verify detection.
-    "tests/test_repo_hygiene.py",
+    "tests/test_repo_hygiene_markdown_layout.py",
+    "tests/test_repo_hygiene_network_literals.py",
+    "tests/test_repo_hygiene_paths_secrets.py",
+    "tests/test_repo_hygiene_private_literals.py",
+    "tests/test_repo_hygiene_status_cli.py",
+    "tests/test_repo_hygiene_tracking.py",
+    "tests/test_repo_hygiene_workflow.py",
 }
 # Machine-specific OpenClaw workstation layout — never commit; use $OPENCLAW_ROOT,
 # detect_openclaw_root(), or ~-relative placeholders in docs.
@@ -117,7 +123,13 @@ OPENCLAW_WORKSTATION_LAYOUT = re.compile(
 )
 OPENCLAW_WORKSTATION_EXCEPTIONS = {
     "scripts/review/repo_hygiene.py",
-    "tests/test_repo_hygiene.py",
+    "tests/test_repo_hygiene_markdown_layout.py",
+    "tests/test_repo_hygiene_network_literals.py",
+    "tests/test_repo_hygiene_paths_secrets.py",
+    "tests/test_repo_hygiene_private_literals.py",
+    "tests/test_repo_hygiene_status_cli.py",
+    "tests/test_repo_hygiene_tracking.py",
+    "tests/test_repo_hygiene_workflow.py",
 }
 # Hidden / bidirectional Unicode controls — these can hide malicious code in
 # diffs (Trojan-Source style). Block in all tracked files except the hygiene
@@ -129,7 +141,13 @@ BIDI_CONTROL_CHARS = {
 }
 BIDI_CONTROL_EXCEPTIONS = {
     "scripts/review/repo_hygiene.py",
-    "tests/test_repo_hygiene.py",
+    "tests/test_repo_hygiene_markdown_layout.py",
+    "tests/test_repo_hygiene_network_literals.py",
+    "tests/test_repo_hygiene_paths_secrets.py",
+    "tests/test_repo_hygiene_private_literals.py",
+    "tests/test_repo_hygiene_status_cli.py",
+    "tests/test_repo_hygiene_tracking.py",
+    "tests/test_repo_hygiene_workflow.py",
 }
 PRIVATE_GENERATED_TRACKED = {".env", ".env.local", ".paths"}
 MARKDOWN_LINK_PATTERN = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
@@ -209,7 +227,13 @@ HISTORICAL_HINTS = (
 # Placeholders like ${env:VAR} and documentation examples are allowed.
 SECRET_PATTERN_EXCEPTIONS = {
     "scripts/review/repo_hygiene.py",
-    "tests/test_repo_hygiene.py",
+    "tests/test_repo_hygiene_markdown_layout.py",
+    "tests/test_repo_hygiene_network_literals.py",
+    "tests/test_repo_hygiene_paths_secrets.py",
+    "tests/test_repo_hygiene_private_literals.py",
+    "tests/test_repo_hygiene_status_cli.py",
+    "tests/test_repo_hygiene_tracking.py",
+    "tests/test_repo_hygiene_workflow.py",
 }
 
 # Private LAN / link-local literals must not ship in tracked config or docs.
@@ -228,7 +252,13 @@ PRIVATE_NETWORK_SCAN_PREFIX_EXCEPTIONS = (
 )
 PRIVATE_NETWORK_SCAN_FILE_EXCEPTIONS = {
     "scripts/review/repo_hygiene.py",
-    "tests/test_repo_hygiene.py",
+    "tests/test_repo_hygiene_markdown_layout.py",
+    "tests/test_repo_hygiene_network_literals.py",
+    "tests/test_repo_hygiene_paths_secrets.py",
+    "tests/test_repo_hygiene_private_literals.py",
+    "tests/test_repo_hygiene_status_cli.py",
+    "tests/test_repo_hygiene_tracking.py",
+    "tests/test_repo_hygiene_workflow.py",
 }
 # Staged-diff gate. Same classes as Perpetua-Tools scripts/review/repo_hygiene_core.py:
 # RFC1918, IPv4/IPv6 loopback, ULA (fc00::/7), and CGNAT (100.64.0.0/10).
@@ -242,7 +272,13 @@ _PROHIBITED_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
 _PROHIBITED_ULA_NET = ipaddress.ip_network("fc00::/7")
 _PROHIBITED_ADDRESS_SCAN_EXCEPTIONS = frozenset({
     "scripts/review/repo_hygiene.py",
-    "tests/test_repo_hygiene.py",
+    "tests/test_repo_hygiene_markdown_layout.py",
+    "tests/test_repo_hygiene_network_literals.py",
+    "tests/test_repo_hygiene_paths_secrets.py",
+    "tests/test_repo_hygiene_private_literals.py",
+    "tests/test_repo_hygiene_status_cli.py",
+    "tests/test_repo_hygiene_tracking.py",
+    "tests/test_repo_hygiene_workflow.py",
     "tests/test_repo_hygiene_private_ranges.py",
 })
 # Candidate extraction only. Classification uses ipaddress.ip_address so a
