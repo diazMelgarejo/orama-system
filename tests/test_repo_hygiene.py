@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -16,7 +17,7 @@ ROOT = Path(__file__).parent.parent
 HYGIENE_PATH = ROOT / "scripts" / "review" / "repo_hygiene.py"
 
 
-def load_repo_hygiene():
+def load_repo_hygiene() -> ModuleType:
     """Load scripts/review/repo_hygiene.py as a fresh module by file path."""
     spec = importlib.util.spec_from_file_location("repo_hygiene", HYGIENE_PATH)
     assert spec and spec.loader
@@ -1196,7 +1197,7 @@ def _stem_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, names: list[str]
     return repo
 
 
-def _path_scanners(repo_hygiene, repo: Path, files: list[str]) -> dict[str, list[str]]:
+def _path_scanners(repo_hygiene: ModuleType, repo: Path, files: list[str]) -> dict[str, list[str]]:
     """Run every non-private-literal scanner that prints a tracked path on ``files``."""
     return {
         "personal": repo_hygiene.scan_personal_paths(repo, files),
@@ -1249,6 +1250,9 @@ def test_shared_redactor_reuses_one_label_across_scanners(
     repo_hygiene = load_repo_hygiene()
     registry = repo_hygiene.private_literal_gate.load_registry(repo)
     redactor = repo_hygiene.private_literal_gate.PathRedactor(registry)
+    # Pre-show a different sensitive path so label 1 is taken: a scanner that ignored the shared
+    # redactor and built a fresh one would report label 1 for _STEM_PATH instead of 2.
+    assert redactor.show("dir/zzmachinestem-other.md") == "<withheld-path-1>"
 
     personal = repo_hygiene.scan_personal_paths(repo, [_STEM_PATH], redactor=redactor)
     mojibake = repo_hygiene.scan_mojibake(repo, [_STEM_PATH], redactor=redactor)
@@ -1257,7 +1261,9 @@ def test_shared_redactor_reuses_one_label_across_scanners(
     )
 
     for errors in (personal, mojibake, literals):
-        assert "<withheld-path-1>" in "\n".join(errors)
+        joined = "\n".join(errors)
+        assert "<withheld-path-2>" in joined
+        assert "<withheld-path-1>" not in joined
 
 
 def test_non_private_literal_findings_escape_newline_in_path(
