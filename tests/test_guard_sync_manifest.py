@@ -233,8 +233,10 @@ def test_markdown_lint_gate_passes_awkward_staged_paths_through_unquoted(
     stub.write_text(
         "#!/bin/sh\n"
         f'find . -name "*.md" -type f | sed "s|^\\./||" > "{record}"\n'
-        # Like the real recorder rule: the verifier requires the load marker.
+        # Like the real recorder rule: the verifier requires the load marker, and every processed
+        # file is recorded by its physical path (the gate compares against the real snapshot path).
         '[ -z "${ORAMA_MDLINT_LOADED:-}" ] || printf 1 > "$ORAMA_MDLINT_LOADED"\n'
+        '[ -z "${ORAMA_MDLINT_RECORD:-}" ] || find "$(pwd -P)" -name "*.md" -type f -print0 >> "$ORAMA_MDLINT_RECORD"\n'
         f'printf "Linting: %s file(s)\\n" "$(wc -l < "{record}" | tr -d " ")"\n',
         encoding="utf-8",
     )
