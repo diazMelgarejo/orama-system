@@ -113,6 +113,7 @@ GUARD_SYNC_TESTS=(
   test_verify_before_claiming_conflict_scan.py
   test_commit_clean_bash32.py
   test_check_bash32_compat.py
+  test_check_bash32_compat_lexer.py
   test_ensure_shell_hooks.py
   test_legacy_bash32_scripts.py
 )
