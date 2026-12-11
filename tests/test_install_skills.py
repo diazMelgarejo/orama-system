@@ -533,7 +533,7 @@ def _no_interval_awk(w: World) -> Dict[str, str]:
 
 
 def test_drift_matcher_does_not_rely_on_interval_expressions() -> None:
-    """The itemize matcher spells out its nine status classes instead of `{9}`."""
+    """The itemize matcher spells out its status classes instead of `{N}` intervals."""
     text = SCRIPT.read_text(encoding="utf-8")
     block = text[text.index("has_changes() {"):text.index("# Write the \"<ref> <sha>\" stamp")]
     code = "\n".join(line for line in block.splitlines() if not line.lstrip().startswith("#"))
@@ -583,3 +583,38 @@ def test_emulated_old_awk_clean_install_is_clean(world: World) -> None:
     assert r.returncode == 0 and "DRIFT" not in r.stdout, r.stdout + r.stderr
     again = _run(world, env=stub)
     assert again.returncode == 0 and "unchanged oramasys-method" in again.stdout
+
+
+def _openrsync_itemize(w: World, line: str) -> Dict[str, str]:
+    """An env whose `rsync --dry-run` prints LINE for every skill, in macOS openrsync's 9-character form."""
+    real = shutil.which("rsync")
+    assert real, "needs rsync"
+    body = (
+        'for a in "$@"; do\n'
+        '  if [ "$a" = "--dry-run" ]; then\n'
+        f"    printf '%s\\n' '{line}'\n"
+        "    exit 0\n"
+        "  fi\n"
+        "done\n"
+        f'exec "{real}" "$@"\n'
+    )
+    return _stub_dir(w, "rsync", body)
+
+
+@pytest.mark.parametrize("line", [">fc...... SKILL.md", ".f...p... SKILL.md", "cL+++++++ link -> SKILL.md",
+                                  ">f+++++++ new.md"])
+def test_openrsync_itemize_lines_are_drift(world: World, line: str) -> None:
+    """openrsync's 9-character itemize codes (content, mode, type change, new file) count as drift."""
+    assert _run(world).returncode == 0
+    r = _run(world, "--check", env=_openrsync_itemize(world, line))
+    assert r.returncode == 1, r.stdout + r.stderr
+    rows = r.stdout.strip().splitlines()
+    assert rows and all(row.startswith("DRIFT: ") for row in rows), rows
+
+
+def test_openrsync_time_only_line_is_not_drift(world: World) -> None:
+    """An openrsync line that changes only the modification time (`.f..t....`) is clean, as with GNU rsync."""
+    assert _run(world).returncode == 0
+    r = _run(world, "--check", env=_openrsync_itemize(world, ".f..t.... SKILL.md"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "DRIFT" not in r.stdout

@@ -198,10 +198,12 @@ has_changes() {
     echo "[install-skills] ERROR: rsync comparison failed (exit $rc) for $dst: $(head -c 300 "$WORKDIR/rsync.err" | tr '\n' ' ')" >&2
     return 2
   fi
-  # Nine character classes (not {9}): older mawk (e.g. 1.3.4 20200120) does not
+  # Spelled-out character classes (no {N}): older mawk (e.g. 1.3.4 20200120) does not
   # treat interval expressions as a match for itemize-changes lines.
+  # Two itemize widths: GNU rsync prints 11 characters (YXcstpoguax), macOS openrsync
+  # 9 (YXcstpogu). The flags read below (c, s, p) sit at the same offsets in both.
   if printf '%s\n' "$out" | awk '
-      /^[<>ch.][fdLDS][.+?a-zA-Z0-9][.+?a-zA-Z0-9][.+?a-zA-Z0-9][.+?a-zA-Z0-9][.+?a-zA-Z0-9][.+?a-zA-Z0-9][.+?a-zA-Z0-9][.+?a-zA-Z0-9][.+?a-zA-Z0-9] / {
+      /^[<>ch.][fdLDS][.+?a-zA-Z0-9][.+?a-zA-Z0-9][.+?a-zA-Z0-9][.+?a-zA-Z0-9][.+?a-zA-Z0-9][.+?a-zA-Z0-9][.+?a-zA-Z0-9]([.+?a-zA-Z0-9][.+?a-zA-Z0-9])? / {
         y = substr($0, 1, 1); f = substr($0, 3, 9)
         if (y != ".") { d = 1 }
         else if (substr(f, 1, 1) != "." || substr(f, 2, 1) != "." || substr(f, 4, 1) != ".") { d = 1 }
