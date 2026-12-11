@@ -40,7 +40,15 @@ archive="ripgrep-${VERSION}-${ARCH}.tar.gz"
 archive_path="$tmpdir/$archive"
 curl -fsSL -o "$archive_path" \
   "https://github.com/BurntSushi/ripgrep/releases/download/${VERSION}/${archive}"
-actual_sha256="$(sha256sum -- "$archive_path" | awk '{ print $1 }')"
+# GNU coreutils sha256sum on Linux; macOS ships only shasum. Both print "<digest>  <file>".
+if command -v sha256sum >/dev/null 2>&1; then
+  actual_sha256="$(sha256sum -- "$archive_path" | awk '{ print $1 }')"
+elif command -v shasum >/dev/null 2>&1; then
+  actual_sha256="$(shasum -a 256 -- "$archive_path" | awk '{ print $1 }')"
+else
+  echo "ERROR: neither sha256sum nor shasum is available to verify ${archive}" >&2
+  exit 1
+fi
 if [ "$actual_sha256" != "$EXPECTED_SHA256" ]; then
   echo "ERROR: ripgrep archive digest mismatch for ${archive}" >&2
   echo "  expected: ${EXPECTED_SHA256}" >&2

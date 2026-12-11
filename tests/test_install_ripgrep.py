@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import shutil
 import subprocess
 import tarfile
 import textwrap
@@ -25,6 +26,10 @@ def test_script_pins_published_x86_64_musl_asset_and_digest() -> None:
     assert "ARCH=x86_64-unknown-linux-gnu" not in text
 
 
+# The digest tool this host provides: GNU sha256sum on Linux, shasum on macOS.
+HOST_DIGEST_TOOL = "sha256sum" if shutil.which("sha256sum") else "shasum"
+
+
 def _write_exec(path: Path, body: str) -> None:
     """Write BODY to PATH and mark it executable for user, group and others."""
     path.write_text(body, encoding="utf-8")
@@ -42,11 +47,13 @@ def _run_fallback(
     download_fails: bool = False,
     empty_download: bool = False,
     pin_real_digest: bool = False,
+    digest_tool: str = HOST_DIGEST_TOOL,
 ) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
     """Run the script with no `rg`, failing apt and a stubbed curl; return (result, bin dir, request log).
 
     The script's pinned digest is rewritten to the fake archive's digest unless *pin_real_digest*, so a
     tampered archive (or the real pin) is judged by the script's own check. A `tar` shim records each call.
+    Shims point at the host's own tools; *digest_tool* (sha256sum or shasum) is the only digest exposed.
     """
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -112,14 +119,9 @@ def _run_fallback(
             """
         ),
     )
-    for name, real in (
-        ("sha256sum", "/usr/bin/sha256sum"),
-        ("awk", "/usr/bin/awk"),
-        ("gzip", "/bin/gzip"),
-        ("mktemp", "/usr/bin/mktemp"),
-        ("rm", "/bin/rm"),
-        ("chmod", "/bin/chmod"),
-    ):
+    for name in (digest_tool, "awk", "gzip", "mktemp", "rm", "chmod"):
+        real = shutil.which(name)
+        assert real, f"the host has no {name}"
         _write_exec(bin_dir / name, f"#!/bin/sh\nexec {real} \"$@\"\n")
 
     # Isolated PATH: no host `rg`. Absolute paths keep real utilities available.
@@ -195,3 +197,23 @@ def test_workflow_calls_the_installer() -> None:
     workflow = (SCRIPT.parents[2] / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
     assert "run: bash scripts/ci/install-ripgrep.sh" in workflow
     assert "BurntSushi/ripgrep/releases" not in workflow
+
+
+@pytest.mark.parametrize("tool", ["sha256sum", "shasum"])
+def test_either_digest_tool_verifies_the_archive(tmp_path: Path, tool: str) -> None:
+    """The digest check works with only sha256sum (Linux) or only shasum (macOS) on PATH."""
+    if shutil.which(tool) is None:
+        pytest.skip(f"this host has no {tool}")
+    done, bin_dir, _ = _run_fallback(tmp_path, digest_tool=tool)
+    assert done.returncode == 0, done.stderr
+    assert (bin_dir / "rg").exists()
+    (tmp_path / "tampered").mkdir()
+    tampered, _, _ = _run_fallback(tmp_path / "tampered", digest_tool=tool, tamper=True)
+    assert tampered.returncode != 0 and "digest mismatch" in tampered.stderr
+
+
+def test_no_digest_tool_refuses(tmp_path: Path) -> None:
+    """With neither digest tool on PATH the script refuses instead of comparing an empty digest."""
+    done, bin_dir, _ = _run_fallback(tmp_path, digest_tool="awk")
+    assert done.returncode != 0 and "neither sha256sum nor shasum" in done.stderr
+    assert not (bin_dir / "rg").exists()
