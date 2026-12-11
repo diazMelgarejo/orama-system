@@ -56,6 +56,11 @@ def git(repo: Path, *args: str) -> None:
     )
 
 
+def literal(name: str) -> str:
+    """A Git pathspec that names ``name`` exactly (a leading ':' or a glob character is not magic)."""
+    return f":(literal){name}"
+
+
 def stage(tmp_path: Path, files: dict[str, str]) -> Path:
     """Create a repository with the gate script and a CI-like config, and stage ``files``."""
     repo = tmp_path / "repo"
@@ -71,13 +76,15 @@ def stage(tmp_path: Path, files: dict[str, str]) -> Path:
         path = repo / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-        git(repo, "add", "--", name)
+        git(repo, "add", "--", literal(name))
     return repo
 
 
-def gate(repo: Path, linter: Path) -> subprocess.CompletedProcess[str]:
+def gate(
+    repo: Path, linter: Path, extra_env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     """Run the gate in ``repo`` with the real linter first on PATH; stderr carries its output."""
-    env = {**_clean_git_env(), "PATH": f"{linter}:{os.environ['PATH']}"}
+    env = {**_clean_git_env(), "PATH": f"{linter}:{os.environ['PATH']}", **(extra_env or {})}
     return subprocess.run(
         ["bash", "scripts/git/check_markdown_lint.sh"], cwd=repo, env=env,
         capture_output=True, text=True, timeout=240, check=False,
@@ -174,7 +181,7 @@ def build(
     for name, text in (staged or {}).items():
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text(text, encoding="utf-8")
-        git(repo, "add", "--", name)
+        git(repo, "add", "--", literal(name))
     for name, target in (links or {}).items():
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).symlink_to(target)
@@ -317,14 +324,14 @@ def test_odd_names_in_ignored_and_eligible_dirs(tmp_path: Path, linter: Path) ->
 
 @pytest.fixture()
 def lying(tmp_path: Path, linter: Path) -> object:
-    """Factory for a linter that runs the real one, then rewrites its stdout with a sed script."""
-    def make(sed_script: str) -> Path:
+    """Factory for a linter that runs the real one, then rewrites its stdout with a line filter."""
+    def make(filter_command: str) -> Path:
         shim_dir = tmp_path / "lying"
         shim_dir.mkdir(exist_ok=True)
         real = (linter / "markdownlint-cli2").resolve()
         shim = shim_dir / "markdownlint-cli2"
         shim.write_text(
-            f'#!/bin/bash\n"{real}" "$@" | sed -e \'{sed_script}\'\nexit "${{PIPESTATUS[0]}}"\n',
+            f'#!/bin/bash\n"{real}" "$@" | {filter_command}\nexit "${{PIPESTATUS[0]}}"\n',
             encoding="utf-8",
         )
         shim.chmod(0o755)
@@ -333,20 +340,21 @@ def lying(tmp_path: Path, linter: Path) -> object:
 
 
 @pytest.mark.parametrize(
-    ("sed_script", "needle"),
+    ("filter_command", "needle"),
     [
-        ("/^Linting:/d", "count"),  # the count line is missing
-        ("s/^Linting: .*/Linting: many file(s)/", "count"),  # the count line is malformed
-        ("s/^Linting: .*/Linting: 99 file(s)/", "count"),  # more files than were staged
-        ("s/^\\(Linting: .*\\)$/\\1\\n\\1/", "count"),  # two count lines
+        ("sed -e '/^Linting:/d'", "count line is missing"),
+        ("sed -e 's/^Linting: .*/Linting: many file(s)/'", "count line is malformed"),
+        ("sed -e 's/^Linting: .*/Linting: 99 file(s)/'", "is inconsistent with"),
+        # A line-based duplicate (awk, not a sed '\\n' escape that BSD sed would not expand).
+        ("awk '{ print } /^Linting:/ { print }'", "count line is repeated"),
     ],
 )
 def test_missing_or_malformed_count_fails_closed(
-    tmp_path: Path, linter: Path, lying: object, sed_script: str, needle: str
+    tmp_path: Path, linter: Path, lying: object, filter_command: str, needle: str
 ) -> None:
     """A linter whose count line is absent, garbled, impossible or repeated is never trusted."""
     repo = build(tmp_path, None, {"a.md": "# A\n"})
-    result = gate(repo, lying(sed_script))  # type: ignore[operator]
+    result = gate(repo, lying(filter_command))  # type: ignore[operator]
     assert result.returncode != 0, result.stderr
     assert needle in result.stderr, result.stderr
 
@@ -575,3 +583,16 @@ def test_staged_output_formatters_are_refused_before_the_linter(tmp_path: Path, 
     assert result.returncode != 0
     assert "outputFormatters" in result.stderr, result.stderr
     assert "Linting:" not in result.stderr, result.stderr
+
+
+def test_inherited_git_environment_does_not_split_fixture_setup_from_the_gate(
+    tmp_path: Path, linter: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A caller's GIT_INDEX_FILE must neither receive the fixture's ``git add`` nor hide it from the gate."""
+    foreign = tmp_path / "caller-index"
+    monkeypatch.setenv("GIT_INDEX_FILE", str(foreign))
+    repo = build(tmp_path / "fixture", None, {"a.md": "# A\n"})
+    result = gate(repo, linter)
+    assert not foreign.exists(), "fixture setup wrote the caller's index"
+    assert result.returncode == 0, result.stderr
+    assert linted_count(result) == 1, result.stderr  # the gate saw the fixture's own index
