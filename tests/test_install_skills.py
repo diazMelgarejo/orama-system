@@ -516,3 +516,70 @@ def test_failed_archive_or_extractor_stops_before_any_change(world: World, tool:
     after = _snapshot(world)
     assert after["files"] == before["files"]  # destination content and every stamp untouched
     assert _installed(world, "oramasys-method/SKILL.md").read_text() == f"{METHOD} NEW\n"
+
+
+def _no_interval_awk(w: World) -> Dict[str, str]:
+    """An env whose `awk` treats `{N}` as literal text, like mawk 1.3.4 20200120, and logs each call."""
+    real = shutil.which("mawk") or shutil.which("awk")
+    assert real, "needs an awk"
+    log = w["tmp"] / "awk-calls.log"
+    body = (
+        'prog="$1"; shift\n'
+        f'echo called >> "{log}"\n'
+        "prog=\"$(printf '%s' \"$prog\" | sed 's/{\\([0-9][0-9,]*\\)}/\\\\{\\1\\\\}/g')\"\n"
+        f'exec "{real}" "$prog" "$@"\n'
+    )
+    return _stub_dir(w, "awk", body)
+
+
+def test_drift_matcher_does_not_rely_on_interval_expressions() -> None:
+    """The itemize matcher spells out its nine status classes instead of `{9}`."""
+    text = SCRIPT.read_text(encoding="utf-8")
+    block = text[text.index("has_changes() {"):text.index("# Write the \"<ref> <sha>\" stamp")]
+    code = "\n".join(line for line in block.splitlines() if not line.lstrip().startswith("#"))
+    assert "{9}" not in code
+
+
+def test_emulated_old_awk_still_reports_content_drift(world: World) -> None:
+    """With interval expressions disabled in awk, `--check` still exits 1 for changed content (`>f.st......`)."""
+    assert _run(world).returncode == 0
+    stub = _no_interval_awk(world)
+    _installed(world, "agent-methodology/SKILL.md").write_text("tampered\n")
+    before = _snapshot(world)
+    r = _run(world, "--check", env=stub)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert r.stdout.strip().splitlines() == ["DRIFT: agent-methodology"]
+    assert (world["tmp"] / "awk-calls.log").exists(), "the shim was not used, so this proves nothing"
+    assert _snapshot(world) == before
+
+
+def test_emulated_old_awk_still_reports_permission_only_drift(world: World) -> None:
+    """`.f...p.....`-style attribute-only drift is also seen without interval expressions."""
+    assert _run(world).returncode == 0
+    stub = _no_interval_awk(world)
+    _installed(world, "oramasys-method/SKILL.md").chmod(0o755)
+    r = _run(world, "--check", env=stub)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "DRIFT: oramasys-method" in r.stdout
+
+
+def test_emulated_old_awk_installs_upstream_updates_and_stamp_together(world: World) -> None:
+    """The failure mode reported: a missed drift wrote the new stamp without copying the new content."""
+    assert _run(world).returncode == 0
+    new_oid = _advance_origin(world, "NEWER")
+    stub = _no_interval_awk(world)
+    r = _run(world, env=stub)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "synced oramasys-method" in r.stdout and "unchanged oramasys-method" not in r.stdout
+    assert _installed(world, "oramasys-method/SKILL.md").read_text() == "NEWER\n"
+    assert new_oid in (_installed(world, "oramasys-method") / ".canonical-source").read_text()
+
+
+def test_emulated_old_awk_clean_install_is_clean(world: World) -> None:
+    """Negative control: nothing changed, so empty itemize output stays clean (exit 0, no DRIFT)."""
+    assert _run(world).returncode == 0
+    stub = _no_interval_awk(world)
+    r = _run(world, "--check", env=stub)
+    assert r.returncode == 0 and "DRIFT" not in r.stdout, r.stdout + r.stderr
+    again = _run(world, env=stub)
+    assert again.returncode == 0 and "unchanged oramasys-method" in again.stdout

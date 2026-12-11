@@ -395,7 +395,7 @@ def test_effective_errexit_at_the_edit(command: str, denied: bool, cwd: str) -> 
 
 @pytest.mark.parametrize(("command", "denied"), [
     ("sed -i '' 's/a/b/' f.py || exit 1; pytest -q", False),
-    ("sed -i '' 's/a/b/' f.py || return 1; pytest -q", False),
+    ("f() { sed -i '' 's/a/b/' f.py || return 1; pytest -q; }; f", False),
     ("sed -i '' 's/a/b/' f.py || { echo x; exit 1; }; pytest -q", False),
     ("sed -i '' 's/a/b/' f.py || exit 0; pytest -q", True),
     ("sed -i '' 's/a/b/' f.py || echo failed; pytest -q", True),
@@ -525,15 +525,15 @@ def test_observing_the_status_does_not_stop_the_test(command: str, cwd: str) -> 
 @pytest.mark.parametrize("command", [
     "sed -i f.py; if [ $? -ne 0 ]; then exit 1; fi; pytest -q",
     "sed -i f.py; if [ $? -ne 0 ]; then exit 0; fi; pytest -q",
-    "sed -i f.py; if [ $? -ne 0 ]; then return 0; fi; pytest -q",
+    "f() { sed -i f.py; if [ $? -ne 0 ]; then return 0; fi; pytest -q; }",
     "if ! sed -i f.py; then exit 0; fi; pytest -q",
     "sed -i f.py\nif [ $? -ne 0 ]; then\n  exit 1\nfi\npytest -q",
-    "sed -i f.py; if [[ $? -ne 0 ]]; then return 1; fi; pytest -q",
+    "f() { sed -i f.py; if [[ $? -ne 0 ]]; then return 1; fi; pytest -q; }",
     "sed -i f.py; [ $? -ne 0 ] && exit 1; pytest -q",
     "sed -i f.py; [ $? -eq 0 ] || exit 1; pytest -q",
     "sed -i f.py; test $? -eq 0 || exit 1; pytest -q",
     "if ! sed -i f.py; then exit 1; fi; pytest -q",
-    "if ! sed -i f.py; then return 2; fi\npytest -q",
+    "f() {\n  if ! sed -i f.py; then return 2; fi\n  pytest -q\n}",
 ])
 def test_demonstrated_failure_exit_on_the_status_branch_counts(command: str, cwd: str) -> None:
     """Positive control: any exit/return on the failing branch makes the test unreachable."""
@@ -576,3 +576,76 @@ def test_registry_text_says_size_checks_and_status_printing_are_not_proof() -> N
     rules = {r.id: r for r in sg.RULES}
     assert "test -s" in rules[UNPROVEN].hint and "! grep" in rules[UNPROVEN].hint
     assert "$?" in rules[UNCHAINED].hint
+
+
+TOP_LEVEL_RETURN = [
+    "git apply missing.patch; if [ $? -ne 0 ]; then return 0; fi; pytest -q",
+    "sed -i f.py; if [[ $? -ne 0 ]]; then return 1; fi; pytest -q",
+    "if ! sed -i f.py; then return 2; fi\npytest -q",
+    "sed -i '' 's/a/b/' f.py || return 1; pytest -q",
+    "sed -i '' 's/a/b/' f.py || { echo x; return 1; }; pytest -q",
+    # the edit is in a function but the test is not: `return` leaves only the function
+    "f() { sed -i '' 's/a/b/' f.py || return 1; }; f; pytest -q",
+    # unknown context (an unterminated brace) is not proof of a function body
+    "f() { sed -i '' 's/a/b/' f.py || return 1; pytest -q",
+]
+
+
+@pytest.mark.parametrize("command", TOP_LEVEL_RETURN)
+def test_top_level_return_does_not_terminate(command: str, cwd: str) -> None:
+    """Negative control: Bash reports an invalid `return` and keeps going, so the test still runs."""
+    assert UNCHAINED in _ids(command, cwd), command
+
+
+@pytest.mark.parametrize("command", [
+    "f() { sed -i '' 's/a/b/' f.py || return 1; pytest -q; }; f",
+    "function f { sed -i f.py || { echo x; return 1; }; pytest -q; }",
+    "f () {\n  sed -i f.py; if [ $? -ne 0 ]; then return 1; fi\n  pytest -q\n}",
+    "run_tests() { if ! sed -i f.py; then return 2; fi; pytest -q; }; run_tests",
+    "sed -i '' 's/a/b/' f.py || exit 1; pytest -q",  # `exit` is always valid
+])
+def test_return_in_the_same_function_terminates(command: str, cwd: str) -> None:
+    """Positive control: inside the function that holds both edit and test, `return` stops the test."""
+    assert UNCHAINED not in _ids(command, cwd), command
+
+
+def test_top_level_return_guard_is_not_a_proof_either(cwd: str) -> None:
+    """The unproven-edit warning also treats a top-level `return` guard as no guard at all."""
+    command = "set -e\n" + EDIT + "\nif ! grep -q new f.py; then return 1; fi\npytest -q"
+    assert UNPROVEN in _ids(command, cwd)
+    scoped = "f() {\nset -e\n" + EDIT + "\nif ! grep -q new f.py; then return 1; fi\npytest -q\n}"
+    assert UNPROVEN not in _ids(scoped, cwd)
+
+
+@pytest.mark.parametrize("command", [
+    "env -S python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+    "env -S 'python3 -' <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+    "env --split-string='python3 -' <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+    "env --split-string 'FOO=1 python3 -' <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+    "env -Spython3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+    "env -u UNUSED -S python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+])
+def test_env_split_string_supplies_the_interpreter(command: str, cwd: str) -> None:
+    """`env -S` carries the command: the interpreter inside it must be classified, not skipped."""
+    assert UNCHAINED in _ids(command, cwd), command
+
+
+@pytest.mark.parametrize("command", [
+    "env -S cat <<'EOF'\nPath('f.py').write_text('x')\nEOF\npytest -q",
+    "env -S 'FOO=1 cat' <<'EOF'\nPath('f.py').write_text('x')\nEOF\npytest -q",
+    "env --split-string=cat <<'EOF'\nPath('f.py').write_text('x')\nEOF\npytest -q",
+])
+def test_env_split_string_command_is_not_assumed_to_be_code(command: str, cwd: str) -> None:
+    """Negative control: `env -S cat` reads the body as data, so no write is inferred."""
+    assert UNCHAINED not in _ids(command, cwd), command
+
+
+@pytest.mark.parametrize(("stage", "program"), [
+    ("env -S python3 -", "python3"),
+    ("env -S 'python3 -'", "python3"),
+    ("env --split-string='nice -n 5 python3 -'", "python3"),
+    ("env -u UNUSED python3", "python3"),
+    ("env -S 'FOO=1 cat'", "cat"),
+])
+def test_first_command_expands_env_split_string(stage: str, program: str) -> None:
+    assert sg._first_command(stage) == program

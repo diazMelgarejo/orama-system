@@ -238,7 +238,9 @@ def _codex_review_stdin(command: str, _cwd: str) -> bool:
     return any(not re.search(r"<[ \t]*/dev/null", m.group(1)) for m in re.finditer(STMT + r"codex[ \t]+review\b" + args, command, re.M))
 
 
-EDIT_STMT = re.compile(STMT + r"(?:sed[ \t]+(?:-[A-Za-z]*[ \t]+)*(?:-i|--in-place)\b|perl[ \t]+-[A-Za-z]*i"
+# Edit and test statements may also open a `{ ...; }` group or function body.
+BRACE_STMT = r"(?:^|[;&|(\n{]|\bthen\b|\bdo\b|\belse\b)[ \t]*"
+EDIT_STMT = re.compile(BRACE_STMT + r"(?:sed[ \t]+(?:-[A-Za-z]*[ \t]+)*(?:-i|--in-place)\b|perl[ \t]+-[A-Za-z]*i"
                        r"|git[ \t]+apply\b|patch[ \t])", re.M)
 # A `cat`/`tee` command line that sends its stdin to a file (`>&2` and `/dev/null` are not files).
 HEREDOC_WRITER = re.compile(r"\b(?:cat|tee)\b[^\n]*(?:>(?!&|[ \t]*/dev/null)|\btee\b)|\btee[ \t]")
@@ -265,17 +267,26 @@ CODE_WRITE = re.compile(r"\.write_(?:text|bytes)\(|\bopen\([^)]*['\"][wax]\+?b?[
                         r"|\bopen\b[^;\n]*['\"]>>?['\"]")
 # Writes made by shell text in a heredoc body (only when the body is fed to a shell).
 SHELL_WRITE = re.compile(r"\bsed[ \t]+-i|^[^#\n]*[^<>&\d]>[ \t]*[\w./\"'$]", re.M)
-TEST_STMT = re.compile(STMT + r"(?P<cmd>(?:python3?[ \t]+-m[ \t]+)?pytest\b|(?:bash[ \t]+)?\S*_test\.sh\b"
+TEST_STMT = re.compile(BRACE_STMT + r"(?P<cmd>(?:python3?[ \t]+-m[ \t]+)?pytest\b|(?:bash[ \t]+)?\S*_test\.sh\b"
                        r"|python3?[ \t]+-m[ \t]+unittest\b|npm[ \t]+(?:run[ \t]+)?test\b|bash[ \t]+-n\b)", re.M)
 SET_STMT = re.compile(STMT + r"set(?P<args>[ \t][^;&|\n]*)", re.M)
 # `|| exit 1`, `|| return 1` and `|| { ...; exit 1; }` leave the shell when the command before them fails.
-FAILURE_EXIT = re.compile(r"\|\|[ \t]*(?:\{[^}]*\b(?:exit|return)\b(?![ \t]+0\b)[^}]*\}"
-                          r"|(?:exit|return)\b(?![ \t]+0\b)[^;&|\n]*)")
-SUCCESS_EXIT = re.compile(r"&&[ \t]*(?:exit|return)\b(?![ \t]+0\b)[^;&|\n]*")
+# `return` only counts inside a function (or sourced script): at the top level Bash reports an error and
+# carries on, so `*_EXIT[False]` accepts `exit` alone. Where the context is unknown, `return` is not trusted.
+def _exit_patterns(words: str) -> tuple[re.Pattern[str], re.Pattern[str]]:
+    failure = re.compile(r"\|\|[ \t]*(?:\{[^}]*\b(?:" + words + r")\b(?![ \t]+0\b)[^}]*\}"
+                         r"|(?:" + words + r")\b(?![ \t]+0\b)[^;&|\n]*)")
+    success = re.compile(r"&&[ \t]*(?:" + words + r")\b(?![ \t]+0\b)[^;&|\n]*")
+    return failure, success
+
+
+FAILURE_EXIT = {True: _exit_patterns("exit|return")[0], False: _exit_patterns("exit")[0]}
+SUCCESS_EXIT = {True: _exit_patterns("exit|return")[1], False: _exit_patterns("exit")[1]}
 # `if ! CMD; then exit N; fi` leaves the shell when CMD fails; so does an `if [ $? -ne 0 ]; then exit N; fi`
 # that directly follows the command it inspects. Any `exit`/`return` in the `then` branch terminates
-# (including `exit 0`); a `then` branch that only prints does neither.
-_THEN_EXIT = r"(?:;|\n)\s*then\s+(?:exit|return)\b[^;\n]*(?:;|\n)\s*fi\b"
+# (including `exit 0`); a `then` branch that only prints does neither. A `return` guard is rewritten to
+# RETURN_MARK, which only terminates where `return` is valid (see `_edit_test_pairs`).
+_THEN_EXIT = r"(?:;|\n)\s*then\s+(?P<kw>exit|return)\b[^;\n]*(?:;|\n)\s*fi\b"
 GUARD_NOT = re.compile(r"\bif[ \t]+![ \t]+(?P<cmd>[^;\n]+?)[ \t]*" + _THEN_EXIT)
 GUARD_STATUS = re.compile(r"[ \t]*(?:;|\n)[ \t]*if[ \t]+(?:\[\[?|test)[ \t]+\"?\$\?\"?[ \t]+(?:-ne|!=|-gt)[ \t]+\"?0\"?"
                           r"[ \t]*(?:\]\]?)?[ \t]*" + _THEN_EXIT)
@@ -285,7 +296,29 @@ SET_ELEMENT = re.compile(r"set(?P<args>[ \t].*)?$")
 TRIVIAL_PATTERNS = {"", ".", ".*", "^", "$", "^$", "^.*$", ".+", "\\w", "[[:space:]]", "*"}
 SUBSTITUTION = re.compile(r"s(?P<d>[^\w\s\\])(?P<old>.*?)(?P=d)(?P<new>.*?)(?P=d)[gIp0-9]*$")
 EXIT_MARK = "\x00EXIT\x00"  # cannot occur in typed text, so a command cannot spoof an exit
+RETURN_MARK = "\x00RETURN\x00"  # a guard's `return`: an exit inside a function, a no-op at the top level
+FUNCTION_OPEN = re.compile(r"(?:^|(?<=[;&|{(\n]))[ \t]*(?:function[ \t]+[\w:.-]+(?:[ \t]*\([ \t]*\))?|[\w:.-]+[ \t]*\([ \t]*\))"
+                           r"[ \t]*\n?[ \t]*\{", re.M)
 LIST_SEPARATORS = re.compile(r"(&&|\|\||;|\n|(?<![&>|])&(?![&>]))")
+
+
+def _env_split_string(words: list[str], i: int) -> tuple[int, list[str]] | None:
+    """For `env -S STR`, `-SSTR`, `--split-string STR` or `--split-string=STR` at words[i]: (words used, STR split)."""
+    opt = words[i]
+    if opt in ("-S", "--split-string"):
+        if i + 1 >= len(words):
+            return 1, []
+        used, value = 2, words[i + 1]
+    elif opt.startswith("--split-string="):
+        used, value = 1, opt.partition("=")[2]
+    elif opt.startswith("-S"):
+        used, value = 1, opt[2:]
+    else:
+        return None
+    try:
+        return used, shlex.split(value)
+    except ValueError:
+        return used, value.split()
 
 
 def _first_command(stage: str) -> str:
@@ -313,6 +346,12 @@ def _first_command(stage: str) -> str:
                 if not opt.startswith("-") or opt == "-":
                     break
                 name, _, attached = opt.partition("=")
+                split = _env_split_string(words, i) if wrapper == "env" else None
+                if split is not None:
+                    # The split string IS the command: splice its words in so that its interpreter is classified.
+                    consumed, inner = split
+                    words[i:i + consumed] = inner
+                    continue
                 i += 1
                 if not attached and name in WRAPPER_VALUE_OPTS.get(wrapper, ()):
                     if i < len(words):
@@ -413,13 +452,30 @@ def _normalize_guards(command: str) -> str:
         if piece is None or (i and out[i - 1] is None):
             rewritten.append(piece or "")
             continue
-        piece = GUARD_NOT.sub(lambda g: g.group("cmd") + " || " + EXIT_MARK, piece)
-        rewritten.append(GUARD_STATUS.sub(" || " + EXIT_MARK, piece))
+        mark = lambda g: EXIT_MARK if g.group("kw") == "exit" else RETURN_MARK  # noqa: E731
+        piece = GUARD_NOT.sub(lambda g: g.group("cmd") + " || " + mark(g), piece)
+        rewritten.append(GUARD_STATUS.sub(lambda g: " || " + mark(g), piece))
     return "".join(rewritten)
 
 
-def _edit_test_pairs(command: str) -> list[tuple[str, str, bool]]:
-    """Return (masked text, raw text, errexit effective at the edit) between each edit and the next test.
+def _function_spans(masked: str) -> list[tuple[int, int]]:
+    """(start, end) of each brace-bodied function definition in *masked*; an unterminated body is skipped."""
+    spans = []
+    for m in FUNCTION_OPEN.finditer(masked):
+        depth = 0
+        for i in range(m.end() - 1, len(masked)):
+            depth += (masked[i] == "{") - (masked[i] == "}")
+            if depth == 0:
+                spans.append((m.end() - 1, i))
+                break
+    return spans
+
+
+def _edit_test_pairs(command: str) -> list[tuple[str, str, bool, bool]]:
+    """Return (masked text, raw text, errexit effective at the edit, `return` valid) between each edit and the next test.
+
+    `return` is valid only when the edit and the test sit in the same function body; at the top level, or
+    where that cannot be shown, it does not stop the test.
 
     Edits: `sed -i`, `perl -i`, `git apply`, `patch`, and heredocs that write files (a writing
     `cat`/`tee` command line, or a body that writes). Quoted text is ignored in the masked text; the
@@ -430,11 +486,17 @@ def _edit_test_pairs(command: str) -> list[tuple[str, str, bool]]:
     masked = _mask_quotes(stripped)
     edits = [m.end() for m in EDIT_STMT.finditer(masked)] + _heredoc_edit_ends(command)
     tests = [m.start("cmd") for m in TEST_STMT.finditer(masked)]
+    functions = _function_spans(masked)
     pairs = []
     for e in sorted(edits):
         later = [t for t in tests if t >= e]
         if later:
-            pairs.append((masked[e:later[0]], stripped[e:later[0]], _errexit_before(masked, e)))
+            t = later[0]
+            return_ok = any(lo < e and t < hi for lo, hi in functions)
+            between, raw = masked[e:t], stripped[e:t]
+            neutral = EXIT_MARK if return_ok else "return"
+            pairs.append((between.replace(RETURN_MARK, neutral), raw.replace(RETURN_MARK, neutral),
+                          _errexit_before(masked, e), return_ok))
     return pairs
 
 
@@ -446,15 +508,15 @@ def _sub(masked: str, raw: str, pattern: re.Pattern[str], replace: Callable[[re.
     return masked, raw
 
 
-def _command_list(between: str, raw: str) -> list[tuple[str, str, str]]:
+def _command_list(between: str, raw: str, return_ok: bool = False) -> list[tuple[str, str, str]]:
     """Split the text from an edit to its test into [(separator before, command, raw command)].
 
     The first element is the rest of the edit command; a final empty-text element stands for the test.
     """
     pad = lambda m: (m.group(1) or "") + " " * (len(m.group(0)) - len(m.group(1) or ""))  # noqa: E731
     between, raw = _sub(between, raw, re.compile(r"(&&|\|\|)[ \t]*\\?\n|\\\n"), pad)
-    between, raw = _sub(between, raw, FAILURE_EXIT, lambda _m: f"|| {EXIT_MARK}")
-    between, raw = _sub(between, raw, SUCCESS_EXIT, lambda _m: f"&& {EXIT_MARK}")
+    between, raw = _sub(between, raw, FAILURE_EXIT[return_ok], lambda _m: f"|| {EXIT_MARK}")
+    between, raw = _sub(between, raw, SUCCESS_EXIT[return_ok], lambda _m: f"&& {EXIT_MARK}")
     elements, last, sep = [], 0, ""
     for m in LIST_SEPARATORS.finditer(between):
         elements.append((sep, between[last:m.start()].strip(), raw[last:m.start()].strip()))
@@ -507,7 +569,8 @@ def _edit_then_test_unchained(command: str, _cwd: str) -> bool:
 
     Printing or comparing `$?` is not handling: only a failure exit on the failing branch stops the test.
     """
-    return any(_test_reached(_command_list(between, raw), 0, errexit) for between, raw, errexit in _edit_test_pairs(command))
+    return any(_test_reached(_command_list(between, raw, return_ok), 0, errexit)
+               for between, raw, errexit, return_ok in _edit_test_pairs(command))
 
 
 def _grep_proves(tokens: list[str], negated: bool, old: str | None, new: str | None) -> bool:
@@ -585,8 +648,8 @@ def _edit_then_test_unproven(command: str, _cwd: str) -> bool:
     A proof counts only when it verifies content (see `_is_proof`) and its own failure keeps the
     test from running (not swallowed by `|| true`, and under the errexit state in force at that point).
     """
-    for between, raw, errexit in _edit_test_pairs(command):
-        elements = _command_list(between, raw)
+    for between, raw, errexit, return_ok in _edit_test_pairs(command):
+        elements = _command_list(between, raw, return_ok)
         if not any(_is_proof(element[2], elements[0][2]) and not _test_reached(elements, k, errexit)
                    for k, element in enumerate(elements)):
             return True
@@ -695,7 +758,10 @@ RULES: tuple[Rule, ...] = (
           "sed -i '' 's/a/b/' f.py || echo failed; pytest -q",
           "sed -i f.py; echo $?; pytest -q",
           "sed -i f.py; if [ $? -ne 0 ]; then echo failed; fi; pytest -q",
-          "cat <<'EOF' | python3 -\nopen('f.py', 'w').write('x')\nEOF\npytest -q"),
+          "cat <<'EOF' | python3 -\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+          "env -S python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+          "sed -i '' 's/a/b/' f.py || return 1; pytest -q",
+          "if ! sed -i f.py; then return 2; fi; pytest -q"),
          ("cat <<'EOF'\nPath('f.py').write_text('x')\nEOF\npytest -q",
           "sed -i f.py; if [ $? -ne 0 ]; then exit 1; fi; pytest -q",
           "sed -i f.py; if [ $? -ne 0 ]; then exit 0; fi; pytest -q",
@@ -708,7 +774,7 @@ RULES: tuple[Rule, ...] = (
           "set -e; sed -i '' 's/a/b/' f.py; pytest -q",
           "set -eu; set +e; set -e; sed -i '' 's/a/b/' f.py; pytest -q",
           "sed -i '' 's/a/b/' f.py || exit 1; pytest -q",
-          "sed -i '' 's/a/b/' f.py || return 1; pytest -q",
+          "f() { sed -i '' 's/a/b/' f.py || return 1; pytest -q; }",
           "sed -i '' 's/a/b/' f.py || { echo x; exit 1; }; pytest -q"), raw=True),
     Rule("edit-then-test-unproven", "warn",
          "the test may run against code the edit never reached: nothing checks that the edit landed",
