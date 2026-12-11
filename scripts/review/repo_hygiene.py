@@ -14,7 +14,7 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import NamedTuple
 
@@ -30,24 +30,38 @@ def repo_relative(path: Path, root: Path) -> str:
     return path.relative_to(root).as_posix()
 
 
-def openclaw_workspace_root(root: Path) -> Path:
-    """Return the workspace directory that holds the local-only literal registry.
-
-    Delegates to scripts/git/private_literal_gate.py, the single implementation.
-    """
-    return private_literal_gate.openclaw_workspace_root(root)
+def _collapsed(values: Iterable[str]) -> list[str]:
+    """Return ``values`` with inner whitespace removed, dropping any that become empty."""
+    return ["".join(value.split()) for value in values if "".join(value.split())]
 
 
 def private_literal_values(root: Path, key: str) -> list[str]:
     """Return the registry values stored under ``key`` in the local-only literal registry.
 
     Whitespace inside a value is collapsed (legacy behaviour kept for the identity audit).
+    A workspace setting that cannot be resolved yields ``[]``: that configuration error is
+    reported once, content-free, by ``private_literal_gate.registry_decision``, and this
+    lookup must never turn it into a traceback.
     """
-    return [
-        "".join(value.split())
-        for value in private_literal_gate.private_literal_values(key, root)
-        if "".join(value.split())
-    ]
+    try:
+        return _collapsed(private_literal_gate.private_literal_values(key, root))
+    except private_literal_gate.WorkspaceSettingError:
+        return []
+
+
+def registry_literal_values_fn(registry: private_literal_gate.Registry) -> Callable[[Path, str], list[str]]:
+    """Return an identity-audit lookup backed by one loaded ``Registry`` snapshot.
+
+    Same whitespace-collapsing behaviour as ``private_literal_values``, but it never re-reads
+    the registry and never raises, whatever state the snapshot is in (an invalid workspace
+    setting simply has no values).
+    """
+
+    def lookup(_root: Path, key: str) -> list[str]:
+        """Return the snapshot's values for ``key``."""
+        return _collapsed(registry.get(key))
+
+    return lookup
 
 
 # Identity policy: scripts/git/identity-policy.json via audit_engine.py
@@ -1174,13 +1188,15 @@ def is_cursor_environment(name: str, email: str) -> bool:
     return audit_engine.is_cursor_agent_context(name, email)
 
 
-def check_identity(root: Path) -> list[str]:
+def check_identity(root: Path, registry: private_literal_gate.Registry | None = None) -> list[str]:
     """
     Check the repository's configured git user identity and enforce approved Cursor-agent identities.
     
     Parameters:
         root (Path): Repository root where git configuration is read.
-    
+        registry (Registry | None): The run's single registry snapshot; when given, the audit
+            reads private identity literals from it instead of re-reading the registry.
+
     Returns:
         list[str]: A list of error messages describing identity problems; empty if the configured identity is acceptable or enforcement is not applicable.
     """
@@ -1202,7 +1218,9 @@ def check_identity(root: Path) -> list[str]:
             email,
             root=root,
             repo_name=root.name,
-            private_literal_values_fn=private_literal_values,
+            private_literal_values_fn=(
+                registry_literal_values_fn(registry) if registry is not None else private_literal_values
+            ),
             profile="configured",
         )
     except audit_engine.IdentityPolicyError as exc:
@@ -1817,13 +1835,13 @@ def main() -> int:
     except RuntimeError as exc:
         _emit_hygiene_errors([f"tracked-file enumeration failed: {exc}"], redactor)
         return 1
-    print(f"private-literal registry: {private_literal_gate.registry_status(root=root)}", file=sys.stderr)
+    print(f"private-literal registry: {private_literal_gate.registry_status(registry)}", file=sys.stderr)
 
     errors: list[str] = []
     registry_problem = private_literal_gate.require_usable_registry(registry, root=root)
     if registry_problem:
         errors.append(registry_problem)
-    errors.extend(check_identity(root))
+    errors.extend(check_identity(root, registry))
     errors.extend(scan_forbidden_identity(root, files, redactor=redactor))
     errors.extend(
         scan_private_verboten_literals(root, files, redactor=redactor, registry=registry)

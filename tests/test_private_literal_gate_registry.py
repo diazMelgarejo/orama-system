@@ -103,6 +103,50 @@ def test_cli_invalid_workspace_setting_is_content_free(tmp_path: Path, monkeypat
     assert gate.WORKSPACE_MESSAGE in proc.stderr
 
 
+def _assert_content_free(exc: BaseException) -> None:
+    """The error carries only the fixed message and no chained exception holding the setting."""
+    assert str(exc) == gate.WORKSPACE_MESSAGE
+    assert "zzsamplenouser" not in repr(exc.args)
+    assert exc.__cause__ is None and exc.__context__ is None
+
+
+def test_workspace_root_raises_content_free_setting_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bad OPENCLAW_ROOT raises ``WorkspaceSettingError`` with the fixed message and nothing chained."""
+    monkeypatch.setenv("OPENCLAW_ROOT", BAD_WORKSPACE)
+    assert issubclass(gate.WorkspaceSettingError, ValueError)
+    for call in (gate.openclaw_workspace_root, gate.registry_path):
+        with pytest.raises(gate.WorkspaceSettingError) as info:
+            call(tmp_path)
+        _assert_content_free(info.value)
+
+
+def test_private_literal_values_with_bad_workspace_is_content_free(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``private_literal_values`` yields nothing or a content-free error, never a raw RuntimeError."""
+    monkeypatch.setenv("OPENCLAW_ROOT", BAD_WORKSPACE)
+    try:
+        values = gate.private_literal_values("owner_name", tmp_path)
+    except gate.WorkspaceSettingError as exc:
+        _assert_content_free(exc)
+    else:
+        assert values == []
+
+
+@pytest.mark.parametrize("error", [RuntimeError("x /secret/zzsample"), OSError(5, "io", "/secret/zzsample"), ValueError("/secret/zzsample")], ids=lambda e: type(e).__name__)
+def test_probe_failures_are_wrapped_without_chaining(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    """Failures from ``expanduser`` or the registry probe are all one chain-free setting error."""
+    monkeypatch.setenv("OPENCLAW_ROOT", str(tmp_path / "ws"))
+
+    def boom(self: Path) -> Path:
+        """Raise the injected error from ``expanduser``."""
+        raise error
+
+    monkeypatch.setattr(Path, "expanduser", boom)
+    with pytest.raises(gate.WorkspaceSettingError) as info:
+        gate.openclaw_workspace_root(tmp_path)
+    _assert_content_free(info.value)
+    assert "zzsample" not in str(info.value)
+
+
 @pytest.mark.parametrize("mode", ["--status", "--staged", "--tracked"])
 def test_cli_valid_workspace_without_registry_stays_optional(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     """Control: the same CLI with a resolvable workspace and no registry still exits 0."""

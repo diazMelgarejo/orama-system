@@ -168,3 +168,15 @@ def test_an_explicit_registry_path_still_wins_over_everything(
     monkeypatch.setenv("OPENCLAW_ROOT", str(workspace))
 
     assert resolve(checkout) == ["FromExplicit"], label
+
+
+def test_a_bad_openclaw_root_never_leaks_a_raw_exception(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hygiene's lookup is empty (the registry decision reports it); the self-contained engine fails content-free."""
+    monkeypatch.setenv("OPENCLAW_ROOT", "~zzsamplenouser/w")
+    checkout = _outside_tree(tmp_path)
+    assert _repo_hygiene(checkout) == []
+    engine = _load("audit_engine_bad_root", GIT_DIR / "audit_engine.py")
+    with pytest.raises(engine.IdentityPolicyError) as info:
+        engine.private_literal_values(checkout, KEY)
+    assert "zzsamplenouser" not in str(info.value)
+    assert info.value.__cause__ is None and info.value.__context__ is None

@@ -402,3 +402,82 @@ def test_cli_status_failure_is_not_clean(
 
     assert result.returncode != 0
     assert "OK: repo hygiene" not in result.stdout
+
+
+# --- invalid OPENCLAW_ROOT and the single registry snapshot --------------------------------
+
+BAD_WORKSPACE = "~zzsamplenouser/w"  # a ``~user`` that cannot exist: expanduser() raises RuntimeError
+
+
+def _seeded_repo(tmp_path: Path) -> Path:
+    """A throwaway repo holding one tracked file and no ancestor OpenClaw workspace."""
+    repo = _repo(tmp_path)
+    _write(repo, "doc.md", "ok\n")
+    _git(repo, "add", "-A")
+    return repo
+
+
+def test_cli_invalid_workspace_reports_once_without_traceback(
+    git_env: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bad OPENCLAW_ROOT exits 1 with the decision message once; the identity audit adds no crash."""
+    monkeypatch.setenv("OPENCLAW_ROOT", BAD_WORKSPACE)
+    monkeypatch.setenv("CURSOR_AGENT", "1")  # forces the identity audit, which reads the registry
+    repo = _seeded_repo(tmp_path)
+
+    result = _run_cli(repo, dict(os.environ))
+
+    message = "private literal registry location cannot be resolved (invalid workspace setting)"
+    assert result.returncode == 1
+    assert (result.stdout + result.stderr).count(message) == 1
+    for stream in (result.stdout, result.stderr):
+        assert "Traceback" not in stream and "zzsamplenouser" not in stream
+
+
+def test_hygiene_drops_the_dead_workspace_wrapper(hygiene: ModuleType) -> None:
+    """``openclaw_workspace_root`` had no caller; the gate module is the single implementation."""
+    assert not hasattr(hygiene, "openclaw_workspace_root")
+
+
+def test_standalone_private_literal_values_swallows_workspace_setting_error(
+    hygiene: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The invalid-workspace decision is reported by ``registry_decision``; the lookup returns nothing."""
+    gate = hygiene.private_literal_gate
+
+    def failing(key: str, root: Path | None = None) -> list[str]:
+        """Stand in for a gate lookup that cannot locate the registry."""
+        raise gate.WorkspaceSettingError(gate.WORKSPACE_MESSAGE)
+
+    monkeypatch.setattr(gate, "private_literal_values", failing)
+    assert hygiene.private_literal_values(tmp_path, "owner_name") == []
+
+
+def test_main_loads_the_registry_once_and_the_identity_audit_uses_the_snapshot(
+    git_env: dict[str, str], hygiene: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """One ``load_registry`` per run; the identity callback reads that snapshot (whitespace collapsed)."""
+    gate = hygiene.private_literal_gate
+    _registry(tmp_path, monkeypatch, "owner_gmail = t@example.invalid\nowner_name=zz sample\n")
+    monkeypatch.setenv("CURSOR_AGENT", "1")
+    repo = _seeded_repo(tmp_path)
+    calls: list[object] = []
+    real = gate.load_registry
+
+    def counting(root: Path | None = None) -> object:
+        """Count and delegate."""
+        calls.append(root)
+        return real(root)
+
+    monkeypatch.setattr(gate, "load_registry", counting)
+    monkeypatch.setattr(sys, "argv", ["repo_hygiene.py", str(repo)])
+    hygiene.main()
+    captured = capsys.readouterr()
+
+    assert len(calls) == 1
+    assert "git identity mismatch" not in captured.out + captured.err
+    registry = real(repo)
+    fn = hygiene.registry_literal_values_fn(registry)
+    assert fn(repo, "owner_name") == ["zzsample"]
+    assert fn(repo, "absent_key") == []

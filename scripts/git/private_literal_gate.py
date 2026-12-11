@@ -112,6 +112,10 @@ STATE_EMPTY = "empty"
 STATE_INVALID_WORKSPACE = "invalid-workspace"
 
 
+class WorkspaceSettingError(ValueError):
+    """The OpenClaw workspace setting cannot be resolved; the message is fixed and path-free."""
+
+
 def openclaw_workspace_root(root: Path) -> Path:
     """Return the workspace directory that holds the local-only literal registry.
 
@@ -119,14 +123,24 @@ def openclaw_workspace_root(root: Path) -> Path:
     elsewhere has no such ancestor, so ``OPENCLAW_ROOT`` (the exported pointer to the
     workspace) is the fallback, used only when the walk finds nothing and only if the
     registry file is really there. An ancestor, when found, still wins.
+
+    Raises ``WorkspaceSettingError`` (message ``WORKSPACE_MESSAGE``, nothing chained) when
+    the setting cannot be expanded or probed, so no message or traceback holds the path.
     """
     for candidate in (root, *root.parents):
         if (candidate / "orama-system").is_dir():
             return candidate
     configured = os.getenv("OPENCLAW_ROOT")
     if configured:
-        workspace = Path(configured).expanduser()
-        if (workspace / VERBOTEN_LITERALS_FILE).is_file():
+        failed = False
+        try:
+            workspace = Path(configured).expanduser()
+            found = (workspace / VERBOTEN_LITERALS_FILE).is_file()
+        except (RuntimeError, OSError, ValueError):
+            failed = True
+        if failed:  # raised outside the handler so no __context__ carries the setting
+            raise WorkspaceSettingError(WORKSPACE_MESSAGE)
+        if found:
             return workspace
     return root
 
@@ -326,7 +340,7 @@ def load_registry(root: Path | None = None) -> Registry:
     """
     try:
         path = registry_path(root)
-    except (RuntimeError, OSError, ValueError):
+    except (RuntimeError, OSError, ValueError):  # WorkspaceSettingError is a ValueError
         return Registry(Path(), STATE_INVALID_WORKSPACE)
     try:
         data = _read_registry_bytes(path)
