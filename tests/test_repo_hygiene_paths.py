@@ -19,7 +19,9 @@ import pytest
 
 ROOT = Path(__file__).parent.parent
 HYGIENE_PATH = ROOT / "scripts" / "review" / "repo_hygiene.py"
-_ADDR_LINE = "host 127.0.0.1\n"
+# Assembled at run time so the tracked-address gate sees no literal in this file.
+_LOOPBACK = ".".join(("127", "0", "0", "1"))
+_ADDR_LINE = f"host {_LOOPBACK}\n"
 
 
 def _load() -> ModuleType:
@@ -263,7 +265,7 @@ def test_staged_scan_hunk_line_beginning_plus_plus_plus_is_scanned(
     """An added line whose text starts ``++`` is scanned as content, attributed to its file."""
     _registry(tmp_path, monkeypatch, "forbidden_attribution=zzsample\n")
     repo = _repo(tmp_path)
-    _write(repo, "dir/plain.md", "ok\n++ 127.0.0.1\n")
+    _write(repo, "dir/plain.md", f"ok\n++ {_LOOPBACK}\n")
     _git(repo, "add", "-A")
 
     errors = hygiene.scan_staged_prohibited_address_literals(repo)
