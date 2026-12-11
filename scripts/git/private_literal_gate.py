@@ -60,8 +60,9 @@ The gate is REQUIRED (fail closed) only on explicit opt-in (see
 ``git config --global openclaw.privateLiteralsRequired true``. When required, a
 missing, unreadable, empty, or incomplete registry exits 1. Hits always exit 1.
 ``registry_decision`` is the single decision (CLI and hygiene): a syntax error in a supplied
-registry, or an explicit ``OPENCLAW_VERBOTEN_LITERALS`` file that is unreadable, fails even
-when not required; an absent or empty optional registry still exits 0.
+registry, an explicit ``OPENCLAW_VERBOTEN_LITERALS`` file that is unreadable, or a workspace
+setting (``OPENCLAW_ROOT``) that cannot be resolved, fails even when not required; an absent or
+empty optional registry still exits 0.
 Output never contains a matched value: a pathname that matches the registry is withheld
 whole as ``<withheld-path-N>`` (``PathRedactor``), other paths have control characters escaped.
 
@@ -83,6 +84,7 @@ import sys
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 VERBOTEN_LITERALS_FILE = ".verboten-literals.local"
 REQUIRED_ENV = "OPENCLAW_PRIVATE_LITERALS_REQUIRED"
@@ -98,6 +100,7 @@ ALLOWLIST_FILE = ".github/AUTHORIZED_CONTRIBUTORS.md"
 INCOMPLETE_MESSAGE = "private literal registry missing or incomplete"
 SYNTAX_MESSAGE = "private literal registry has syntax errors"
 UNREADABLE_MESSAGE = "private literal registry is unreadable or invalidly encoded"
+WORKSPACE_MESSAGE = "private literal registry location cannot be resolved (invalid workspace setting)"
 ERR_UNTERMINATED = "unterminated quoted value"
 ERR_TRAILING = "unexpected text after closing quote"
 
@@ -105,6 +108,8 @@ STATE_CONFIGURED = "configured"
 STATE_MISSING = "missing"
 STATE_UNREADABLE = "unreadable"
 STATE_EMPTY = "empty"
+#: Registry discovery itself failed (e.g. ``OPENCLAW_ROOT`` names a nonexistent ``~user``).
+STATE_INVALID_WORKSPACE = "invalid-workspace"
 
 
 def openclaw_workspace_root(root: Path) -> Path:
@@ -168,7 +173,7 @@ class Registry:
         """Return the casefolded non-empty values of all the given keys."""
         return [v.casefold() for k in keys for v in self.get(k) if v]
 
-    def _cached(self, name: str, build):  # noqa: ANN001
+    def _cached(self, name: str, build: Callable[[], Any]) -> Any:
         """Return the value built for ``name``, calling ``build`` only the first time."""
         if name not in self._compiled:
             self._compiled[name] = build()
@@ -314,9 +319,15 @@ def load_registry(root: Path | None = None) -> Registry:
     """Load the registry; a missing or unreadable file yields an empty registry with that state.
 
     Only an absent file is ``STATE_MISSING``; every metadata or read failure, too-long name,
-    wrong type or invalid encoding is ``STATE_UNREADABLE``. Nothing here raises or prints the path.
+    wrong type or invalid encoding is ``STATE_UNREADABLE``. A failure while locating the registry
+    (``RuntimeError``/``OSError``/``ValueError`` from ``expanduser`` or path resolution) is
+    ``STATE_INVALID_WORKSPACE``: a configuration error, never reported as absent. Nothing here
+    raises or prints the path or the setting.
     """
-    path = registry_path(root)
+    try:
+        path = registry_path(root)
+    except (RuntimeError, OSError, ValueError):
+        return Registry(Path(), STATE_INVALID_WORKSPACE)
     try:
         data = _read_registry_bytes(path)
         text = None if data is None else data.decode("utf-8-sig")
@@ -369,6 +380,8 @@ def registry_decision(registry: Registry | None = None, *, required: bool, root:
     """Decide once whether the registry lets the gate run; return (ok, content-free message).
 
     * Syntax errors in any supplied registry fail, required or not (also under CI).
+    * A registry location that cannot be resolved (invalid workspace setting) fails, required
+      or not; it is a configuration error and is never reported as an absent registry.
     * An absent or empty registry passes when not required (message is the status label).
     * When required, an absent, empty, unreadable or incomplete registry fails.
     * An explicitly supplied registry (``OPENCLAW_VERBOTEN_LITERALS``) that is unreadable or
@@ -379,6 +392,8 @@ def registry_decision(registry: Registry | None = None, *, required: bool, root:
     reg = registry or load_registry(root)
     if reg.errors:
         return False, f"{SYNTAX_MESSAGE} ({'; '.join(reg.errors)})"
+    if reg.state == STATE_INVALID_WORKSPACE:
+        return False, WORKSPACE_MESSAGE
     if required:
         if reg.state != STATE_CONFIGURED or any(not reg.get(key) for key in REQUIRED_KEYS):
             return False, INCOMPLETE_MESSAGE
