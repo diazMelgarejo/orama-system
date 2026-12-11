@@ -235,7 +235,7 @@ make_fixture() {
   mkdir -p "$dir/scripts/git" "$dir/docs"
   local helper
   for helper in commit-clean.sh verify-staged-for-commit.sh banned_attribution_lib.sh \
-    private_literal_gate.py check_markdown_lint.sh "$@"; do
+    private_literal_gate.py check_markdown_lint.sh markdown_lint_snapshot.py markdown_lint_config.py "$@"; do
     install -m 0755 "$SCRIPT_DIR/$helper" "$dir/scripts/git/$helper"
   done
   printf '{"config":{"default":true}}\n' >"$dir/.markdownlint-cli2.jsonc"

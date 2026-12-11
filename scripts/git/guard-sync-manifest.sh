@@ -58,6 +58,7 @@ GUARD_SYNC_EXECUTABLES=(
   verify-pr-body-not-clobbered.sh
   scrub_dsstore.sh
   check_markdown_lint.sh
+  markdown_lint_snapshot.py
   private_literal_gate.py
   check_bash32_compat.py
 )
@@ -65,6 +66,7 @@ GUARD_SYNC_EXECUTABLES=(
 # Non-executable policy/data files (mode 0644 when synced).
 GUARD_SYNC_DATA_FILES=(
   audit_engine.py
+  markdown_lint_config.py
   commit_clean_test_lib.sh
   identity-policy.json
   identity-policy.schema.json

@@ -53,7 +53,8 @@ roundtrip() {
 install_helpers() {
   local d="$1" h
   mkdir -p "$d/scripts/git"
-  for h in commit-clean.sh verify-staged-for-commit.sh banned_attribution_lib.sh private_literal_gate.py check_markdown_lint.sh; do
+  for h in commit-clean.sh verify-staged-for-commit.sh banned_attribution_lib.sh private_literal_gate.py check_markdown_lint.sh \
+    markdown_lint_snapshot.py markdown_lint_config.py; do
     install -m 0755 "$SCRIPT_DIR/$h" "$d/scripts/git/$h"
   done
 }
