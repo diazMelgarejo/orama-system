@@ -35,9 +35,14 @@ def test_tab_delimited_inline_comment_is_stripped(tmp_path: Path, monkeypatch: p
     assert _engine_values(tmp_path, monkeypatch, body) == ["owner@example.invalid"]
 
 
-def test_embedded_hash_without_whitespace_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A ``#`` with no preceding whitespace is part of the value."""
-    assert _engine_values(tmp_path, monkeypatch, f"{KEY}=a#b\n") == ["a#b"]
+def test_unquoted_embedded_hash_is_never_stored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``a#b`` unquoted is a registry syntax error for the gate, so the engine stores nothing for it."""
+    assert _engine_values(tmp_path, monkeypatch, f"{KEY}=a#b\n{KEY}=ok\n") == ["ok"]
+
+
+def test_quoted_embedded_hash_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A quoted value keeps its ``#``."""
+    assert _engine_values(tmp_path, monkeypatch, f'{KEY}="a#b"\n') == ["a#b"]
 
 
 def test_quoted_value_keeps_hash_and_ignores_trailing_comment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -62,6 +67,8 @@ def test_empty_quoted_value_is_dropped(tmp_path: Path, monkeypatch: pytest.Monke
     [
         "owner@example.invalid # note",
         "a#b",
+        "a#b # note",
+        '"a#b"',
         '"a #b" # note',
         '"q\\"x\\\\y"',
         '"abc',

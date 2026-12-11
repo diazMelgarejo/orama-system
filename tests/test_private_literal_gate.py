@@ -125,8 +125,8 @@ def test_phone_matches_grouped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_value_containing_hash_loads_whole_and_comments_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keeps a value with an unspaced hash whole and skips full-line comments."""
-    _registry(tmp_path, monkeypatch, "# a comment\n  # indented comment\nverboten_word=zz#word\n")
+    """Keeps a quoted value with a hash whole and skips full-line comments."""
+    _registry(tmp_path, monkeypatch, '# a comment\n  # indented comment\nverboten_word="zz#word"\n')
     reg = gate.load_registry(tmp_path)
     assert reg.get("verboten_word") == ("zz#word",)
     assert reg.key_count == 1
@@ -238,10 +238,29 @@ def test_inline_comment_is_stripped_and_bare_token_still_matches(tmp_path: Path,
     assert gate.scan_text("a.md", f"use {WORD}\n", reg) == [1]
 
 
-def test_embedded_hash_without_whitespace_is_kept_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keeps a value whose hash has no whitespace before it whole."""
-    _registry(tmp_path, monkeypatch, "verboten_word=zz#tail\n")
-    assert gate.load_registry(tmp_path).get("verboten_word") == ("zz#tail",)
+def test_unquoted_embedded_hash_is_a_content_free_syntax_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``word#note`` is ambiguous (old comment or literal hash), so it is refused, never half-stored.
+
+    The old parser cut at any ``#`` and protected ``word``; reading it whole would silently stop
+    protecting ``word``. A syntax error fails the gate in every mode until the line is fixed.
+    """
+    _registry(tmp_path, monkeypatch, f"forbidden_attribution={STEM}\nverboten_word={WORD}#note\n")
+    reg = gate.load_registry(tmp_path)
+    assert reg.errors == (f"line 2: {gate.ERR_EMBEDDED_HASH}",)
+    assert reg.get("verboten_word") == ()
+    message = gate.registry_problem(reg)
+    assert message is not None and "line 2" in message
+    assert WORD not in message and STEM not in message
+    monkeypatch.setenv(gate.REQUIRED_ENV, "1")
+    assert gate.require_usable_registry(reg) == message
+
+
+def test_quoted_value_keeps_an_embedded_hash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The quoted form is the way to store a literal ``#``."""
+    _registry(tmp_path, monkeypatch, 'verboten_word="zz#tail"\n')
+    reg = gate.load_registry(tmp_path)
+    assert reg.errors == ()
+    assert reg.get("verboten_word") == ("zz#tail",)
 
 
 def test_quoted_value_keeps_space_hash_and_escapes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -269,7 +288,7 @@ def test_status_counts_inline_comments_without_values(tmp_path: Path, monkeypatc
     _registry(
         tmp_path,
         monkeypatch,
-        f"forbidden_attribution={STEM} # n1\nverboten_word={WORD} # n2\nprivate_phone=zz#1\n# full line\n",
+        f'forbidden_attribution={STEM} # n1\nverboten_word={WORD} # n2\nprivate_phone="zz#1"\n# full line\n',
     )
     status = gate.registry_status(root=tmp_path)
     assert status == "configured (3 keys, 2 inline comments)"

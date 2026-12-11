@@ -495,10 +495,10 @@ def _isolate_registry_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_engine_literal_value_containing_hash_loads_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Only whole-line comments are skipped; a ``#`` inside a value is never a truncation point."""
+    """Only whole-line comments are skipped; a quoted value keeps its ``#`` whole."""
     _isolate_registry_env(monkeypatch)
     registry = tmp_path / "registry.local"
-    registry.write_text("# whole-line comment\n  # indented comment\nowner_name=zz#tail\nowner_name=zzsample\n", encoding="utf-8")
+    registry.write_text('# whole-line comment\n  # indented comment\nowner_name="zz#tail"\nowner_name=zzsample\n', encoding="utf-8")
     monkeypatch.setenv("OPENCLAW_VERBOTEN_LITERALS", str(registry))
     assert audit_engine.private_literal_values(tmp_path, "owner_name") == ["zz#tail", "zzsample"]
 
