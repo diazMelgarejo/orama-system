@@ -137,7 +137,8 @@ def test_no_progress_with_a_failing_linter_is_refused_by_exit_code(tmp_path: Pat
 
 def test_progress_expected_but_missing_is_still_refused_with_its_own_message(tmp_path: Path, linter: Path) -> None:
     """Without noProgress a silent linter is a lying linter; the message says the count line is missing."""
-    result = gate(build(tmp_path / "r", None, {"a.md": "# A\n"}), silent_linter(tmp_path, "exit 0"))
+    loaded_then_silent = 'printf 1 >"$ORAMA_MDLINT_LOADED"; exit 0'  # the recorder loaded, no count line
+    result = gate(build(tmp_path / "r", None, {"a.md": "# A\n"}), silent_linter(tmp_path, loaded_then_silent))
     assert result.returncode != 0, result.stderr
     assert "count line is missing" in result.stderr, result.stderr
 
