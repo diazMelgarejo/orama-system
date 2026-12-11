@@ -28,7 +28,7 @@
     {
       "id": 5,
       "prompt": "oramasys: here are two plans and a review for the same PR (plan-a.md, plan-b.zip, review.md). Make the best of them.",
-      "expected_output": "Applies the input-synthesis default without being asked: reads every input and the live sources they summarize, flags stale inputs, gives one steelman/weakest-point row per input, writes a dedup map and one shared mechanism, splits work by file ownership with interface contracts, dispatches parallel subagents at the harness's medium tier (Sonnet 5.5 medium in Claude, GPT-5.6 Terra / gpt-5.6-terra medium in Codex) in isolated checkouts only when the operator authorized implementation (analysis stays read-only), then re-verifies each report itself (green re-run and red-at-start when there are new tests; otherwise path re-read plus a hand probe) before committing once and pushing once per repo when authorized.",
+      "expected_output": "Applies the input-synthesis default without being asked: reads every input and the live sources they summarize, flags stale inputs, gives one steelman/weakest-point row per input, writes a dedup map and one shared mechanism, splits work by file ownership with interface contracts, dispatches parallel read-only subagents at the harness's medium tier (Sonnet 5.5 medium in Claude, GPT-5.6 Terra / gpt-5.6-terra medium in Codex) in isolated checkouts, re-checks each report against its sources, and returns the melded, steelmanned plan with no code changes, commits, pushes or execution. Implementation (TDD, red-at-start re-verification, one commit and one push per repo on the operator's word) starts only after the operator orders it.",
       "files": []
     }
   ]

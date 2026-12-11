@@ -77,7 +77,9 @@ directive applies without being restated: review their durability and elegance, 
 its weakest, give its best intentions the best interpretation, and finish all of it in parallel
 subagents (Sonnet 5.5 medium in Claude, GPT-5.6 Terra medium / `gpt-5.6-terra` in
 ChatGPT/Codex, Gemini 4 Hydrogen medium in Antigravity), except small Type B work, which
-stays inline (Mode 1, no subagents). Protocol, model table and opt-outs:
+stays inline (Mode 1, no subagents). The default run is read-only: the subagents meld, steelman
+and improve the inputs into one plan, with no code changes, no implementation and no execution
+until the operator orders it. Protocol, model table and opt-outs:
 `references/input-synthesis-default.md`.
 
 ## Step 1 — Search FIRST (frugality, non-negotiable)

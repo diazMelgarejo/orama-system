@@ -9,14 +9,22 @@ their direct / inline path.
 
 ## The standing directive
 
-Unless the operator narrows it, treat every such request as:
+Unless the operator says otherwise, treat every such request as:
 
 > Review the durability and elegance of the following input files or texts (and reviews) for the
 > best solution. Improve it at its weakest, give the best possible interpretation of its best
-> intentions, and be creative in implementing them better. Use subagents to finish all of it in
-> parallel — except small Type B work, which stays inline (Mode 1, no subagents).
+> intentions, and be creative in how to implement them better. Use subagents to finish all of it
+> in parallel — except small Type B work, which stays inline (Mode 1, no subagents).
 
-"Just review", "no subagents", "inline" or "plan only" from the operator narrows it. Silence does not.
+**Parallel subagents are the default; implementation is not.** An analyze, compare, harmonize or
+synthesize request stays read-only. The subagents and the orchestrator only meld the inputs,
+steelman them and improve them into one plan. There are no code changes, no implementation, no
+commits or pushes, and no execution of the plan. Reading the inputs and their live sources is part
+of the job; nothing that changes code or state runs. Implementation starts only when the operator
+orders it in words ("fix", "implement", "apply").
+
+"Just review", "no subagents", "inline" or "plan only" from the operator narrows it further.
+Silence never widens it.
 
 ## Subagent model by harness
 
@@ -45,22 +53,26 @@ subagents only. Default to at most five in flight.
 4. **Decompose by file ownership.** Every file has exactly one work package. Where packages meet,
    write the interface contract (flag, function signature, file format) before any agent starts.
    Overlapping ownership is the main way parallel work fails.
-5. **Brief once, dispatch in parallel.** Write one common brief: workspace rules, red→green TDD,
-   edit-and-proof-before-test, privacy rules and the report format. Give each package its own
-   isolated checkout. Subagents never stage, commit or push. Dispatch implementation only when
-   the operator authorized code changes; an analysis/compare/harmonize request stays read-only
-   (verdict table, dedup map, package contracts — no edits, commits or pushes).
-6. **Verify every report yourself.** Re-run the agent's green command when the package added or
-   changed tests: copy those tests onto the starting code and confirm they fail there. When a
-   package has no new tests (documentation-only, config-only, or review-only), verify by
-   re-reading the edited paths against the acceptance notes and probing one behavior by hand
-   instead. An agent's claim is evidence to check, not a result.
-7. **Integrate as the single committer (authorized work only).** When step 5 authorized
-   implementation: commit one package at a time, sync canonical to consumers, then run the full
-   suites. Push once per repository, canonical first. Reply to reviews only after the push,
-   citing the real commit. Skip this step entirely for read-only analysis.
-8. **Crystallize.** Save the synthesized plan and a handoff beside earlier ones. Capture any
-   correction as a lesson. List operator-only decisions separately; never decide them.
+5. **Brief once, dispatch in parallel.** Write one common brief: workspace rules, privacy rules
+   and the report format. Give each package its own isolated checkout. By default every subagent
+   is read-only: it reads, steelmans and plans, and returns its part of the improved plan (verdict
+   rows, dedup entries, package contracts) in its report. It creates or edits no file, commits
+   nothing and executes nothing. Only
+   after the operator orders implementation does the brief add red→green TDD and
+   edit-and-proof-before-test. Even then, subagents never stage, commit or push.
+6. **Verify every report yourself.** On a read-only run, re-check each claim against the source
+   it cites. On an ordered implementation, re-run the agent's green command when the package added
+   or changed tests: copy those tests onto the starting code and confirm they fail there. When a
+   package has no new tests (documentation-only or config-only), re-read the edited paths against
+   the acceptance notes and probe one behavior by hand instead. An agent's claim is evidence to
+   check, not a result.
+7. **Integrate as the single committer (ordered implementation only).** Skip this step on a
+   read-only run. After the operator orders implementation: commit one package at a time, sync
+   canonical to consumers, then run the full suites. Push only on the operator's word, once per
+   repository, canonical first. Reply to reviews only after the push, citing the real commit.
+8. **Crystallize.** Save the synthesized plan and a handoff beside earlier ones; on a read-only
+   run, that plan is the deliverable. Capture any correction as a lesson. List operator-only
+   decisions separately; never decide them.
 
 ## Output shape
 
