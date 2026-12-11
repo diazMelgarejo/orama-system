@@ -20,28 +20,34 @@ INSTALL = ROOT / "bin/orama-system/scripts/install-shell-hooks.sh"
 
 
 def _install(home: Path, mode: str, *extra: str) -> subprocess.CompletedProcess[str]:
+    """Run the shell-hook installer in MODE against HOME and capture its output."""
     return subprocess.run(["bash", str(INSTALL), mode, "--claude-home", str(home), *extra], capture_output=True, text=True)
 
 
 def _gotchas_command(home: Path) -> str:
+    """Return the registered shell-gotchas hook command from HOME's settings."""
     return next(c for c in _commands(home) if "shell-gotchas.py" in c)
 
 
 def _settings(home: Path) -> dict:
+    """Load HOME's settings.json."""
     return json.loads((home / "settings.json").read_text(encoding="utf-8"))
 
 
 def _commands(home: Path) -> list[str]:
+    """List every PreToolUse hook command registered in HOME's settings."""
     return [h["command"] for g in _settings(home)["hooks"]["PreToolUse"] for h in g["hooks"]]
 
 
 def test_check_reports_drift_on_an_empty_home_and_changes_nothing(tmp_path: Path) -> None:
+    """--check on an empty home reports drift and creates nothing."""
     done = _install(tmp_path, "--check")
     assert done.returncode == 1 and "DRIFT" in done.stdout
     assert list(tmp_path.iterdir()) == []
 
 
 def test_apply_provisions_then_is_idempotent_and_check_passes(tmp_path: Path) -> None:
+    """--apply provisions both hooks, a second --apply changes nothing, and --check then passes."""
     first = _install(tmp_path, "--apply")
     assert first.returncode == 0 and "installed hooks/shell-gotchas.py" in first.stdout
     assert (tmp_path / "hooks/shell-gotchas.py").read_bytes() == GOTCHAS.read_bytes()
@@ -73,6 +79,7 @@ def test_apply_merges_without_clobbering_and_retires_the_legacy_hook(tmp_path: P
 
 
 def test_existing_registration_is_recognised_not_duplicated(tmp_path: Path) -> None:
+    """An existing registration of a hook is recognised, so --apply does not add a duplicate."""
     (tmp_path / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [
         {"matcher": "Write|Edit", "hooks": [{"type": "command", "command": 'python3 "$HOME/.claude/hooks/no-workstation-paths.py"'}]},
     ]}}), encoding="utf-8")
@@ -81,6 +88,7 @@ def test_existing_registration_is_recognised_not_duplicated(tmp_path: Path) -> N
 
 
 def test_drifted_hook_file_is_detected_and_repaired(tmp_path: Path) -> None:
+    """A tampered hook file is reported by --check and restored byte-for-byte by --apply."""
     _install(tmp_path, "--apply")
     (tmp_path / "hooks/shell-gotchas.py").write_text("# tampered\n", encoding="utf-8")
     assert _install(tmp_path, "--check").returncode == 1
@@ -89,6 +97,7 @@ def test_drifted_hook_file_is_detected_and_repaired(tmp_path: Path) -> None:
 
 
 def test_invalid_settings_json_is_left_untouched(tmp_path: Path) -> None:
+    """Invalid settings JSON makes --apply fail without touching the file or creating hooks."""
     (tmp_path / "settings.json").write_text("{ not json", encoding="utf-8")
     done = _install(tmp_path, "--apply")
     assert done.returncode != 0 and "not valid JSON" in done.stderr
@@ -125,6 +134,7 @@ def test_fresh_apply_registers_enforce_and_mode_is_preserved_until_changed(tmp_p
 
 
 def test_check_reports_drift_when_the_registered_mode_differs_from_the_requested_one(tmp_path: Path) -> None:
+    """--check reports drift when the registered mode differs from the requested --mode."""
     _install(tmp_path, "--apply", "--mode", "enforce")
     drift = _install(tmp_path, "--check", "--mode", "warn")
     assert drift.returncode == 1 and "DRIFT" in drift.stdout and "enforce mode, not --mode warn" in drift.stdout
@@ -154,6 +164,7 @@ def test_apply_writes_through_symlinks_and_keeps_the_links(tmp_path: Path) -> No
 
 
 def test_relative_custom_home_is_absolute_and_shell_quoted(tmp_path: Path) -> None:
+    """A relative custom home is registered as an absolute, shell-quoted path that runs from any directory."""
     home = tmp_path / "claude $literal ' space"
     relative = os.path.relpath(home, Path.cwd())
     done = _install(Path(relative), "--apply")
@@ -173,6 +184,7 @@ def test_relative_custom_home_is_absolute_and_shell_quoted(tmp_path: Path) -> No
     {"hooks": {"PreToolUse": [{"hooks": [{"command": None}]}]}},
 ])
 def test_invalid_settings_structure_is_rejected_before_writes(tmp_path: Path, settings: object) -> None:
+    """A malformed hooks.PreToolUse structure is rejected before any file is written."""
     path = tmp_path / "settings.json"
     original = json.dumps(settings)
     path.write_text(original, encoding="utf-8")
@@ -184,6 +196,7 @@ def test_invalid_settings_structure_is_rejected_before_writes(tmp_path: Path, se
 
 @pytest.mark.parametrize("warn", [True, False])
 def test_stale_registration_is_repaired_preserving_mode(tmp_path: Path, warn: bool) -> None:
+    """A stale hook path is repaired by --apply and the registered warn/enforce mode is preserved."""
     assert _install(tmp_path, "--apply").returncode == 0
     settings = _settings(tmp_path)
     entry = next(h for g in settings["hooks"]["PreToolUse"] for h in g["hooks"]
@@ -198,6 +211,7 @@ def test_stale_registration_is_repaired_preserving_mode(tmp_path: Path, warn: bo
 
 
 def test_check_does_not_run_drifted_hook(tmp_path: Path) -> None:
+    """--check compares a drifted hook file without executing it, and --apply restores it."""
     assert _install(tmp_path, "--apply").returncode == 0
     hook = tmp_path / "hooks/shell-gotchas.py"
     marker = tmp_path / "executed"

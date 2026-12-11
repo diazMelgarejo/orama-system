@@ -156,6 +156,7 @@ def build(
 def lying(tmp_path: Path, linter: Path) -> object:
     """Factory for a linter that runs the real one, then rewrites its stdout with a line filter."""
     def make(filter_command: str) -> Path:
+        """Write a lying linter shim that pipes the real linter through FILTER_COMMAND; return its directory."""
         shim_dir = tmp_path / "lying"
         shim_dir.mkdir(exist_ok=True)
         real = (linter / "markdownlint-cli2").resolve()

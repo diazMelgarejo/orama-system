@@ -165,6 +165,7 @@ def spy(tmp_path: Path, linter: Path) -> object:
     keep.mkdir()
 
     def run(repo: Path) -> tuple[subprocess.CompletedProcess[str], list[str], list[str]]:
+        """Run the gate in REPO through the spy shim; return the result, the linter argv and the recorded paths."""
         result = gate(repo, shim_dir, {"SPY_DIR": str(keep)})
         argv = (keep / "argv").read_bytes().decode("utf-8", "surrogateescape").split("\0")[:-1] \
             if (keep / "argv").exists() else []

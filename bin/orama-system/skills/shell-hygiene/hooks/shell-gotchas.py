@@ -274,6 +274,7 @@ SET_STMT = re.compile(STMT + r"set(?P<args>[ \t][^;&|\n]*)", re.M)
 # `return` only counts inside a function (or sourced script): at the top level Bash reports an error and
 # carries on, so `*_EXIT[False]` accepts `exit` alone. Where the context is unknown, `return` is not trusted.
 def _exit_patterns(words: str) -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """Build the (failure-exit, success-exit) patterns for an alternation of exit words."""
     failure = re.compile(r"\|\|[ \t]*(?:\{[^}]*\b(?:" + words + r")\b(?![ \t]+0\b)[^}]*\}"
                          r"|(?:" + words + r")\b(?![ \t]+0\b)[^;&|\n]*)")
     success = re.compile(r"&&[ \t]*(?:" + words + r")\b(?![ \t]+0\b)[^;&|\n]*")

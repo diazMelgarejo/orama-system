@@ -26,6 +26,7 @@ def test_script_pins_published_x86_64_musl_asset_and_digest() -> None:
 
 
 def _write_exec(path: Path, body: str) -> None:
+    """Write BODY to PATH and mark it executable for user, group and others."""
     path.write_text(body, encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
