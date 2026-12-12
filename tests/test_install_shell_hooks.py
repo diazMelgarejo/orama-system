@@ -285,6 +285,23 @@ def test_installed_hook_does_not_run_cached_dependency_bytecode(tmp_path: Path, 
     assert not marker.exists()
 
 
+@pytest.mark.parametrize("dependency", ["shell_gotchas_edits.py", "shell_gotchas_proof.py"])
+def test_installed_hook_does_not_run_unchecked_hash_bytecode(tmp_path: Path, dependency: str) -> None:
+    """An unchecked-hash .pyc is trusted by the default import system without reading the source."""
+    assert _install(tmp_path, "--apply").returncode == 0
+    marker = tmp_path / "cached-code-ran"
+    source = tmp_path / "hooks" / dependency
+    original = source.read_bytes()
+    source.write_bytes(f"from pathlib import Path\nPath({str(marker)!r}).touch()\n".encode())
+    py_compile.compile(str(source), doraise=True,
+                       invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+    source.write_bytes(original)
+    result = subprocess.run([sys.executable, str(tmp_path / "hooks" / GOTCHAS.name)],
+                            input="{}", capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert not marker.exists()
+
+
 def test_install_preserves_custom_hooks_that_mention_a_managed_filename(tmp_path: Path) -> None:
     """The installer owns only direct registrations of the bundled Python scripts."""
     custom = {"type": "command", "command": "echo shell-gotchas.py"}

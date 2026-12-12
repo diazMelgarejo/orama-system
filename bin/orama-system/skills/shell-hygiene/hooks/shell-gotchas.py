@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import glob
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -31,28 +33,44 @@ import shlex
 import sys
 import tempfile
 import time
+import types
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-def _load_sibling_source(name: str) -> dict:
-    """Load the sibling source directly; timestamp-valid bytecode may be stale."""
-    # Dependencies are installed beside the invoked entry point, including symlinks.
-    path = Path(__file__).absolute().parent / f"{name}.py"
-    namespace = {"__name__": name, "__file__": str(path)}
-    exec(compile(path.read_bytes(), str(path), "exec"), namespace)
-    return namespace
+class _SourceOnlyLoader(importlib.machinery.SourceFileLoader):
+    """A loader that always compiles the source file and never consults cached bytecode."""
+
+    def get_code(self, fullname: str) -> types.CodeType:
+        """Compile the current source bytes; a timestamp-valid .pyc may hold different code."""
+        path = self.get_filename(fullname)
+        return self.source_to_code(self.get_data(path), path)
 
 
-_edits = _load_sibling_source("shell_gotchas_edits")
-STMT = _edits["STMT"]
-_command_list = _edits["_command_list"]
-_edit_test_pairs = _edits["_edit_test_pairs"]
-_edit_then_test_unchained = _edits["_edit_then_test_unchained"]
-_mask_quotes = _edits["_mask_quotes"]
-_test_reached = _edits["_test_reached"]
-strip_heredocs = _edits["strip_heredocs"]
-_is_proof = _load_sibling_source("shell_gotchas_proof")["_is_proof"]
+def _load_sibling(name: str) -> types.ModuleType:
+    """Load a sibling module from the source file beside the invoked entry point.
+
+    Symlinks are not resolved: dependencies are installed beside the entry point that was run.
+    The module is not registered in ``sys.modules``, so a same-named module loaded earlier is never
+    used instead, and code in the siblings must not look itself up there (pickling, dataclasses).
+    """
+    path = str(Path(__file__).absolute().parent / f"{name}.py")
+    loader = _SourceOnlyLoader(name, path)
+    spec = importlib.util.spec_from_file_location(name, path, loader=loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+_edits = _load_sibling("shell_gotchas_edits")
+STMT = _edits.STMT
+_command_list = _edits._command_list
+_edit_test_pairs = _edits._edit_test_pairs
+_edit_then_test_unchained = _edits._edit_then_test_unchained
+_mask_quotes = _edits._mask_quotes
+_test_reached = _edits._test_reached
+strip_heredocs = _edits.strip_heredocs
+_is_proof = _load_sibling("shell_gotchas_proof")._is_proof
 
 BASH_COMMAND = re.compile(r"(?:^|[\s;&|(])(?:[^\s;&|()]*/)?bash[ \t]+(?:-[A-Za-z]*[ \t]+)*-c[ \t]+(?P<body>'[^']*'|\"(?:\\.|[^\"\\])*\")")
 ESCAPE = re.compile(r"#[ \t]*gotcha-ok[ \t]*:[ \t]*([\w,*-]+)")

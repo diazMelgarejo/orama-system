@@ -376,7 +376,7 @@ def test_env_split_string_command_is_not_assumed_to_be_code(command: str, cwd: s
 ])
 def test_command_argv_expands_env_split_string(stage: str, program: str) -> None:
     """The argv parser expands an env -S split string to find the real program."""
-    assert sg._edits["_command_argv"](stage)[0] == program
+    assert sg._edits._command_argv(stage)[0] == program
 
 
 @pytest.mark.parametrize(("interpreter", "edits"), [
