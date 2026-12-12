@@ -67,6 +67,7 @@ default_home = home.absolute() == Path.home() / ".claude"
 resolved_home = home.resolve()
 apply = mode == "apply"
 HOOKS = (("shell-gotchas.py", "Bash"), ("no-workstation-paths.py", "Write|Edit"))
+GOTCHAS_BUNDLE = ("shell_gotchas_edits.py", "shell_gotchas_proof.py", "shell-gotchas.py")
 LEGACY = (("zsh-reserved-vars.py", "Bash"),)  # superseded by the zsh-reserved-var rule
 issues, actions = [], []
 
@@ -115,8 +116,9 @@ for group in groups:
         invalid_settings()
 settings.setdefault("hooks", {}).setdefault("PreToolUse", groups)
 
-for name, _ in HOOKS:
-    wanted, dest = (src / name).read_bytes(), home / "hooks" / name
+canonical = {name: (src / name).read_bytes() for name in (*GOTCHAS_BUNDLE, "no-workstation-paths.py")}
+for name, wanted in canonical.items():
+    dest = home / "hooks" / name
     if not dest.is_file() or dest.read_bytes() != wanted:
         issues.append(f"hooks/{name} is missing or differs from the canonical copy")
         if apply:
@@ -191,8 +193,9 @@ if apply and (merged != original) and any(a.startswith(("registered", "retired")
     json.loads(settings_path.read_text(encoding="utf-8"))  # must still parse
 
 installed = home / "hooks" / "shell-gotchas.py"
-if installed.is_file() and installed.read_bytes() == (src / "shell-gotchas.py").read_bytes():
-    done = subprocess.run([sys.executable, str(installed), "--self-test"], capture_output=True, text=True)
+if all((installed.parent / name).is_file() and (installed.parent / name).read_bytes() == canonical[name]
+       for name in GOTCHAS_BUNDLE):
+    done = subprocess.run([sys.executable, "-B", str(installed), "--self-test"], capture_output=True, text=True)
     if done.returncode:
         issues.append("shell-gotchas.py --self-test failed: " + (done.stderr.strip().splitlines() or ["?"])[0])
 

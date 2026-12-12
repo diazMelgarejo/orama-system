@@ -58,6 +58,31 @@ def test_apply_provisions_then_is_idempotent_and_check_passes(tmp_path: Path) ->
     assert _install(tmp_path, "--check").returncode == 0
 
 
+@pytest.mark.parametrize("dependency", ["shell_gotchas_edits.py", "shell_gotchas_proof.py"])
+def test_installer_checks_dependencies_without_running_drift(tmp_path: Path, dependency: str) -> None:
+    """The installed hook runs in isolation and dependency drift is reported before execution."""
+    assert _install(tmp_path, "--apply").returncode == 0
+    installed = tmp_path / "hooks" / dependency
+    assert installed.read_bytes() == (HOOKS / dependency).read_bytes()
+    assert not any(dependency in command for command in _commands(tmp_path))
+    result = subprocess.run(
+        [sys.executable, "-IB", str(tmp_path / "hooks" / GOTCHAS.name), "--self-test"],
+        cwd=tmp_path, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    installed.unlink()
+    assert f"hooks/{dependency} is missing" in _install(tmp_path, "--check").stdout
+    marker = tmp_path / "executed"
+    installed.write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()\n", encoding="utf-8")
+    drift = _install(tmp_path, "--check")
+    assert drift.returncode == 1
+    assert f"hooks/{dependency} is missing or differs" in drift.stdout
+    assert not marker.exists()
+    assert not (installed.parent / "__pycache__").exists()
+    assert _install(tmp_path, "--apply").returncode == 0
+    assert installed.read_bytes() == (HOOKS / dependency).read_bytes()
+
+
 def test_apply_merges_without_clobbering_and_retires_the_legacy_hook(tmp_path: Path) -> None:
     """Other settings and other hooks survive; the superseded registration is removed; a backup exists."""
     (tmp_path / "settings.json").write_text(json.dumps({
