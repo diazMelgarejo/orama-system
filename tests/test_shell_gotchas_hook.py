@@ -728,3 +728,58 @@ def test_configured_shell_sets_top_level_return_semantics(
     assert (UNCHAINED in _ids(command, cwd)) is denied
     assert UNCHAINED in _ids("#!/bin/bash\n" + command, cwd)
     assert UNCHAINED not in _ids("#!/bin/zsh\n" + command, cwd)
+
+
+# CodeRabbit review 6310921688 on cdfc7ccd: four heredoc writes the literal masking or the
+# argument parser stopped seeing, and a grep proof that never looked at the replacement.
+@pytest.mark.parametrize(("body", "edits"), [
+    ("const x = `${require('fs').writeFileSync('f','x')}`;", True),
+    ("const x = `a ${fn({k: 1})} ${require('fs').writeFileSync('f','x')} b`;", True),
+    ("const x = `require('fs').writeFileSync('f','x')`;", False),
+    ("const x = `${'writeFileSync(1)'}`;", False),
+])
+def test_node_template_interpolation_is_code_and_template_text_is_not(body: str, edits: bool, cwd: str) -> None:
+    """Only the ${...} expressions inside a template literal run; the surrounding text is data."""
+    assert (UNCHAINED in _ids(f"node - <<'EOF'\n{body}\nEOF\npytest -q", cwd)) is edits, body
+
+
+@pytest.mark.parametrize(("interpreter", "edits"), [
+    ("node --require fs -", True),
+    ("node -r fs -", True),
+    ("node --require=fs -", True),
+    ("node --import ./loader.mjs -", True),
+    ("node --require fs script.js", False),
+    ("node -r fs script.js", False),
+])
+def test_node_option_operands_are_not_the_script(interpreter: str, edits: bool, cwd: str) -> None:
+    """`--require fs` consumes `fs`, so a following `-` still selects stdin as the program."""
+    command = f"{interpreter} <<'EOF'\nrequire('fs').writeFileSync('f','x');\nEOF\npytest -q"
+    assert (UNCHAINED in _ids(command, cwd)) is edits, interpreter
+
+
+@pytest.mark.parametrize(("header", "edits"), [
+    ("python3 <<'EOF' > /dev/null", True),
+    ("python3 <<'EOF' >/dev/null 2>&1", True),
+    ("python3 - <<'EOF' 2>err.log", True),
+    ("python3 <<'EOF' < /dev/null", True),
+    ("python3 script.py <<'EOF' > /dev/null", False),
+    ("python3 -c 'print(1)' <<'EOF' > /dev/null", False),
+])
+def test_shell_redirections_are_not_interpreter_arguments(header: str, edits: bool, cwd: str) -> None:
+    """A redirection on the heredoc line belongs to the shell; it does not name a script."""
+    command = f"{header}\nopen('f', 'w').write('x')\nEOF\npytest -q"
+    assert (UNCHAINED in _ids(command, cwd)) is edits, header
+
+
+@pytest.mark.parametrize(("body", "edits"), [
+    ("from pathlib import Path\nPath('f').open('w').write('x')", True),
+    ("from pathlib import Path\nPath('f').open(mode='a').write('x')", True),
+    ("from pathlib import Path\nwith Path('f').open('wb') as h:\n    h.write(b'x')", True),
+    ("import io\nio.open('f', 'w').write('x')", True),
+    ("from pathlib import Path\nPath('f').open().read()", False),
+    ("from pathlib import Path\nPath('f').open('r').read()", False),
+    ("import io\nio.open('w', 'r').read()", False),
+])
+def test_writable_attribute_open_calls_are_writes(body: str, edits: bool, cwd: str) -> None:
+    """`Path.open` takes the mode first; `io.open` and friends take it second, like built-in open."""
+    assert (UNCHAINED in _ids(f"python3 <<'EOF'\n{body}\nEOF\npytest -q", cwd)) is edits, body

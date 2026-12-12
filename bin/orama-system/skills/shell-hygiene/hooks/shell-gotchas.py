@@ -269,6 +269,18 @@ JS_NONCODE = re.compile(CODE_LITERAL + r"|//[^\n]*|/\*[\s\S]*?(?:\*/|$)")
 HASH_NONCODE = re.compile(CODE_LITERAL + r"|\#[^\n]*")
 FOREIGN_CALL = re.compile(r"\b(?:writeFileSync|appendFileSync|File\.write)\s*\(")
 FOREIGN_OPEN = re.compile(r"\b(?:File\.open|open)\s*\([^;\n)]*?,")
+JS_PROGRAMS = ("node", "nodejs", "bun", "deno")
+# Node options whose operand is the next word (`node --require fs -` still runs stdin).
+NODE_VALUE_OPTS = frozenset({
+    "-r", "--require", "--import", "--loader", "--experimental-loader", "--input-type", "-C",
+    "--conditions", "--env-file", "--title", "--redirect-warnings", "--openssl-config", "--icu-data-dir",
+})
+# A shell redirection word on the interpreter's line: `>`, `2>`, `&>`, `>>`, `<`, `2>&1`, `>/dev/null`.
+SHELL_REDIRECT = re.compile(r"(?:\d*|&)(?:>>|>\||>&|<&|>|<)(?P<target>.*)")
+# Python `open` reached through an attribute: `io.open(file, mode)` style modules take the mode
+# second, like built-in open; everything else (`Path.open(mode)`) takes it first.
+MODULE_OPENS = frozenset({"io", "codecs", "gzip", "bz2", "lzma", "tarfile", "builtins"})
+OPEN_MODE = re.compile(r"[rwaxbtU+]{1,4}(?::[\w|]*)?")
 
 # Writes made by shell text in a heredoc body (only when the body is fed to a shell).
 SHELL_WRITE = re.compile(r"\bsed[ \t]+-i|^[^#\n]*[^<>&\d]>[ \t]*[\w./\"'$]", re.M)
@@ -414,8 +426,23 @@ def _stdin_is_program(program: str, args: list[str]) -> bool:
                 index += 1  # the following word is an option value, not a script
         elif re.fullmatch(r"-[A-Za-z]*[ceEp].*", arg) or arg.startswith(("--eval", "--print", "--check")):
             return False
+        elif program in JS_PROGRAMS and arg in NODE_VALUE_OPTS:
+            index += 1  # `--require fs`: the operand is a module, not the script
         index += 1
     return True
+
+
+def _strip_redirections(args: list[str]) -> list[str]:
+    """Drop shell redirections (`> /dev/null`, `2>&1`, `<in`) that share the interpreter's line."""
+    kept, index = [], 0
+    while index < len(args):
+        redirect = SHELL_REDIRECT.fullmatch(args[index])
+        if redirect:
+            index += 1 if redirect.group("target") else 2
+            continue
+        kept.append(args[index])
+        index += 1
+    return kept
 
 
 def _heredoc_consumer(prefix: str, header: str) -> str:
@@ -425,7 +452,7 @@ def _heredoc_consumer(prefix: str, header: str) -> str:
         argv = _command_argv(stage)
         if not argv:
             continue
-        program, args = argv[0], argv[1:]
+        program, args = argv[0], _strip_redirections(argv[1:])
         if CODE_CONSUMER.fullmatch(program) or SHELL_CONSUMER.fullmatch(program):
             return program if _stdin_is_program(program, args) else ""
         if program not in ("cat", "tee"):
@@ -451,19 +478,60 @@ def _python_writes(body: str) -> bool:
                 ("shutil", "copyfile"), ("shutil", "copytree"), ("shutil", "move"),
             }:
                 return True
+            if func.attr == "open":
+                module = isinstance(func.value, ast.Name) and func.value.id in MODULE_OPENS
+                mode = _open_mode(call, 1 if module else 0)
+                if mode is not None and OPEN_MODE.fullmatch(mode) and any(c in mode for c in "wax+"):
+                    return True
         if isinstance(func, ast.Name) and func.id == "open":
-            mode = next((kw.value for kw in call.keywords if kw.arg == "mode"), None)
-            if mode is None and len(call.args) > 1:
-                mode = call.args[1]
-            if isinstance(mode, ast.Constant) and isinstance(mode.value, str) and any(c in mode.value for c in "wax+"):
+            mode = _open_mode(call, 1)
+            if mode is not None and any(c in mode for c in "wax+"):
                 return True
     return False
 
 
+def _open_mode(call: ast.Call, position: int) -> str | None:
+    """The constant `mode=` keyword, else the constant positional argument at *position*."""
+    mode = next((kw.value for kw in call.keywords if kw.arg == "mode"), None)
+    if mode is None and len(call.args) > position:
+        mode = call.args[position]
+    return mode.value if isinstance(mode, ast.Constant) and isinstance(mode.value, str) else None
+
+
+def _mask_js(text: str) -> str:
+    """Blank JS strings and comments, keeping template `${...}` expressions (themselves masked) in place."""
+    def keep_code(match: re.Match[str]) -> str:
+        literal = match.group()
+        return _template_code(literal) if literal.startswith("`") else " " * len(literal)
+    return JS_NONCODE.sub(keep_code, text)
+
+
+def _template_code(literal: str) -> str:
+    """A template literal with its text blanked and each `${...}` expression kept at its offset."""
+    out, index, end = [" "] * len(literal), 1, len(literal) - 1
+    while index < end:
+        if literal[index] == "\\":
+            index += 2
+            continue
+        if not literal.startswith("${", index):
+            index += 1
+            continue
+        depth, cursor = 1, index + 2
+        while cursor < end and depth:
+            depth += {"{": 1, "}": -1}.get(literal[cursor], 0)
+            cursor += 1
+        expr_end = cursor - 1 if depth == 0 else cursor
+        out[index + 2:expr_end] = _mask_js(literal[index + 2:expr_end])
+        index = cursor
+    return "".join(out)
+
+
 def _foreign_writes(program: str, body: str) -> bool:
     """Check foreign write-call syntax outside simple literals/comments, preserving literal mode offsets."""
-    mask = JS_NONCODE if program in ("node", "nodejs", "bun", "deno") else HASH_NONCODE
-    code = mask.sub(lambda m: " " * len(m.group()), body)
+    if program in JS_PROGRAMS:
+        code = _mask_js(body)
+    else:
+        code = HASH_NONCODE.sub(lambda m: " " * len(m.group()), body)
     if FOREIGN_CALL.search(code):
         return True
     return any(re.match(r"""\s*['"](?:[wax][+bt]*|>>?)['"]""", body[m.end():]) for m in FOREIGN_OPEN.finditer(code))
