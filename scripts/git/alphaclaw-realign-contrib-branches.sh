@@ -28,7 +28,8 @@ fi
 echo "OK: ${INTEGRATION_BRANCH} merge-base with origin/${UPSTREAM_BRANCH} is $(git log -1 --oneline "$mb_int")"
 
 IFS=',' read -r -a branches <<<"$CONTRIB_BRANCHES"
-for branch in "${branches[@]}"; do
+# ${a[@]+"${a[@]}"}: an empty array under set -u is "unbound" in macOS bash 3.2.
+for branch in ${branches[@]+"${branches[@]}"}; do
   branch="${branch#"${branch%%[![:space:]]*}"}"
   branch="${branch%"${branch##*[![:space:]]}"}"
   [[ -n "$branch" ]] || continue
@@ -47,12 +48,18 @@ for branch in "${branches[@]}"; do
 
   echo ">>> realign ${branch} onto ${INTEGRATION_BRANCH}"
 
-  mapfile -t commits < <(
+  # while-read, not mapfile: macOS /bin/bash is 3.2 (no mapfile).
+  commits=()
+  while IFS= read -r sha; do
+    if [[ -n "$sha" ]]; then commits+=("$sha"); fi
+  done < <(
     git log "${integration_sha}..${branch}" --reverse --format='%H' --no-merges -- \
       scripts/git .githooks .cursor AGENTS.md 2>/dev/null || true
   )
   if [[ "${#commits[@]}" -eq 0 ]]; then
-    mapfile -t commits < <(
+    while IFS= read -r sha; do
+      if [[ -n "$sha" ]]; then commits+=("$sha"); fi
+    done < <(
       git log "${integration_sha}..${branch}" --reverse --format='%H' --no-merges
     )
   fi
@@ -67,7 +74,7 @@ for branch in "${branches[@]}"; do
   git branch -f "${branch}" "$integration_sha"
   git checkout "$branch"
 
-  for sha in "${commits[@]}"; do
+  for sha in ${commits[@]+"${commits[@]}"}; do
     if git merge-base --is-ancestor "$sha" "$integration_sha" 2>/dev/null; then
       continue
     fi

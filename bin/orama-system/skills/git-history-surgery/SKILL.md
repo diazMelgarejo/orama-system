@@ -254,7 +254,7 @@ LM Studio host, run
   See [`references/platform-line-endings-turf.md`](references/platform-line-endings-turf.md).
 - **Bash 3.2 hook scripts:** macOS `/bin/bash` lacks `mapfile`. New or edited
   `scripts/git/*.sh` must use `while read` loops (see
-  [`references/bash-32-git-script-portability.md`](references/bash-32-git-script-portability.md)).
+  [`references/bash-32-git-script-portability.md`](references/bash-32-git-script-portability.md)); enforced by `check_bash32_compat.py` (CIDF LINT-010).
   Install hooks: `bash scripts/git/install-local-hooks.sh` (includes TDD `commit-msg` gate).
 - **Never run `filter-repo`, `filter-branch`, or post-rewrite force-push with default
   hooks.** Use `git -c core.hooksPath=/dev/null` or

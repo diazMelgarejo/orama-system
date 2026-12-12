@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import glob
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -31,11 +33,45 @@ import shlex
 import sys
 import tempfile
 import time
+import types
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
-STMT = r"(?:^|[;&|(\n]|\bthen\b|\bdo\b|\belse\b)[ \t]*"
-HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1[^\n]*\n.*?^[ \t]*\2[ \t]*$", re.S | re.M)
+class _SourceOnlyLoader(importlib.machinery.SourceFileLoader):
+    """A loader that always compiles the source file and never consults cached bytecode."""
+
+    def get_code(self, fullname: str) -> types.CodeType:
+        """Compile the current source bytes; a timestamp-valid .pyc may hold different code."""
+        path = self.get_filename(fullname)
+        return self.source_to_code(self.get_data(path), path)
+
+
+def _load_sibling(name: str) -> types.ModuleType:
+    """Load a sibling module from the source file beside the invoked entry point.
+
+    Symlinks are not resolved: dependencies are installed beside the entry point that was run.
+    The module is not registered in ``sys.modules``, so a same-named module loaded earlier is never
+    used instead, and code in the siblings must not look itself up there (pickling, dataclasses).
+    """
+    path = str(Path(__file__).absolute().parent / f"{name}.py")
+    loader = _SourceOnlyLoader(name, path)
+    spec = importlib.util.spec_from_file_location(name, path, loader=loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+_edits = _load_sibling("shell_gotchas_edits")
+STMT = _edits.STMT
+_command_list = _edits._command_list
+_edit_test_pairs = _edits._edit_test_pairs
+_edit_then_test_unchained = _edits._edit_then_test_unchained
+_mask_quotes = _edits._mask_quotes
+_test_reached = _edits._test_reached
+strip_heredocs = _edits.strip_heredocs
+_is_proof = _load_sibling("shell_gotchas_proof")._is_proof
+
 BASH_COMMAND = re.compile(r"(?:^|[\s;&|(])(?:[^\s;&|()]*/)?bash[ \t]+(?:-[A-Za-z]*[ \t]+)*-c[ \t]+(?P<body>'[^']*'|\"(?:\\.|[^\"\\])*\")")
 ESCAPE = re.compile(r"#[ \t]*gotcha-ok[ \t]*:[ \t]*([\w,*-]+)")
 CREATES_FILES = re.compile(r"\b(?:touch|mkdir|cp|mv|tar|unzip|gunzip|make|cmake|npm|pnpm|yarn|pip3?|python3?|node|cargo|go|curl|wget|git[ \t]+(?:checkout|pull|clone|restore|reset|stash|merge|rebase))\b|>")
@@ -57,6 +93,7 @@ class Rule:
     bad: tuple[str, ...]
     good: tuple[str, ...]
     zsh_only: bool = False  # skipped when the command's body runs under bash
+    raw: bool = False  # check sees the full command, heredoc bodies included
 
 
 def pat(pattern: str) -> Callable[[str, str], bool]:
@@ -65,30 +102,8 @@ def pat(pattern: str) -> Callable[[str, str], bool]:
     return lambda command, _cwd: bool(regex.search(command))
 
 
-def _mask_quotes(command: str, *, double: bool = True) -> str:
-    """Mask quoted text, retaining double-quoted expansions when requested."""
-    chars = list(command)
-    quote = None
-    i = 0
-    while i < len(command):
-        c = command[i]
-        if c == "\\" and quote != "'" and i + 1 < len(command):
-            chars[i:i + 2] = "  "
-            i += 2
-            continue
-        if quote is None and c in "'\"":
-            quote = c
-            chars[i] = " "
-        elif c == quote:
-            quote = None
-            chars[i] = " "
-        elif quote == "'" or (quote == '"' and double):
-            chars[i] = " "
-        i += 1
-    return "".join(chars)
-
-
 def _bash4_in_zsh(command: str, _cwd: str) -> bool:
+    """Bash-4 case conversion or `mapfile`/`readarray`, including inside `$(...)` bodies."""
     expansions = _mask_quotes(command, double=False)
     executable = _mask_quotes(command)
     return bool(re.search(r"\$\{[A-Za-z_]\w*(?:,,|\^\^|,|\^)\}", expansions)
@@ -236,6 +251,20 @@ def _codex_review_stdin(command: str, _cwd: str) -> bool:
     return any(not re.search(r"<[ \t]*/dev/null", m.group(1)) for m in re.finditer(STMT + r"codex[ \t]+review\b" + args, command, re.M))
 
 
+def _edit_then_test_unproven(command: str, _cwd: str) -> bool:
+    """A fail-fast edit is followed by a test with no usable check that the edit landed.
+
+    A proof counts only when it verifies content (see `_is_proof`) and its own failure keeps the
+    test from running (not swallowed by `|| true`, and under the errexit state in force at that point).
+    """
+    for between, raw, errexit, return_ok in _edit_test_pairs(command):
+        elements = _command_list(between, raw, return_ok)
+        if not any(_is_proof(element[2], elements[0][2]) and not _test_reached(elements, k, errexit)
+                   for k, element in enumerate(elements)):
+            return True
+    return False
+
+
 RULES: tuple[Rule, ...] = (
     Rule("zsh-set-unquoted", "deny", "`set -- $var` does not word-split in zsh",
          "use an array (`args=(a b); set -- \"${args[@]}\"`) or loop with `while IFS= read -r x`",
@@ -318,6 +347,63 @@ RULES: tuple[Rule, ...] = (
          "use `tr '[:upper:]' '[:lower:]'` and `while IFS= read -r line`",
          _bash4_in_zsh,
          ("x=${y,,}", "mapfile -t a < f"), ("x=$(echo \"$y\" | tr A-Z a-z)", "echo ok"), zsh_only=True),
+    Rule("edit-then-test-unchained", "deny",
+         "a test in the same command still runs when the edit before it failed (`;`, newline or `||`)",
+         "chain edit, proof and test with `&&`, e.g. `edit && grep -q '<expected new text>' <file> && pytest`; "
+         "`set -e` is weaker: it does not abort on failures in if-conditions or non-final commands of "
+         "`&&`/`||` lists (`set -e; git apply missing.patch || pytest -q` still runs pytest), "
+         "and `|| exit 1` (or `if ! ...; then exit 1; fi`) is needed for a handled failure; "
+         "printing `$?` does not stop anything",
+         _edit_then_test_unchained,
+         ("sed -i '' 's/a/b/' f.py; pytest -q",
+          "python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+          "env -u UNUSED python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+          "cat > f.py <<'EOF'\nx = 1\nEOF\npytest -q",
+          "tee f.py <<'EOF'\nx = 1\nEOF\npytest -q",
+          "set -e; set +e; sed -i '' 's/a/b/' f.py; pytest -q",
+          "set -e; set +o errexit; sed -i '' 's/a/b/' f.py; pytest -q",
+          "set -e; sed -i '' 's/a/b/' f.py && cmp -s f.py g.py || true; pytest -q",
+          "set -e; git apply missing.patch || pytest -q",
+          "sed -i '' 's/a/b/' f.py || echo failed; pytest -q",
+          "sed -i f.py; echo $?; pytest -q",
+          "sed -i f.py; if [ $? -ne 0 ]; then echo failed; fi; pytest -q",
+          "cat <<'EOF' | python3 -\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+          "env -S python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
+          "#!/bin/bash\nsed -i '' 's/a/b/' f.py || return 1; pytest -q",
+          "#!/bin/bash\nif ! sed -i f.py; then return 2; fi; pytest -q"),
+         ("cat <<'EOF'\nPath('f.py').write_text('x')\nEOF\npytest -q",
+          "sed -i f.py; if [ $? -ne 0 ]; then exit 1; fi; pytest -q",
+          "sed -i f.py; if [ $? -ne 0 ]; then exit 0; fi; pytest -q",
+          "if ! sed -i f.py; then exit 1; fi; pytest -q",
+          "sed -i '' 's/a/b/' f.py && grep -q b f.py && pytest -q",
+          "python3 - <<'EOF'\nprint(1)\nEOF\npytest -q",
+          "python3 - <<'EOF'\nprint(1 > 0)\nEOF\npytest -q",
+          "cat <<'EOF'\nx > y\nEOF\npytest -q",
+          "pytest -q; sed -i '' 's/a/b/' f.py",
+          "set -e; sed -i '' 's/a/b/' f.py; pytest -q",
+          "set -eu; set +e; set -e; sed -i '' 's/a/b/' f.py; pytest -q",
+          "sed -i '' 's/a/b/' f.py || exit 1; pytest -q",
+          "f() { sed -i '' 's/a/b/' f.py || return 1; pytest -q; }",
+          "sed -i '' 's/a/b/' f.py || { echo x; exit 1; }; pytest -q"), raw=True),
+    Rule("edit-then-test-unproven", "warn",
+         "the test may run against code the edit never reached: nothing checks that the edit landed",
+         "put a check that fails when the edit is absent between edit and test: "
+         "`grep -q '<expected new text>' <file>` or `cmp -s <file> <expected>` "
+         "(`! grep` is not proof: a missing file exits 2 and `!` hides it; file size such as "
+         "`test -s` proves nothing; `git diff --stat` succeeds when nothing changed; and "
+         "`|| true` discards the check)",
+         _edit_then_test_unproven,
+         ("sed -i '' 's/a/b/' f.py && pytest -q",
+          "sed -i '' 's/a/b/' f.py && git diff --stat -- f.py && pytest -q",
+          "set -e; sed -i '' 's/a/b/' f.py && cmp -s f.py g.py || true; pytest -q",
+          "sed -i '' 's/a/b/' f.py && test -s f.py && pytest -q",
+          "sed -i '' 's/a/b/' f.py && grep -q . f.py && pytest -q",
+          "sed -i '' 's/old/new/' f.py && grep -q old f.py && pytest -q",
+          "sed -i '' 's/old/new/' f.py && ! grep -q old f.py && pytest -q",
+          "sed -i '' 's/old/new/' f.py && grep -q -f patterns.txt f.py && pytest -q",
+          "set -e; sed -i f.py && true; set +e; grep -q b f.py; pytest -q"),
+         ("sed -i '' 's/a/b/' f.py && grep -q b f.py && pytest -q", "pytest -q",
+          "sed -i '' 's/a/b/' f.py && cmp -s f.py g.py && pytest -q"), raw=True),
     Rule("gnu-only-flags", "deny", "GNU-only flags that BSD tools on macOS reject (`date -d`, `stat -c`, `find -printf`, ...)",
          "use `date -v`, `stat -f`, `python3`, `base64 | tr -d '\\n'`, `sed '$d'`, `xargs -0`",
          pat(r"\bdate[ \t]+(?:-\w+[ \t]+)*-d\b|\bstat[ \t]+(?:-\w+[ \t]+)*-c\b|\bfind\b[^|;\n]*-printf\b|\bbase64[ \t]+(?:-\w+[ \t]+)*-w\d*(?=[ \t]|$)|\bhead[ \t]+-n[ \t]*-\d|\bxargs[ \t]+(?:-\w+[ \t]+)*-d\b"),
@@ -326,11 +412,6 @@ RULES: tuple[Rule, ...] = (
     Rule("bsd-date-nanoseconds", "warn", "BSD `date` has no `%N`; it prints a literal `N`", "use python3 `time.time_ns()`",
          pat(r"\bdate\b[^|;\n]*%N"), ("date +%s%N",), ("date +%s",)),
 )
-
-
-def strip_heredocs(command: str) -> str:
-    """Drop heredoc bodies: they are data for another program, not commands to lint."""
-    return HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], command)
 
 
 def _in_single_quotes(contexts: list[str | None], index: int) -> bool:
@@ -354,6 +435,7 @@ def evaluate(command: str, cwd: str) -> list[Rule]:
     outer_input = "".join(outer_chars)
 
     def mask_bash_body(match: re.Match[str]) -> str:
+        """Blank a `bash -c` body (it runs under bash), keeping caller-side expansions."""
         body = match.group("body")
         # Parameter expansions in double-quoted bash arguments run in the caller.
         if body.startswith('"') and not _in_single_quotes(contexts, match.start()):
@@ -370,7 +452,8 @@ def evaluate(command: str, cwd: str) -> list[Rule]:
     return [
         rule for rule in RULES
         if rule.id not in escaped
-        and any(rule.check(scope, cwd) for scope in (outer_scopes if rule.zsh_only else (stripped,)))
+        and any(rule.check(scope, cwd) for scope in (
+            (command,) if rule.raw else outer_scopes if rule.zsh_only else (stripped,)))
     ]
 
 

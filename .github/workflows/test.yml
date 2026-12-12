@@ -36,7 +36,7 @@ jobs:
       - uses: actions/setup-python@v6
         with: { python-version: "3.11" }
       - name: Install ripgrep
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
+        run: bash scripts/ci/install-ripgrep.sh
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip setuptools wheel

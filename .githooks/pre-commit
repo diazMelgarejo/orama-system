@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# orama-system pre-commit: runs every staged-content gate in order and stops at the first
+# failure. Each gate script names its canonical rule in its own header.
 set -euo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 
@@ -12,6 +14,16 @@ fi
 # Markdown gate: reject staged .md files that CI markdownlint would fail.
 if [ -x "$ROOT/scripts/git/check_markdown_lint.sh" ]; then
   bash "$ROOT/scripts/git/check_markdown_lint.sh" || exit 1
+fi
+
+# Bash 3.2 gate: lines this commit adds to shell scripts must run under macOS
+# /bin/bash (forward-only; canonical checker shared with commit-clean.sh and CI).
+if [ -f "$ROOT/scripts/git/check_bash32_compat.py" ]; then
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "ERROR: python3 required for the Bash 3.2 compatibility pre-commit gate" >&2
+    exit 1
+  fi
+  python3 "$ROOT/scripts/git/check_bash32_compat.py" --staged || exit 1
 fi
 
 # Fast-fail: private LAN IPs in tracked config (3080/5080 endpoints → env vars).
@@ -46,6 +58,17 @@ if [ -f "$ROOT/scripts/hooks/check_ossf1_skill_md.py" ]; then
     exit 1
   fi
   python3 "$ROOT/scripts/hooks/check_ossf1_skill_md.py" || exit 1
+fi
+
+# Private-literal gate: scans the full staged blobs; fails closed when the
+# operator opted in (global openclaw.privateLiteralsRequired) and the local
+# registry is missing or incomplete. Optional (no-op) on unprovisioned clones.
+if [ -f "$ROOT/scripts/git/private_literal_gate.py" ]; then
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "ERROR: python3 required for the private-literal pre-commit gate" >&2
+    exit 1
+  fi
+  python3 "$ROOT/scripts/git/private_literal_gate.py" --staged || exit 1
 fi
 
 # Canonical hygiene gate — the SAME check CI runs (scripts/review/repo_hygiene.py),

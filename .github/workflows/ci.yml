@@ -27,7 +27,7 @@ jobs:
           git config user.email "Lawrence@cyre.me"
 
       - name: Install ripgrep
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
+        run: bash scripts/ci/install-ripgrep.sh
 
       - name: Install mandatory repo hooks
         run: bash scripts/git/install-local-hooks.sh
@@ -48,6 +48,33 @@ jobs:
 
       - name: Guard-parity completeness (zero fragmentation, docs/v2/27)
         run: bash scripts/git/verify-guard-parity.sh
+
+      - name: Bash 3.2 compatibility (shell lines this PR adds)
+        # Forward-only: existing lines are never re-checked. The range diff needs the
+        # merge base, so a shallow checkout is deepened first.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --quiet --unshallow origin 2>/dev/null || true
+          git fetch --no-tags --quiet origin "$BASE_SHA"
+          python3 scripts/git/check_bash32_compat.py --range "$BASE_SHA" HEAD
+
+      - name: Provision verboten-literals for CI
+        # Only when the repo secret is provisioned (never on fork PRs). Written to an
+        # ephemeral runner-temp file; the value is never echoed. The emptiness check is
+        # in the shell because a step's own env is not visible to its `if:` expression.
+        env:
+          OPENCLAW_VERBOTEN_LITERALS_CONTENT: ${{ secrets.OPENCLAW_VERBOTEN_LITERALS_CONTENT }}
+        run: |
+          if [ -z "$OPENCLAW_VERBOTEN_LITERALS_CONTENT" ]; then
+            echo "private-literal registry secret not provisioned; skipping"
+            exit 0
+          fi
+          literals_path="$RUNNER_TEMP/.verboten-literals.local"
+          printf '%s\n' "$OPENCLAW_VERBOTEN_LITERALS_CONTENT" > "$literals_path"
+          chmod 600 "$literals_path"
+          echo "OPENCLAW_VERBOTEN_LITERALS=$literals_path" >> "$GITHUB_ENV"
 
       - name: Repo hygiene gate
         env:
@@ -115,7 +142,7 @@ jobs:
         run: test -f "$PERPETUATOOLSROOT/orchestrator/dispatch_guard.py"
 
       - name: Install ripgrep
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
+        run: bash scripts/ci/install-ripgrep.sh
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v6

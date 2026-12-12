@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Pre-commit gate: block committed private LAN IPs in config/registry JSON/YAML.
 
+Canonical rules: docs/v2/47-portable-memory-local-topology-invariant.md and
+docs/v2/50-mesh-security-migration-ladder.md (orama-system).
+
 Hardware affinity slugs (win-rtx3080, win-rtx5080) belong in tracked config.
 Endpoint URLs must use ${env:LM_STUDIO_*_ENDPOINTS} — autodetect locally, never commit.
 """
@@ -19,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 def load_repo_hygiene() -> ModuleType:
+    """Import scripts/review/repo_hygiene.py by path and return the loaded module."""
     spec = importlib.util.spec_from_file_location("repo_hygiene", HYGIENE_PATH)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
@@ -27,6 +31,7 @@ def load_repo_hygiene() -> ModuleType:
 
 
 def tracked_files(root: Path) -> list[str]:
+    """Return the ``git ls-files`` paths of ``root``; raise RuntimeError when git fails."""
     proc = subprocess.run(
         ["git", "-C", str(root), "ls-files"],
         check=False,
@@ -40,6 +45,7 @@ def tracked_files(root: Path) -> list[str]:
 
 
 def _configure_logging() -> None:
+    """Route log messages to stderr with a bare message format at INFO level."""
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(logging.Formatter("%(message)s"))
     root_logger = logging.getLogger()
@@ -49,6 +55,7 @@ def _configure_logging() -> None:
 
 
 def main() -> int:
+    """Scan tracked files for private LAN literals; return 1 with errors logged, else 0."""
     _configure_logging()
     repo_hygiene = load_repo_hygiene()
     errors = repo_hygiene.scan_tracked_private_network_literals(

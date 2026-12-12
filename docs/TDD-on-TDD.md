@@ -3,7 +3,8 @@
 > Reference capture for the `2026-06-26--dev-recalib-cursor-agent` branch landing.
 > Canonical gate: [`TDD.md`](TDD.md). Evidence: [`testing/2026-06-26-vite-frontend-tdd-gate.tdd.md`](testing/2026-06-26-vite-frontend-tdd-gate.tdd.md).
 
-**AFRP:** Type C | Practitioner | Mode 2 — implement `docs/TDD.md` gate on orama-system + Perpetua-Tools via oramasys-method Stage 4 (TDD).
+**AFRP:** Type C | Practitioner | Mode 2 — implement `docs/TDD.md` gate on orama-system +
+Perpetua-Tools via oramasys-method Stage 4 (TDD).
 
 ## orama-system
 
@@ -38,7 +39,8 @@
 
 ```bash
 cd orama-system/web && pnpm install && pnpm test
-cd orama-system && python3 -m pytest tests/test_repo_hygiene.py -q
+cd orama-system && python3 -m pytest tests/test_repo_hygiene_*.py -q
 ```
 
-All 17 Vitest tests and repo hygiene checks pass. `check_tdd_commit.sh` is wired via `install-local-hooks.sh`. Playwright E2E deferred until after the Vitest gate merges to `main`.
+All 17 Vitest tests and repo hygiene checks pass. `check_tdd_commit.sh` is wired via
+`install-local-hooks.sh`. Playwright E2E deferred until after the Vitest gate merges to `main`.

@@ -365,10 +365,23 @@ Rules:
 - Name a variable `path` (it is tied to `$PATH`), `status` or `argv`.
 - Rely on an unquoted here-doc delimiter, or backticks inside a double-quoted payload,
   to carry literal text.
+- Commit a bash-4 construct (`${v,,}`, `mapfile`, `declare -A`, `&>>`) to a shell script.
+  Hooks run under macOS `/bin/bash` 3.2. The `bash4-in-zsh` hook rule covers commands you
+  type; `scripts/git/check_bash32_compat.py` refuses added script lines at commit time
+  (CIDF LINT-010, card
+  [`bash-32-git-script-portability.md`](../git-history-surgery/references/bash-32-git-script-portability.md)).
 
 ## Related skills
 
 - [[fable5-git-rebase-safety]] — when a shell audit turns up branches/worktrees that look stale, divergent, or "N behind" — use its tree-twin doctrine and per-file triage (patch-id matching, structural-supersession checks) instead of trusting raw ahead/behind output.
+
+macOS and BSD tool differences beyond the hook’s coverage (the agent shell's ugrep `grep`, openrsync
+itemize codes, `sha256sum`, hardcoded tool paths, `/private/var`, bash 3.2, LibreSSL, `flock`) are in
+[`references/macos-bsd-quirks.md`](references/macos-bsd-quirks.md).
+
+The hook loads its sibling modules from source only, never from cached bytecode and never through
+a direct `exec` call; the design and its tests are in
+[`references/source-only-sibling-loading-reference-card.md`](references/source-only-sibling-loading-reference-card.md).
 
 ## Enforced by hooks (provision and re-create)
 
@@ -389,12 +402,23 @@ bash bin/orama-system/scripts/install-shell-hooks.sh --apply
 `~/.claude/settings.json` (a timestamped backup first, no other key or hook touched), retires the
 superseded `zsh-reserved-vars.py` registration, and runs the self-test.
 
-Rollout: a new install registers `shell-gotchas.py` in warn mode (`SHELL_GOTCHAS_MODE=warn`), so
-findings reach the model and the log but nothing is blocked while the rules are tuned. Review what
-fired with `python3 ~/.claude/hooks/shell-gotchas.py --report`, then promote with
-`install-shell-hooks.sh --apply --mode enforce`. Re-applying keeps the current mode unless `--mode`
-is given. Rules marked `warn` below are heuristics that guess at runtime state and never block.
-`bin/orama-system/scripts/first-run-install.sh` runs the same check and apply as one of its steps.
+Enforcement: a fresh install registers `shell-gotchas.py` in enforce mode, so `deny` rules block
+the command and `warn` rules only add context. `scripts/git/ensure_shell_hooks.sh`, run by
+`install-local-hooks.sh` on every clone setup of orama-system and of each repo that syncs its guard
+scripts, applies `--apply --mode enforce` idempotently (skipped in CI). `--mode warn` demotes a
+machine; review firings with `python3 ~/.claude/hooks/shell-gotchas.py --report`.
+
+A successful clone setup does not confirm enforcement. The hooks stay unenforced when no
+orama-system installer is reachable (`ensure_shell_hooks.sh` prints a hint and exits 0), when
+`OPENCLAW_SKIP_SHELL_HOOKS=1` is set, and in CI. Point `ORAMA_SYSTEM_PATH` at an orama-system checkout
+and rerun the clone setup, or run
+`bash bin/orama-system/scripts/install-shell-hooks.sh --apply --mode enforce` from an orama-system
+checkout, then confirm with `--check`.
+
+For an edit followed by a test, chain `edit && proof && test`. `set -e` alone is not equivalent: it
+does not abort on failures in `if` conditions or non-final commands of `&&`/`||` lists. The proof
+must fail when the edit is absent (`grep -q '<expected new text>' <file>`); `git diff --stat` succeeds
+when nothing changed.
 
 Controls, for the rare command that is correct as written:
 
@@ -428,6 +452,8 @@ Controls, for the rare command that is correct as written:
 | `codex-review-stdin` | deny | `codex review` blocks silently on stdin | end the command with `< /dev/null` |
 | `kill-by-pattern` | warn | `pkill -f` and `kill $(pgrep -f ...)` match the wrapper shell and this command itself | match with a bracket (`pgrep -f '[s]erver'`), use a pid file, or kill a known pid |
 | `bash4-in-zsh` | deny | `${var,,}`, `${var^^}`, `mapfile` and `readarray` are bash 4+; they fail in zsh and bash 3.2 | use `tr '[:upper:]' '[:lower:]'` and `while IFS= read -r line` |
+| `edit-then-test-unchained` | deny | a test in the same command still runs when the edit before it failed (`;`, newline or `\|\|`) | chain edit, proof and test with `&&`, e.g. `edit && grep -q '<expected new text>' <file> && pytest`; `set -e` is weaker: it does not abort on failures in if-conditions or non-final commands of `&&`/`\|\|` lists (`set -e; git apply missing.patch \|\| pytest -q` still runs pytest), and `\|\| exit 1` (or `if ! ...; then exit 1; fi`) is needed for a handled failure; printing `$?` does not stop anything |
+| `edit-then-test-unproven` | warn | the test may run against code the edit never reached: nothing checks that the edit landed | put a check that fails when the edit is absent between edit and test: `grep -q '<expected new text>' <file>` or `cmp -s <file> <expected>` (`! grep` is not proof: a missing file exits 2 and `!` hides it; file size such as `test -s` proves nothing; `git diff --stat` succeeds when nothing changed; and `\|\| true` discards the check) |
 | `gnu-only-flags` | deny | GNU-only flags that BSD tools on macOS reject (`date -d`, `stat -c`, `find -printf`, ...) | use `date -v`, `stat -f`, `python3`, `base64 \| tr -d '\n'`, `sed '$d'`, `xargs -0` |
 | `bsd-date-nanoseconds` | warn | BSD `date` has no `%N`; it prints a literal `N` | use python3 `time.time_ns()` |
 <!-- shell-gotchas:end -->

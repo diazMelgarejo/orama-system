@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -460,7 +461,6 @@ def test_check_configured_identity_passes_non_cursor(tmp_path, monkeypatch):
 
 def test_audit_attribution_wrapper_is_shell_valid():
     """Verify audit attribution wrapper is shell valid."""
-    import subprocess
     root = Path(__file__).resolve().parent.parent
     bash = os.environ.get("HERMES_GIT_BASH_PATH", "bash")
     subprocess.check_call([bash, "-n", str(root / "scripts/git/audit_attribution.sh")])
@@ -468,7 +468,6 @@ def test_audit_attribution_wrapper_is_shell_valid():
 
 def test_check_identity_wrapper_is_shell_valid():
     """Verify check identity wrapper is shell valid."""
-    import subprocess
     root = Path(__file__).resolve().parent.parent
     bash = os.environ.get("HERMES_GIT_BASH_PATH", "bash")
     subprocess.check_call([bash, "-n", str(root / "scripts/git/check_identity.sh")])
@@ -480,3 +479,92 @@ def test_case_and_whitespace_normalized():
         "  CYRE  ", "  LAWRENCE@CYRE.ME  ", root=Path("."), policy_path=REAL_POLICY
     )
     assert result.approved
+
+
+# --- private-literal registry lookup: invalid workspace setting, '#' in values ----------------
+
+BAD_WORKSPACE = "~zzsamplenouser/w"  # a ``~user`` that cannot exist: expanduser() raises RuntimeError
+WORKSPACE_ERROR = "private literal registry location cannot be resolved (invalid workspace setting)"
+
+
+def _isolate_registry_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start with neither registry pointer set."""
+    monkeypatch.delenv("OPENCLAW_VERBOTEN_LITERALS", raising=False)
+    monkeypatch.delenv("OPENCLAW_ROOT", raising=False)
+
+
+def test_engine_literal_value_containing_hash_loads_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only whole-line comments are skipped; a quoted value keeps its ``#`` whole."""
+    _isolate_registry_env(monkeypatch)
+    registry = tmp_path / "registry.local"
+    registry.write_text('# whole-line comment\n  # indented comment\nowner_name="zz#tail"\nowner_name=zzsample\n', encoding="utf-8")
+    monkeypatch.setenv("OPENCLAW_VERBOTEN_LITERALS", str(registry))
+    assert audit_engine.private_literal_values(tmp_path, "owner_name") == ["zz#tail", "zzsample"]
+
+
+def test_engine_invalid_workspace_raises_content_free_policy_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bad OPENCLAW_ROOT is an ``IdentityPolicyError`` with a fixed message and no chained path."""
+    _isolate_registry_env(monkeypatch)
+    monkeypatch.setenv("OPENCLAW_ROOT", BAD_WORKSPACE)
+    for call in (audit_engine.openclaw_workspace_root, lambda root: audit_engine.private_literal_values(root, "owner_name")):
+        with pytest.raises(audit_engine.IdentityPolicyError) as info:
+            call(tmp_path)
+        assert str(info.value) == WORKSPACE_ERROR
+        assert info.value.__cause__ is None and info.value.__context__ is None
+
+
+def _cursor_repo(tmp_path: Path) -> tuple[Path, dict[str, str]]:
+    """A throwaway repo (no ancestor workspace) and an env with an unapproved Cursor identity."""
+    repo = tmp_path / "repo"
+    (repo / "scripts" / "git").mkdir(parents=True)
+    env = {
+        **{k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "OPENCLAW_"))},
+        "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_0": "user.name",
+        "GIT_CONFIG_VALUE_0": "zzsample",
+        "GIT_CONFIG_KEY_1": "user.email",
+        "GIT_CONFIG_VALUE_1": "zzsample@example.invalid",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "CURSOR_AGENT": "1",
+        "OPENCLAW_ROOT": BAD_WORKSPACE,
+    }
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, env=env)
+    return repo, env
+
+
+def _assert_content_free_failure(proc: subprocess.CompletedProcess[str]) -> None:
+    """Non-zero exit, no traceback, no setting or path on either stream."""
+    assert proc.returncode not in (0, None)
+    for stream in (proc.stdout, proc.stderr):
+        assert "Traceback" not in stream and "zzsamplenouser" not in stream
+    assert WORKSPACE_ERROR in proc.stderr
+
+
+def test_engine_cli_invalid_workspace_is_content_free(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``audit_engine.py configured-identity`` under a bad OPENCLAW_ROOT exits non-zero, no traceback."""
+
+    caller_git_dir = tmp_path / "caller.git"
+    monkeypatch.setenv("GIT_DIR", str(caller_git_dir))
+    repo, env = _cursor_repo(tmp_path)
+    assert (repo / ".git").is_dir() and not caller_git_dir.exists()
+    engine = Path(audit_engine.__file__).resolve()
+    proc = subprocess.run(
+        [sys.executable, str(engine), "configured-identity", "--repo", str(repo), "--cursor-scoped"],
+        capture_output=True, text=True, env=env, check=False,
+    )
+    _assert_content_free_failure(proc)
+
+
+def test_check_identity_wrapper_invalid_workspace_is_content_free(tmp_path: Path) -> None:
+    """The real ``check_identity.sh``, run from a throwaway checkout, fails closed without a traceback."""
+    import shutil
+
+    repo, env = _cursor_repo(tmp_path)
+    git_dir = Path(audit_engine.__file__).resolve().parent
+    for name in ("check_identity.sh", "audit_engine.py", "identity-policy.json"):
+        shutil.copy2(git_dir / name, repo / "scripts" / "git" / name)
+    proc = subprocess.run(
+        ["bash", str(repo / "scripts" / "git" / "check_identity.sh")], capture_output=True, text=True, env=env, check=False
+    )
+    _assert_content_free_failure(proc)
