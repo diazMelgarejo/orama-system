@@ -22,6 +22,7 @@ Controls:
 
 from __future__ import annotations
 
+import ast
 import glob
 import hashlib
 import json
@@ -261,10 +262,14 @@ WRAPPER_VALUE_OPTS = {
     "timeout": frozenset({"-s", "-k", "--signal", "--kill-after"}),
     "time": frozenset({"-f", "-o", "--format", "--output"}),
 }
-# Writes made by code in a heredoc body (python, node, ruby, perl); a bare `>` there is a comparison.
-CODE_WRITE = re.compile(r"\.write_(?:text|bytes)\(|\bopen\([^)]*['\"][wax]\+?b?['\"]|\bos\.replace\("
-                        r"|\bshutil\.(?:copy|move)|\b(?:write|append)FileSync\(|\bFile\.(?:write|open)\("
-                        r"|\bopen\b[^;\n]*['\"]>>?['\"]")
+# Tokenize simple foreign-language literals and comments before looking at call sites.
+# Python has a standard parser; the other supported interpreters use lexical evidence only.
+CODE_LITERAL = r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`"""
+JS_NONCODE = re.compile(CODE_LITERAL + r"|//[^\n]*|/\*[\s\S]*?(?:\*/|$)")
+HASH_NONCODE = re.compile(CODE_LITERAL + r"|\#[^\n]*")
+FOREIGN_CALL = re.compile(r"\b(?:writeFileSync|appendFileSync|File\.write)\s*\(")
+FOREIGN_OPEN = re.compile(r"\b(?:File\.open|open)\s*\([^;\n)]*?,")
+
 # Writes made by shell text in a heredoc body (only when the body is fed to a shell).
 SHELL_WRITE = re.compile(r"\bsed[ \t]+-i|^[^#\n]*[^<>&\d]>[ \t]*[\w./\"'$]", re.M)
 TEST_STMT = re.compile(BRACE_STMT + r"(?P<cmd>(?:python3?[ \t]+-m[ \t]+)?pytest\b|(?:bash[ \t]+)?\S*_test\.sh\b"
@@ -322,7 +327,7 @@ def _env_split_string(words: list[str], i: int) -> tuple[int, list[str]] | None:
         return used, value.split()
 
 
-def _first_command(stage: str) -> str:
+def _command_argv(stage: str) -> list[str]:
     """The program a pipeline stage runs: leading assignments and wrappers skipped, path and version kept."""
     try:
         words = shlex.split(stage)
@@ -362,26 +367,106 @@ def _first_command(stage: str) -> str:
         if word.startswith("-"):
             i += 1
             continue
-        return os.path.basename(word)
-    return ""
+        return [os.path.basename(word), *words[i + 1:]]
+    return []
+
+
+def _stdin_is_program(program: str, args: list[str]) -> bool:
+    """Recognize interpreter invocations that select stdin as the program, including explicit '-'."""
+    if SHELL_CONSUMER.fullmatch(program):
+        stdin_selected = False
+        index = 0
+        while index < len(args):
+            arg = args[index]
+            if arg == "--":
+                return stdin_selected or index + 1 == len(args)
+            if arg == "-":
+                return True
+            if not arg.startswith(("-", "+")) or len(arg) == 1:
+                return stdin_selected
+            if arg.startswith("--"):
+                index += 1
+                continue
+            options = arg[1:]
+            if "c" in options:
+                return False
+            if "s" in options and arg.startswith("-"):
+                stdin_selected = True
+            # Shell -o/+o and Bash -O/+O take an option name when present.
+            if options in ("o", "O") and index + 1 < len(args):
+                index += 1
+            index += 1
+        return True
+    python = program.startswith(("python", "pypy"))
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            return args[index + 1:index + 2] in ([], ["-"])
+        if arg == "-":
+            return True
+        if not arg.startswith("-"):
+            return False  # script, module subcommand, or other positional operand
+        if python:
+            if re.fullmatch(r"-[bBdEiIOPqRsSuvx]*(?:[cm].*|[hV])", arg) or arg.startswith("--"):
+                return False
+            if arg in ("-W", "-X"):
+                index += 1  # the following word is an option value, not a script
+        elif re.fullmatch(r"-[A-Za-z]*[ceEp].*", arg) or arg.startswith(("--eval", "--print", "--check")):
+            return False
+        index += 1
+    return True
 
 
 def _heredoc_consumer(prefix: str, header: str) -> str:
-    """Classify a heredoc body as "code", "shell" or "data" by the command that consumes it.
-
-    `cat <<EOF` and `grep <<EOF` read data, whatever the body mentions; the exception is a `cat`
-    whose output is piped straight into an interpreter, which then runs the body.
-    """
-    stages = [prefix.split("|")[-1]] + SINGLE_PIPE.split(HEREDOC_OPERATOR.sub("", header, count=1))[1:]
+    """Return the stdin interpreter, following direct cat/tee pipelines, or empty for data."""
+    stages = SINGLE_PIPE.split(prefix.rsplit("|", 1)[-1] + HEREDOC_OPERATOR.sub(" ", header, count=1))
     for stage in stages:
-        program = _first_command(stage)
-        if CODE_CONSUMER.fullmatch(program):
-            return "code"
-        if SHELL_CONSUMER.fullmatch(program):
-            return "shell"
-        if program not in ("cat", "tee", ""):
-            break  # another program reads it as data and nothing downstream runs it as code
-    return "data"
+        argv = _command_argv(stage)
+        if not argv:
+            continue
+        program, args = argv[0], argv[1:]
+        if CODE_CONSUMER.fullmatch(program) or SHELL_CONSUMER.fullmatch(program):
+            return program if _stdin_is_program(program, args) else ""
+        if program not in ("cat", "tee"):
+            break
+    return ""
+
+
+def _python_writes(body: str) -> bool:
+    """Recognize Python write calls and writable open modes on the parsed program."""
+    try:
+        tree = ast.parse(body)
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call):
+            continue
+        func = call.func
+        if isinstance(func, ast.Attribute):
+            if func.attr in {"write_text", "write_bytes"}:
+                return True
+            if isinstance(func.value, ast.Name) and (func.value.id, func.attr) in {
+                ("os", "replace"), ("shutil", "copy"), ("shutil", "copy2"),
+                ("shutil", "copyfile"), ("shutil", "copytree"), ("shutil", "move"),
+            }:
+                return True
+        if isinstance(func, ast.Name) and func.id == "open":
+            mode = next((kw.value for kw in call.keywords if kw.arg == "mode"), None)
+            if mode is None and len(call.args) > 1:
+                mode = call.args[1]
+            if isinstance(mode, ast.Constant) and isinstance(mode.value, str) and any(c in mode.value for c in "wax+"):
+                return True
+    return False
+
+
+def _foreign_writes(program: str, body: str) -> bool:
+    """Check foreign write-call syntax outside simple literals/comments, preserving literal mode offsets."""
+    mask = JS_NONCODE if program in ("node", "nodejs", "bun", "deno") else HASH_NONCODE
+    code = mask.sub(lambda m: " " * len(m.group()), body)
+    if FOREIGN_CALL.search(code):
+        return True
+    return any(re.match(r"""\s*['"](?:[wax][+bt]*|>>?)['"]""", body[m.end():]) for m in FOREIGN_OPEN.finditer(code))
 
 
 def _heredoc_writes(prefix: str, header: str, body: str) -> bool:
@@ -393,8 +478,12 @@ def _heredoc_writes(prefix: str, header: str, body: str) -> bool:
     """
     if HEREDOC_WRITER.search(prefix + header):
         return True
-    kind = _heredoc_consumer(prefix, header)
-    return bool((kind == "code" and CODE_WRITE.search(body)) or (kind == "shell" and SHELL_WRITE.search(body)))
+    program = _heredoc_consumer(prefix, header)
+    if program.startswith(("python", "pypy")):
+        return _python_writes(body)
+    if SHELL_CONSUMER.fullmatch(program):
+        return bool(SHELL_WRITE.search(body))
+    return bool(program and _foreign_writes(program, body))
 
 
 def _heredoc_edit_ends(command: str) -> list[int]:
@@ -402,7 +491,9 @@ def _heredoc_edit_ends(command: str) -> list[int]:
     ends, removed = [], 0
     for m in HEREDOC.finditer(command):
         header = m.group(0).partition("\n")[0]
-        body = m.group(0)[len(header):]
+        body = m.group(0)[len(header) + 1:].rsplit("\n", 1)[0]
+        if header.startswith("<<-"):
+            body = "\n".join(line.lstrip("\t") for line in body.split("\n"))
         line_start = command.rfind("\n", 0, m.start()) + 1
         prefix = re.split(r";|&&|\|\|", command[line_start:m.start()])[-1]
         operator = HEREDOC_OPERATOR.match(header)
@@ -475,13 +566,17 @@ def _function_spans(masked: str) -> list[tuple[int, int]]:
 def _edit_test_pairs(command: str) -> list[tuple[str, str, bool, bool]]:
     """Return (masked text, raw text, errexit effective at the edit, `return` valid) between each edit and the next test.
 
-    `return` is valid only when the edit and the test sit in the same function body; at the top level, or
-    where that cannot be shown, it does not stop the test.
+    A return protects the next test in the same innermost function or at the top level of zsh.
 
     Edits: `sed -i`, `perl -i`, `git apply`, `patch`, and heredocs that write files (a writing
     `cat`/`tee` command line, or a body that writes). Quoted text is ignored in the masked text; the
     raw text, the same length, keeps it so that a proof's pattern can be read.
     """
+    # The hook targets the agent shell. An explicit script interpreter overrides the configured shell.
+    shebang = re.match(r"^#![^\n]*?\b(bash|zsh|sh|dash|ksh)\b", command)
+    shell = shebang[1] if shebang else os.path.basename(
+        os.environ.get("CLAUDE_CODE_SHELL") or os.environ.get("SHELL") or "zsh"
+    )
     command = _normalize_guards(command)
     stripped = strip_heredocs(command)
     masked = _mask_quotes(stripped)
@@ -493,7 +588,9 @@ def _edit_test_pairs(command: str) -> list[tuple[str, str, bool, bool]]:
         later = [t for t in tests if t >= e]
         if later:
             t = later[0]
-            return_ok = any(lo < e and t < hi for lo, hi in functions)
+            edit_owner = max((lo for lo, hi in functions if lo < e < hi), default=None)
+            test_owner = max((lo for lo, hi in functions if lo < t < hi), default=None)
+            return_ok = edit_owner == test_owner and (edit_owner is not None or shell == "zsh")
             between, raw = masked[e:t], stripped[e:t]
             neutral = EXIT_MARK if return_ok else "return"
             pairs.append((between.replace(RETURN_MARK, neutral), raw.replace(RETURN_MARK, neutral),
@@ -761,8 +858,8 @@ RULES: tuple[Rule, ...] = (
           "sed -i f.py; if [ $? -ne 0 ]; then echo failed; fi; pytest -q",
           "cat <<'EOF' | python3 -\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
           "env -S python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
-          "sed -i '' 's/a/b/' f.py || return 1; pytest -q",
-          "if ! sed -i f.py; then return 2; fi; pytest -q"),
+          "#!/bin/bash\nsed -i '' 's/a/b/' f.py || return 1; pytest -q",
+          "#!/bin/bash\nif ! sed -i f.py; then return 2; fi; pytest -q"),
          ("cat <<'EOF'\nPath('f.py').write_text('x')\nEOF\npytest -q",
           "sed -i f.py; if [ $? -ne 0 ]; then exit 1; fi; pytest -q",
           "sed -i f.py; if [ $? -ne 0 ]; then exit 0; fi; pytest -q",

@@ -7,10 +7,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from repo_hygiene_testlib import ROOT, find_bash, load_repo_hygiene
 
 
-def test_repo_hygiene_script_runs_clean():
+def test_repo_hygiene_script_runs_clean() -> None:
     """Running the hygiene script on this repository exits 0."""
     result = subprocess.run(
         [sys.executable, "scripts/review/repo_hygiene.py", "."],
@@ -23,12 +25,12 @@ def test_repo_hygiene_script_runs_clean():
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_identity_check_script_is_shell_valid():
+def test_identity_check_script_is_shell_valid() -> None:
     """scripts/git/check_identity.sh passes ``bash -n`` syntax checking."""
     subprocess.check_call([find_bash(), "-n", "scripts/git/check_identity.sh"], cwd=ROOT)
 
 
-def test_identity_enforcement_is_scoped_to_cursor(monkeypatch):
+def test_identity_enforcement_is_scoped_to_cursor(monkeypatch: pytest.MonkeyPatch) -> None:
     """Identity enforcement applies only to Cursor agents; humans/Codex/Claude
     pass through. Mirrors is_cursor_agent() in scripts/git/check_identity.sh."""
     repo_hygiene = load_repo_hygiene()
@@ -48,7 +50,7 @@ def test_identity_enforcement_is_scoped_to_cursor(monkeypatch):
 
 # ── find_bash (new helper in test_repo_hygiene.py) ───────────────────────────
 
-def test_find_bash_returns_existing_file(tmp_path, monkeypatch):
+def test_find_bash_returns_existing_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """find_bash() must return a path to an existing file.
 
     Uses monkeypatching so the outcome is deterministic regardless of what
@@ -62,7 +64,7 @@ def test_find_bash_returns_existing_file(tmp_path, monkeypatch):
     assert Path(bash).is_file(), f"find_bash() returned non-existent path: {bash}"
 
 
-def test_find_bash_prefers_hermes_git_bash_path(tmp_path, monkeypatch):
+def test_find_bash_prefers_hermes_git_bash_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """When HERMES_GIT_BASH_PATH points at a real file, find_bash() returns it."""
     fake_bash = tmp_path / "bash"
     fake_bash.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
@@ -70,7 +72,7 @@ def test_find_bash_prefers_hermes_git_bash_path(tmp_path, monkeypatch):
     assert find_bash() == str(fake_bash)
 
 
-def test_find_bash_ignores_nonexistent_hermes_git_bash_path(tmp_path, monkeypatch):
+def test_find_bash_ignores_nonexistent_hermes_git_bash_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """HERMES_GIT_BASH_PATH pointing at a missing file must be skipped.
 
     Monkeypatches shutil.which so the fallback returns a deterministic
@@ -85,7 +87,7 @@ def test_find_bash_ignores_nonexistent_hermes_git_bash_path(tmp_path, monkeypatc
     assert result == str(fake_bash)
 
 
-def test_find_bash_falls_back_without_env_var(tmp_path, monkeypatch):
+def test_find_bash_falls_back_without_env_var(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Without HERMES_GIT_BASH_PATH, find_bash() falls back to shutil.which.
 
     Monkeypatches shutil.which to a deterministic fake so the test passes

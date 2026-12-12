@@ -48,7 +48,7 @@ def linter(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFact
     return bin_dir
 
 
-def _clean_git_env() -> dict[str, str]:
+def clean_git_env() -> dict[str, str]:
     """Environment without inherited GIT_* overrides so fixture setup and the gate share one index."""
     return {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
 
@@ -57,7 +57,7 @@ def _clean_git_env() -> dict[str, str]:
 def git(repo: Path, *args: str) -> None:
     """Run a Git command in the fixture repository, failing the test on a non-zero status."""
     subprocess.run(
-        ["git", *args], cwd=repo, check=True, capture_output=True, env=_clean_git_env(),
+        ["git", *args], cwd=repo, check=True, capture_output=True, env=clean_git_env(),
     )
 
 
@@ -97,7 +97,7 @@ def gate(
     repo: Path, linter: Path, extra_env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Run the gate in ``repo`` with the real linter first on PATH; stderr carries its output."""
-    env = {**_clean_git_env(), "PATH": f"{linter}:{os.environ['PATH']}", **(extra_env or {})}
+    env = {**clean_git_env(), "PATH": f"{linter}:{os.environ['PATH']}", **(extra_env or {})}
     return subprocess.run(
         ["bash", "scripts/git/check_markdown_lint.sh"], cwd=repo, env=env,
         capture_output=True, text=True, timeout=240, check=False,

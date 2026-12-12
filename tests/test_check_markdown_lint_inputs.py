@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from markdown_lint_testlib import BAD, SNAPSHOT, build, gate, linter
+from markdown_lint_testlib import BAD, SNAPSHOT, build, clean_git_env, gate, linter
 
 # The real-linter fixture is imported so pytest finds it here; referencing it keeps it "used".
 REAL_LINTER_FIXTURE = linter
@@ -27,7 +27,7 @@ def materialize(repo: Path, staged: list[str], tmp_path: Path) -> subprocess.Com
     (work / "staged.z").write_bytes(b"".join(name.encode() + b"\0" for name in staged))
     return subprocess.run(
         [sys.executable, "-I", str(SNAPSHOT), "materialize", str(snap), str(work)],
-        cwd=repo, capture_output=True, text=True, timeout=120, check=False,
+        cwd=repo, env=clean_git_env(), capture_output=True, text=True, timeout=120, check=False,
     )
 
 
@@ -52,6 +52,21 @@ def test_staged_markdown_extends_target_is_still_accepted(tmp_path: Path) -> Non
     )
     result = materialize(repo, ["rules.md"], tmp_path)
     assert result.returncode == 0, result.stderr
+
+
+def test_override_dependencies_are_materialized_from_index(tmp_path: Path) -> None:
+    """Override rule chains are copied even when the installed linter ignores overrides."""
+    repo = build(
+        tmp_path / "r",
+        {".markdownlint-cli2.jsonc": '{"overrides":[{"config":{"extends":"./rules/a.json"}}]}',
+         "rules/a.json": '{"extends":"./b.json"}', "rules/b.json": '{"MD013":true}'},
+        {"a.md": "# A\n"},
+        worktree={"rules/b.json": '{"MD013":false}'},
+    )
+    result = materialize(repo, ["a.md"], tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "snap/rules/a.json").read_text() == '{"extends":"./b.json"}'
+    assert (tmp_path / "snap/rules/b.json").read_text() == '{"MD013":true}'
 
 
 def test_package_json_rule_changes_are_honored_by_every_linter(tmp_path: Path, linter: Path) -> None:

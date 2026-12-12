@@ -698,6 +698,15 @@ def test_redactor_labels_are_stable_and_unique(tmp_path: Path, monkeypatch: pyte
     )
 
 
+def test_diagnostic_scrubbing_respects_full_casefold(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Branch diagnostics stay safe even when matching a token changes its Unicode length."""
+    _registry(tmp_path, monkeypatch, "forbidden_attribution=zzStraße\n")
+    redactor = gate.PathRedactor(gate.load_registry(tmp_path))
+    assert redactor.scrub_message("## zzStraße") == "<withheld-literal>"
+    assert redactor.scrub_message("## zzSTRASSE") == "## <withheld-literal>"
+    assert redactor.scrub_message("## ordinary") == "## ordinary"
+
+
 def test_redactor_escapes_control_characters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Control characters in displayed paths are escaped; output has no raw newline or ESC."""
     _registry(tmp_path, monkeypatch)

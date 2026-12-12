@@ -13,14 +13,14 @@ LOOPBACK_V4 = ".".join(("127", "0", "0", "1"))
 LOOPBACK_V6 = ":" * 2 + "1"
 
 
-
 def _host_supports_ipv6() -> bool:
     """True when the kernel can create an IPv6 socket; the guard runs only once a socket exists."""
     try:
-        socket.socket(socket.AF_INET6, socket.SOCK_STREAM).close()
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM):
+            return True
     except OSError:
         return False
-    return True
+
 
 @pytest.mark.parametrize("host", [LOOPBACK_V4, LOOPBACK_V6, "localhost"])
 @pytest.mark.parametrize("port", [11434, 1234])

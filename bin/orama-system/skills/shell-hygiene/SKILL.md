@@ -375,7 +375,7 @@ Rules:
 
 - [[fable5-git-rebase-safety]] — when a shell audit turns up branches/worktrees that look stale, divergent, or "N behind" — use its tree-twin doctrine and per-file triage (patch-id matching, structural-supersession checks) instead of trusting raw ahead/behind output.
 
-macOS and BSD tool differences that no hook catches (the agent shell's ugrep `grep`, openrsync
+macOS and BSD tool differences beyond the hook’s coverage (the agent shell's ugrep `grep`, openrsync
 itemize codes, `sha256sum`, hardcoded tool paths, `/private/var`, bash 3.2, LibreSSL, `flock`) are in
 [`references/macos-bsd-quirks.md`](references/macos-bsd-quirks.md).
 

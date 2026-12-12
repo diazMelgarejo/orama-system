@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -460,7 +461,6 @@ def test_check_configured_identity_passes_non_cursor(tmp_path, monkeypatch):
 
 def test_audit_attribution_wrapper_is_shell_valid():
     """Verify audit attribution wrapper is shell valid."""
-    import subprocess
     root = Path(__file__).resolve().parent.parent
     bash = os.environ.get("HERMES_GIT_BASH_PATH", "bash")
     subprocess.check_call([bash, "-n", str(root / "scripts/git/audit_attribution.sh")])
@@ -468,7 +468,6 @@ def test_audit_attribution_wrapper_is_shell_valid():
 
 def test_check_identity_wrapper_is_shell_valid():
     """Verify check identity wrapper is shell valid."""
-    import subprocess
     root = Path(__file__).resolve().parent.parent
     bash = os.environ.get("HERMES_GIT_BASH_PATH", "bash")
     subprocess.check_call([bash, "-n", str(root / "scripts/git/check_identity.sh")])
@@ -516,11 +515,8 @@ def test_engine_invalid_workspace_raises_content_free_policy_error(tmp_path: Pat
 
 def _cursor_repo(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     """A throwaway repo (no ancestor workspace) and an env with an unapproved Cursor identity."""
-    import subprocess
-
     repo = tmp_path / "repo"
     (repo / "scripts" / "git").mkdir(parents=True)
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
     env = {
         **{k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "OPENCLAW_"))},
         "GIT_CONFIG_COUNT": "2",
@@ -533,10 +529,11 @@ def _cursor_repo(tmp_path: Path) -> tuple[Path, dict[str, str]]:
         "CURSOR_AGENT": "1",
         "OPENCLAW_ROOT": BAD_WORKSPACE,
     }
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, env=env)
     return repo, env
 
 
-def _assert_content_free_failure(proc) -> None:
+def _assert_content_free_failure(proc: subprocess.CompletedProcess[str]) -> None:
     """Non-zero exit, no traceback, no setting or path on either stream."""
     assert proc.returncode not in (0, None)
     for stream in (proc.stdout, proc.stderr):
@@ -544,11 +541,13 @@ def _assert_content_free_failure(proc) -> None:
     assert WORKSPACE_ERROR in proc.stderr
 
 
-def test_engine_cli_invalid_workspace_is_content_free(tmp_path: Path) -> None:
+def test_engine_cli_invalid_workspace_is_content_free(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """``audit_engine.py configured-identity`` under a bad OPENCLAW_ROOT exits non-zero, no traceback."""
-    import subprocess
 
+    caller_git_dir = tmp_path / "caller.git"
+    monkeypatch.setenv("GIT_DIR", str(caller_git_dir))
     repo, env = _cursor_repo(tmp_path)
+    assert (repo / ".git").is_dir() and not caller_git_dir.exists()
     engine = Path(audit_engine.__file__).resolve()
     proc = subprocess.run(
         [sys.executable, str(engine), "configured-identity", "--repo", str(repo), "--cursor-scoped"],
@@ -560,7 +559,6 @@ def test_engine_cli_invalid_workspace_is_content_free(tmp_path: Path) -> None:
 def test_check_identity_wrapper_invalid_workspace_is_content_free(tmp_path: Path) -> None:
     """The real ``check_identity.sh``, run from a throwaway checkout, fails closed without a traceback."""
     import shutil
-    import subprocess
 
     repo, env = _cursor_repo(tmp_path)
     git_dir = Path(audit_engine.__file__).resolve().parent

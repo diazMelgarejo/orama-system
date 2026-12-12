@@ -7,6 +7,7 @@ then is an eligible file it missed, and the gate refuses. Fixtures live in ``mar
 """
 from __future__ import annotations
 
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -25,17 +26,16 @@ def _dropping(tmp_path: Path, linter: Path, name: str) -> Path:
     shim = shim_dir / "markdownlint-cli2"
     shim.write_text(
         "#!/bin/bash\n"
-        f'"{real}" "$@"\nrc=$?\n'
-        f"{sys.executable} - \"$ORAMA_MDLINT_RECORD\" <<'PY'\n"
-        "import sys\n"
-        "path = sys.argv[1]\n"
+        f'{shlex.quote(str(real))} "$@" || exit $?\n'
+        f"{shlex.quote(sys.executable)} - \"$ORAMA_MDLINT_RECORD\" {shlex.quote(name)} <<'PY'\n"
+        "import os, sys\n"
+        "path, name = sys.argv[1:]\n"
         "with open(path, 'rb') as handle:\n"
         "    items = [item for item in handle.read().split(b'\\0') if item]\n"
-        f"kept = [item for item in items if not item.endswith(b'/{name}')]\n"
+        "kept = [item for item in items if not item.endswith(b'/' + os.fsencode(name))]\n"
         "with open(path, 'wb') as handle:\n"
         "    handle.write(b''.join(item + b'\\0' for item in kept))\n"
-        "PY\n"
-        'exit "$rc"\n',
+        "PY\n",
         encoding="utf-8",
     )
     shim.chmod(0o755)

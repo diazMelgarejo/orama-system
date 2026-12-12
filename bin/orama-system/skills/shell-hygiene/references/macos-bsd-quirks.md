@@ -19,7 +19,7 @@ Measured on macOS 27.2 (`sw_vers -productVersion`), `/bin/bash` 3.2.57, BSD grep
 | `flock` | The GNU `flock(1)` command is not installed. | `mkdir`-based or Python `fcntl` locking (PT lesson `lesson_a10088cab4ae`). |
 | `openssl` | `/usr/bin/openssl` is LibreSSL: it rejects `-no-CAstore` and ignores `SSL_CERT_DIR`. | Pass `-CAfile` explicitly (PT lesson `lesson_c2479ee93f5c`). |
 | `find` | GNU-only flags (`-printf`, `-regextype`) are unknown; a swallowed error looks like an empty result. | Python `os.walk`/`pathlib`; never treat an empty inventory as proof (PT lesson `lesson_4894c94af395`). |
-| Node tools | A fresh worktree has no `node_modules`; CI installs pinned tools before the tests. | Install the pinned version into the worktree with `npm install --prefix <worktree>`; never without `--prefix`. |
+| Node tools | A fresh worktree has no `node_modules`; CI installs pinned tools before the tests. | Install the pinned version into the worktree with `npm install --no-save --prefix <worktree> markdownlint-cli2@0.17.2`; never without `--prefix`. |
 
 ## rsync: GNU rsync 3.x versus macOS openrsync
 

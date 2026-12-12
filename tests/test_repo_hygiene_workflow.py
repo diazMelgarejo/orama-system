@@ -25,20 +25,20 @@ def _write_workflow(tmp_path: Path, name: str, text: str) -> Path:
     return path
 
 
-def test_workflow_permissions_no_workflow_dir_returns_empty(tmp_path):
+def test_workflow_permissions_no_workflow_dir_returns_empty(tmp_path: Path) -> None:
     """Reports nothing when the repo has no workflows directory."""
     repo_hygiene = load_repo_hygiene()
     assert repo_hygiene.check_workflow_permissions(tmp_path) == []
 
 
-def test_workflow_permissions_empty_workflow_dir_returns_empty(tmp_path):
+def test_workflow_permissions_empty_workflow_dir_returns_empty(tmp_path: Path) -> None:
     """Reports nothing when the workflows directory is empty."""
     repo_hygiene = load_repo_hygiene()
     (tmp_path / ".github" / "workflows").mkdir(parents=True)
     assert repo_hygiene.check_workflow_permissions(tmp_path) == []
 
 
-def test_workflow_permissions_ignores_workflows_without_write_markers(tmp_path):
+def test_workflow_permissions_ignores_workflows_without_write_markers(tmp_path: Path) -> None:
     """A workflow that never writes (no marker present) is not flagged even
     without any declared permissions block."""
     repo_hygiene = load_repo_hygiene()
@@ -51,7 +51,7 @@ def test_workflow_permissions_ignores_workflows_without_write_markers(tmp_path):
     assert repo_hygiene.check_workflow_permissions(tmp_path) == []
 
 
-def test_workflow_permissions_flags_gh_pr_marker_without_permissions(tmp_path):
+def test_workflow_permissions_flags_gh_pr_marker_without_permissions(tmp_path: Path) -> None:
     """Flags a workflow that runs ``gh pr`` without declaring any write permission."""
     repo_hygiene = load_repo_hygiene()
     _write_workflow(
@@ -66,7 +66,7 @@ def test_workflow_permissions_flags_gh_pr_marker_without_permissions(tmp_path):
     ]
 
 
-def test_workflow_permissions_accepts_contents_write(tmp_path):
+def test_workflow_permissions_accepts_contents_write(tmp_path: Path) -> None:
     """Accepts a write-marker workflow that declares contents: write."""
     repo_hygiene = load_repo_hygiene()
     _write_workflow(
@@ -78,7 +78,7 @@ def test_workflow_permissions_accepts_contents_write(tmp_path):
     assert repo_hygiene.check_workflow_permissions(tmp_path) == []
 
 
-def test_workflow_permissions_accepts_pull_requests_write(tmp_path):
+def test_workflow_permissions_accepts_pull_requests_write(tmp_path: Path) -> None:
     """Accepts a write-marker workflow that declares pull-requests: write."""
     repo_hygiene = load_repo_hygiene()
     _write_workflow(
@@ -90,7 +90,7 @@ def test_workflow_permissions_accepts_pull_requests_write(tmp_path):
     assert repo_hygiene.check_workflow_permissions(tmp_path) == []
 
 
-def test_workflow_permissions_accepts_issues_write(tmp_path):
+def test_workflow_permissions_accepts_issues_write(tmp_path: Path) -> None:
     """'issues: write' alone satisfies the
     write-permission requirement (previously only contents/pull-requests were
     accepted, which would have wrongly flagged issue-commenting workflows)."""
@@ -104,7 +104,7 @@ def test_workflow_permissions_accepts_issues_write(tmp_path):
     assert repo_hygiene.check_workflow_permissions(tmp_path) == []
 
 
-def test_workflow_permissions_flags_when_only_read_permission_present(tmp_path):
+def test_workflow_permissions_flags_when_only_read_permission_present(tmp_path: Path) -> None:
     """A 'contents: read' permission must NOT satisfy the write requirement."""
     repo_hygiene = load_repo_hygiene()
     _write_workflow(
@@ -119,7 +119,7 @@ def test_workflow_permissions_flags_when_only_read_permission_present(tmp_path):
     ]
 
 
-def test_workflow_permissions_flags_when_only_issues_read_present(tmp_path):
+def test_workflow_permissions_flags_when_only_issues_read_present(tmp_path: Path) -> None:
     """'issues: read' must not be mistaken for 'issues: write' via substring
     matching (regression against a naive 'in' check on a shared prefix)."""
     repo_hygiene = load_repo_hygiene()
@@ -144,7 +144,7 @@ def test_workflow_permissions_flags_when_only_issues_read_present(tmp_path):
         "git push",
     ],
 )
-def test_workflow_permissions_each_marker_triggers_needs_write(tmp_path, marker):
+def test_workflow_permissions_each_marker_triggers_needs_write(tmp_path: Path, marker: str) -> None:
     """Every entry in WORKFLOW_WRITE_MARKERS must independently trigger the
     write-permission requirement when no permission is declared."""
     repo_hygiene = load_repo_hygiene()
@@ -165,8 +165,8 @@ def test_workflow_permissions_each_marker_triggers_needs_write(tmp_path, marker)
     ["contents: write", "pull-requests: write", "issues: write"],
 )
 def test_workflow_permissions_any_of_three_permissions_satisfies_every_marker(
-    tmp_path, permission
-):
+    tmp_path: Path, permission: str
+) -> None:
     """Each of the three accepted permissions must satisfy every write marker,
     not just a subset."""
     repo_hygiene = load_repo_hygiene()
@@ -185,7 +185,7 @@ def test_workflow_permissions_any_of_three_permissions_satisfies_every_marker(
         )
 
 
-def test_workflow_permissions_multiple_files_report_each_violation(tmp_path):
+def test_workflow_permissions_multiple_files_report_each_violation(tmp_path: Path) -> None:
     """Reports each violating workflow file separately and skips the compliant one."""
     repo_hygiene = load_repo_hygiene()
     _write_workflow(
@@ -214,7 +214,7 @@ def test_workflow_permissions_multiple_files_report_each_violation(tmp_path):
     ]
 
 
-def test_workflow_permissions_matches_yaml_extension_too(tmp_path):
+def test_workflow_permissions_matches_yaml_extension_too(tmp_path: Path) -> None:
     """The glob '*.y*ml' must match both .yml and .yaml workflow files."""
     repo_hygiene = load_repo_hygiene()
     _write_workflow(
@@ -228,7 +228,7 @@ def test_workflow_permissions_matches_yaml_extension_too(tmp_path):
     ]
 
 
-def test_workflow_permissions_ignores_non_workflow_files(tmp_path):
+def test_workflow_permissions_ignores_non_workflow_files(tmp_path: Path) -> None:
     """Non-YAML files in the workflows directory must be ignored entirely."""
     repo_hygiene = load_repo_hygiene()
     workflow_dir = tmp_path / ".github" / "workflows"

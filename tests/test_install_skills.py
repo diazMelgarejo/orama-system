@@ -344,6 +344,36 @@ def test_real_clean_and_real_drift_runs(world: World) -> None:
     assert _snapshot(world) == before
 
 
+def test_check_requires_a_mapped_source_directory(world: World) -> None:
+    """A valid ref containing no mapped directories cannot qualify the destination."""
+    clone, env = world["clone"], world["env"]
+    _git(clone, "rm", "-qr", "bin", ".claude", env=env)
+    _git(clone, "commit", "-qm", "remove mapped skills", env=env)
+    result = _run(world, "--check", env={**env, "ORAMA_SKILLS_REF": "HEAD"})
+    assert result.returncode == 2, result.stderr
+    assert "no source directories" in result.stderr
+    assert not (world["home"] / ".claude" / "skills").exists()
+
+
+def test_partial_check_reports_skipped_sources(world: World) -> None:
+    """A partial source still compares available mappings and names any skipped mapping."""
+    clone, env = world["clone"], world["env"]
+    pinned = {**env, "ORAMA_SKILLS_REF": "HEAD"}
+    assert _run(world, env=pinned).returncode == 0
+    _git(clone, "rm", "-qr", ".claude/skills/agent-methodology", env=env)
+    _git(clone, "commit", "-qm", "remove one mapped skill", env=env)
+    before = _snapshot(world)
+    result = _run(world, "--check", env=pinned)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "source missing, skipping: .claude/skills/agent-methodology" in result.stderr
+    assert _snapshot(world) == before
+    _installed(world, "oramasys-method/SKILL.md").write_text("drift\n")
+    result = _run(world, "--check", env=pinned)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "DRIFT: oramasys-method" in result.stdout
+    assert "source missing, skipping: .claude/skills/agent-methodology" in result.stderr
+
+
 def test_missing_requested_ref_is_an_error_not_a_fallback(world: World) -> None:
     """An explicitly requested, unresolvable ref fails (2) and installs nothing."""
     env = dict(world["env"], ORAMA_SKILLS_REF="origin/does-not-exist",

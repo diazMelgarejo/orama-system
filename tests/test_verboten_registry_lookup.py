@@ -136,6 +136,7 @@ def test_openclaw_root_without_a_registry_changes_nothing(
     empty = tmp_path / "empty"
     empty.mkdir()
     checkout = _outside_tree(tmp_path)
+    _skip_if_ancestor_checkout(checkout)
     monkeypatch.setenv("OPENCLAW_ROOT", str(empty))
 
     assert resolve(checkout) == [], label
@@ -172,8 +173,14 @@ def test_an_explicit_registry_path_still_wins_over_everything(
 
 def test_a_bad_openclaw_root_never_leaks_a_raw_exception(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Hygiene's lookup is empty (the registry decision reports it); the self-contained engine fails content-free."""
-    monkeypatch.setenv("OPENCLAW_ROOT", "~zzsamplenouser/w")
+    def expansion_failure(path: Path) -> Path:
+        """Simulate an unavailable home directory independently of host user lookup."""
+        raise RuntimeError(f"cannot expand {path}")
+
     checkout = _outside_tree(tmp_path)
+    _skip_if_ancestor_checkout(checkout)
+    monkeypatch.setenv("OPENCLAW_ROOT", "~zzsamplenouser/w")
+    monkeypatch.setattr(Path, "expanduser", expansion_failure)
     assert _repo_hygiene(checkout) == []
     engine = _load("audit_engine_bad_root", GIT_DIR / "audit_engine.py")
     with pytest.raises(engine.IdentityPolicyError) as info:

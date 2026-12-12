@@ -8,7 +8,7 @@ from pathlib import Path
 from repo_hygiene_testlib import ROOT, load_repo_hygiene
 
 
-def test_private_generated_config_is_not_tracked():
+def test_private_generated_config_is_not_tracked() -> None:
     """Keeps the env and paths config files out of the git index."""
     tracked = subprocess.check_output(
         ["git", "-C", str(ROOT), "ls-files"],
@@ -20,7 +20,7 @@ def test_private_generated_config_is_not_tracked():
     assert ".paths" not in tracked
 
 
-def test_generated_artifact_patterns_are_blocked():
+def test_generated_artifact_patterns_are_blocked() -> None:
     """Reports tracked generated artifacts (caches, wheels, build output) but not source files."""
     repo_hygiene = load_repo_hygiene()
     errors = repo_hygiene.check_generated_artifact_tracking(
@@ -43,7 +43,7 @@ def test_generated_artifact_patterns_are_blocked():
     ]
 
 
-def test_git_internal_junk_is_blocked(tmp_path):
+def test_git_internal_junk_is_blocked(tmp_path: Path) -> None:
     """Reports a macOS metadata file inside the git refs directory."""
     repo_hygiene = load_repo_hygiene()
     refs_dir = tmp_path / ".git" / "refs" / "heads"
@@ -64,7 +64,7 @@ def _age_lock_file(path: Path, seconds_old: float) -> None:
     os.utime(path, (old, old))
 
 
-def test_scan_stale_git_locks_detects_lock_files(tmp_path):
+def test_scan_stale_git_locks_detects_lock_files(tmp_path: Path) -> None:
     """Reports abandoned lock files older than the stale-age threshold."""
     repo_hygiene = load_repo_hygiene()
     git_dir = tmp_path / ".git"
@@ -90,7 +90,7 @@ def test_scan_stale_git_locks_detects_lock_files(tmp_path):
         assert "find .git -name '*.lock' -delete" in err
 
 
-def test_scan_stale_git_locks_clean_repo_returns_empty(tmp_path):
+def test_scan_stale_git_locks_clean_repo_returns_empty(tmp_path: Path) -> None:
     """Reports nothing for a repo without lock files."""
     repo_hygiene = load_repo_hygiene()
     git_dir = tmp_path / ".git" / "refs" / "heads"
@@ -117,7 +117,7 @@ def test_scan_stale_git_locks_ignores_fresh_in_flight_lock(tmp_path: Path) -> No
 
 # ── repo_relative (new helper in repo_hygiene.py) ────────────────────────────
 
-def test_repo_relative_returns_posix_string(tmp_path):
+def test_repo_relative_returns_posix_string(tmp_path: Path) -> None:
     """repo_relative returns a forward-slash path for a nested file."""
     repo_hygiene = load_repo_hygiene()
     nested = tmp_path / "some" / "nested" / "file.txt"
@@ -126,14 +126,14 @@ def test_repo_relative_returns_posix_string(tmp_path):
     assert "\\" not in result
 
 
-def test_repo_relative_direct_child(tmp_path):
+def test_repo_relative_direct_child(tmp_path: Path) -> None:
     """repo_relative returns just the file name for a direct child."""
     repo_hygiene = load_repo_hygiene()
     child = tmp_path / "file.txt"
     assert repo_hygiene.repo_relative(child, tmp_path) == "file.txt"
 
 
-def test_repo_relative_deep_git_path(tmp_path):
+def test_repo_relative_deep_git_path(tmp_path: Path) -> None:
     """repo_relative keeps a space-numbered ref path inside the git directory, forward slashes."""
     repo_hygiene = load_repo_hygiene()
     ref = tmp_path / ".git" / "refs" / "heads" / "main 2"
@@ -142,7 +142,7 @@ def test_repo_relative_deep_git_path(tmp_path):
     assert "\\" not in result
 
 
-def test_scan_stale_git_locks_paths_use_posix_separators(tmp_path):
+def test_scan_stale_git_locks_paths_use_posix_separators(tmp_path: Path) -> None:
     """Regression: scan_stale_git_locks must emit forward-slash paths on all platforms."""
     repo_hygiene = load_repo_hygiene()
     lock_dir = tmp_path / ".git" / "refs" / "heads"
@@ -158,7 +158,7 @@ def test_scan_stale_git_locks_paths_use_posix_separators(tmp_path):
     assert "\\" not in errors[0]
 
 
-def test_scan_macos_dedup_dirs_paths_use_posix_separators(tmp_path):
+def test_scan_macos_dedup_dirs_paths_use_posix_separators(tmp_path: Path) -> None:
     """Regression: scan_macos_dedup_dirs must emit forward-slash paths for the rel path."""
     repo_hygiene = load_repo_hygiene()
     sub = tmp_path / "src"
@@ -173,7 +173,7 @@ def test_scan_macos_dedup_dirs_paths_use_posix_separators(tmp_path):
     assert "src/lib 2" in errors[0]
 
 
-def test_scan_macos_ghost_git_refs_paths_use_posix_separators(tmp_path):
+def test_scan_macos_ghost_git_refs_paths_use_posix_separators(tmp_path: Path) -> None:
     """Regression: scan_macos_ghost_git_refs must emit forward-slash paths."""
     repo_hygiene = load_repo_hygiene()
     refs = tmp_path / ".git" / "refs" / "heads"
@@ -187,7 +187,7 @@ def test_scan_macos_ghost_git_refs_paths_use_posix_separators(tmp_path):
     assert "\\" not in errors[0]
 
 
-def test_check_git_internal_junk_paths_use_posix_separators(tmp_path):
+def test_check_git_internal_junk_paths_use_posix_separators(tmp_path: Path) -> None:
     """Regression: check_git_internal_junk must emit forward-slash paths."""
     repo_hygiene = load_repo_hygiene()
     refs_dir = tmp_path / ".git" / "refs" / "heads"

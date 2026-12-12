@@ -37,7 +37,7 @@ def test_scan_private_verboten_literals_withholds_unsafe_paths(
     assert "dir/plain.md:1" in output
 
 
-def test_registered_private_phone_is_blocked_even_without_a_prefix(tmp_path, monkeypatch):
+def test_registered_private_phone_is_blocked_even_without_a_prefix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Blocks a registry-listed bare phone number that has no channel prefix."""
     repo_hygiene = load_repo_hygiene()
     digits = "44" + "7700" + "900456"
@@ -52,7 +52,7 @@ def test_registered_private_phone_is_blocked_even_without_a_prefix(tmp_path, mon
     assert errors == ["private verboten literal in tracked file: verify.sh:1"]
 
 
-def test_registered_private_phone_matches_grouped_in_exempt_file(tmp_path, monkeypatch):
+def test_registered_private_phone_matches_grouped_in_exempt_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Matches a registry phone written in groups, even in an identity-exempt file."""
     hygiene = load_repo_hygiene()
     digits = "44" + "7700" + "900456"
@@ -66,7 +66,9 @@ def test_registered_private_phone_matches_grouped_in_exempt_file(tmp_path, monke
     assert hygiene.scan_private_verboten_literals(tmp_path, [path]) == [f"private verboten literal in tracked file: {path}:1"]
 
 
-def _run_hygiene_in_tmp_repo(tmp_path: Path, registry_text: str | None, required: bool):
+def _run_hygiene_in_tmp_repo(
+    tmp_path: Path, registry_text: str | None, required: bool
+) -> subprocess.CompletedProcess[str]:
     """Run the hygiene CLI in a temp git repo with a clean environment and chosen registry."""
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -98,21 +100,21 @@ def _run_hygiene_in_tmp_repo(tmp_path: Path, registry_text: str | None, required
     )
 
 
-def test_required_mode_with_missing_registry_fails_closed(tmp_path):
+def test_required_mode_with_missing_registry_fails_closed(tmp_path: Path) -> None:
     """Required mode with no registry file exits non-zero with the incomplete-registry error."""
     result = _run_hygiene_in_tmp_repo(tmp_path, None, required=True)
     assert result.returncode != 0
     assert "private literal registry missing or incomplete" in result.stderr
 
 
-def test_required_mode_with_incomplete_registry_fails_closed(tmp_path):
+def test_required_mode_with_incomplete_registry_fails_closed(tmp_path: Path) -> None:
     """Required mode with a registry missing required keys exits non-zero."""
     result = _run_hygiene_in_tmp_repo(tmp_path, "verboten_word=zzsample\n", required=True)
     assert result.returncode != 0
     assert "private literal registry missing or incomplete" in result.stderr
 
 
-def test_optional_mode_with_missing_registry_does_not_add_registry_error(tmp_path):
+def test_optional_mode_with_missing_registry_does_not_add_registry_error(tmp_path: Path) -> None:
     """Optional mode with no registry file adds no registry error."""
     result = _run_hygiene_in_tmp_repo(tmp_path, None, required=False)
     assert "private literal registry missing or incomplete" not in result.stderr

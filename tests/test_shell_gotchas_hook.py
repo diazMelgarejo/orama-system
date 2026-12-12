@@ -608,7 +608,7 @@ TOP_LEVEL_RETURN = [
 @pytest.mark.parametrize("command", TOP_LEVEL_RETURN)
 def test_top_level_return_does_not_terminate(command: str, cwd: str) -> None:
     """Negative control: Bash reports an invalid `return` and keeps going, so the test still runs."""
-    assert UNCHAINED in _ids(command, cwd), command
+    assert UNCHAINED in _ids("#!/bin/bash\n" + command, cwd), command
 
 
 @pytest.mark.parametrize("command", [
@@ -626,7 +626,7 @@ def test_return_in_the_same_function_terminates(command: str, cwd: str) -> None:
 def test_top_level_return_guard_is_not_a_proof_either(cwd: str) -> None:
     """The unproven-edit warning also treats a top-level `return` guard as no guard at all."""
     command = "set -e\n" + EDIT + "\nif ! grep -q new f.py; then return 1; fi\npytest -q"
-    assert UNPROVEN in _ids(command, cwd)
+    assert UNPROVEN in _ids("#!/bin/bash\n" + command, cwd)
     scoped = "f() {\nset -e\n" + EDIT + "\nif ! grep -q new f.py; then return 1; fi\npytest -q\n}"
     assert UNPROVEN not in _ids(scoped, cwd)
 
@@ -661,6 +661,70 @@ def test_env_split_string_command_is_not_assumed_to_be_code(command: str, cwd: s
     ("env -u UNUSED python3", "python3"),
     ("env -S 'FOO=1 cat'", "cat"),
 ])
-def test_first_command_expands_env_split_string(stage: str, program: str) -> None:
-    """_first_command expands an env -S split string to find the real program."""
-    assert sg._first_command(stage) == program
+def test_command_argv_expands_env_split_string(stage: str, program: str) -> None:
+    """The argv parser expands an env -S split string to find the real program."""
+    assert sg._command_argv(stage)[0] == program
+
+
+@pytest.mark.parametrize(("interpreter", "edits"), [
+    ('env -S \'python3 -c "print(1)"\'', False),
+    ("python3 -m example", False),
+    ("python3 script.py", False),
+    ("python3 -I -W ignore -", True),
+    ("python3 -c 'print(1)' -", False),
+    ("python3 -- -", True),
+])
+def test_only_executable_stdin_is_checked(interpreter: str, edits: bool, cwd: str) -> None:
+    """Only an interpreter that executes stdin should classify writes in the supplied body."""
+    command = f"{interpreter} <<'EOF'\nopen('f', 'w').write('x')\nEOF\npytest -q"
+    assert (UNCHAINED in _ids(command, cwd)) is edits
+
+
+@pytest.mark.parametrize(("interpreter", "edits"), [
+    ("bash -e", True),
+    ("bash -s -- arg", True),
+    ("bash -es arg", True),
+    ("bash -o errexit", True),
+    ("bash -c 'true'", False),
+    ("bash -ec 'true'", False),
+    ("bash script.sh", False),
+    ("bash -- script.sh", False),
+])
+def test_shell_heredoc_execution_modes(interpreter: str, edits: bool, cwd: str) -> None:
+    """Shell flags distinguish stdin programs from command strings and script files."""
+    command = f"{interpreter} <<'EOF'\nprintf x > f\nEOF\npytest -q"
+    assert (UNCHAINED in _ids(command, cwd)) is edits
+
+
+@pytest.mark.parametrize(("interpreter", "body", "edits"), [
+    ("python3 -", """print("open('f', 'w')")""", False),
+    ("python3 -", """# Path('f').write_text('x')\nprint("x")""", False),
+    ("python3 -", """open("f", mode="wb+")""", True),
+    ("python3 -", """open("f", mode="rb")""", False),
+    ("node -", """console.log("writeFileSync('f','x')"); /* writeFileSync('f','x') */""", False),
+    ("ruby -", """puts "File.write('f','x')" # File.write('f','x')""", False),
+    ("perl -", """print "open(my $h, '>', 'f')";""", False),
+])
+def test_heredoc_write_syntax_is_executable(interpreter: str, body: str, edits: bool, cwd: str) -> None:
+    """Printed and commented calls are data, while a write-mode call is an edit."""
+    assert (UNCHAINED in _ids(f"{interpreter} <<'EOF'\n{body}\nEOF\npytest -q", cwd)) is edits
+
+
+@pytest.mark.parametrize("shell", ["bash", "zsh"])
+def test_nested_return_stops_only_the_innermost_owner(shell: str, cwd: str) -> None:
+    """Returning from inner still allows outer to reach pytest, in either shell."""
+    prefix = f"#!/bin/{shell}\n"
+    assert UNCHAINED in _ids(prefix + "outer() { inner() { git apply x || return 1; }; inner; pytest; }; outer", cwd)
+    assert UNCHAINED not in _ids(prefix + "outer() { inner() { git apply x || return 1; pytest; }; inner; }; outer", cwd)
+
+
+@pytest.mark.parametrize(("shell", "denied"), [("zsh", False), ("bash", True)])
+def test_configured_shell_sets_top_level_return_semantics(
+    shell: str, denied: bool, cwd: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An explicit interpreter takes precedence over the agent's configured shell."""
+    command = "git apply missing.patch || return 1; pytest -q"
+    monkeypatch.setenv("CLAUDE_CODE_SHELL", f"/bin/{shell}")
+    assert (UNCHAINED in _ids(command, cwd)) is denied
+    assert UNCHAINED in _ids("#!/bin/bash\n" + command, cwd)
+    assert UNCHAINED not in _ids("#!/bin/zsh\n" + command, cwd)

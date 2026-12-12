@@ -2,10 +2,12 @@
 refs, macOS dedup dirs, doc-v2 ordinal collisions and ghost git refs."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from repo_hygiene_testlib import load_repo_hygiene
 
 
-def test_markdown_link_hygiene_blocks_absolute_paths(tmp_path):
+def test_markdown_link_hygiene_blocks_absolute_paths(tmp_path: Path) -> None:
     """Reports a markdown link with an absolute path but not relative or https links."""
     repo_hygiene = load_repo_hygiene()
     docs = tmp_path / "docs"
@@ -29,7 +31,7 @@ def test_markdown_link_hygiene_blocks_absolute_paths(tmp_path):
     ]
 
 
-def test_markdown_size_warnings_for_changed_files(tmp_path):
+def test_markdown_size_warnings_for_changed_files(tmp_path: Path) -> None:
     """Warns for a new file over 200 lines and an existing one over 500, not a short file."""
     repo_hygiene = load_repo_hygiene()
     docs = tmp_path / "docs"
@@ -54,7 +56,7 @@ def test_markdown_size_warnings_for_changed_files(tmp_path):
     ]
 
 
-def test_stale_skill_path_refs_are_blocked_in_hidden_tracked_files(tmp_path):
+def test_stale_skill_path_refs_are_blocked_in_hidden_tracked_files(tmp_path: Path) -> None:
     """Reports stale skill path and module references, including in hidden tracked files."""
     repo_hygiene = load_repo_hygiene()
     workflow_dir = tmp_path / ".github" / "workflows"
@@ -77,7 +79,7 @@ def test_stale_skill_path_refs_are_blocked_in_hidden_tracked_files(tmp_path):
     ]
 
 
-def test_scan_macos_dedup_dirs_detects_finder_dedup(tmp_path):
+def test_scan_macos_dedup_dirs_detects_finder_dedup(tmp_path: Path) -> None:
     """Reports Finder dedup directories while skipping lookalike names and excluded trees."""
     repo_hygiene = load_repo_hygiene()
     (tmp_path / "foo 2").mkdir()
@@ -103,7 +105,7 @@ def test_scan_macos_dedup_dirs_detects_finder_dedup(tmp_path):
         assert "rm -rf" in err
 
 
-def test_scan_macos_dedup_dirs_clean_tree_returns_empty(tmp_path):
+def test_scan_macos_dedup_dirs_clean_tree_returns_empty(tmp_path: Path) -> None:
     """Reports nothing for a tree without dedup directories."""
     repo_hygiene = load_repo_hygiene()
     (tmp_path / "src").mkdir()
@@ -112,7 +114,7 @@ def test_scan_macos_dedup_dirs_clean_tree_returns_empty(tmp_path):
     assert repo_hygiene.scan_macos_dedup_dirs(tmp_path) == []
 
 
-def test_scan_docv2_ordinal_collision_detects_duplicate_prefix(tmp_path):
+def test_scan_docv2_ordinal_collision_detects_duplicate_prefix(tmp_path: Path) -> None:
     """Two files with the same NN- prefix should produce one error."""
     repo_hygiene = load_repo_hygiene()
     docv2 = tmp_path / "docs" / "v2"
@@ -129,7 +131,7 @@ def test_scan_docv2_ordinal_collision_detects_duplicate_prefix(tmp_path):
     assert "ordinal collision" in errors[0]
 
 
-def test_scan_docv2_ordinal_collision_three_way_collision(tmp_path):
+def test_scan_docv2_ordinal_collision_three_way_collision(tmp_path: Path) -> None:
     """Three files with the same prefix produce exactly one error (per prefix)."""
     repo_hygiene = load_repo_hygiene()
     docv2 = tmp_path / "docs" / "v2"
@@ -143,7 +145,7 @@ def test_scan_docv2_ordinal_collision_three_way_collision(tmp_path):
     assert "18" in errors[0]
 
 
-def test_scan_docv2_ordinal_collision_clean_returns_empty(tmp_path):
+def test_scan_docv2_ordinal_collision_clean_returns_empty(tmp_path: Path) -> None:
     """Distinct ordinal prefixes (00, 01, 22) with unique slugs are accepted."""
     repo_hygiene = load_repo_hygiene()
     docv2 = tmp_path / "docs" / "v2"
@@ -154,13 +156,13 @@ def test_scan_docv2_ordinal_collision_clean_returns_empty(tmp_path):
     assert repo_hygiene.scan_docv2_ordinal_collision(tmp_path) == []
 
 
-def test_scan_docv2_ordinal_collision_no_docv2_dir(tmp_path):
+def test_scan_docv2_ordinal_collision_no_docv2_dir(tmp_path: Path) -> None:
     """Repos without docs/v2/ must not error."""
     repo_hygiene = load_repo_hygiene()
     assert repo_hygiene.scan_docv2_ordinal_collision(tmp_path) == []
 
 
-def test_scan_macos_ghost_git_refs_detects_space_numbered_file(tmp_path):
+def test_scan_macos_ghost_git_refs_detects_space_numbered_file(tmp_path: Path) -> None:
     """Files like .git/refs/heads/main 2 must be flagged as ghost refs."""
     repo_hygiene = load_repo_hygiene()
     refs_heads = tmp_path / ".git" / "refs" / "heads"
@@ -173,7 +175,7 @@ def test_scan_macos_ghost_git_refs_detects_space_numbered_file(tmp_path):
     assert "ghost git ref" in errors[0]
 
 
-def test_scan_macos_ghost_git_refs_detects_branch_with_number(tmp_path):
+def test_scan_macos_ghost_git_refs_detects_branch_with_number(tmp_path: Path) -> None:
     """Subdirectory refs like .git/refs/heads/feat/my-branch 3 are caught."""
     repo_hygiene = load_repo_hygiene()
     refs_feat = tmp_path / ".git" / "refs" / "heads" / "feat"
@@ -184,7 +186,7 @@ def test_scan_macos_ghost_git_refs_detects_branch_with_number(tmp_path):
     assert "my-branch 3" in errors[0]
 
 
-def test_scan_macos_ghost_git_refs_clean_returns_empty(tmp_path):
+def test_scan_macos_ghost_git_refs_clean_returns_empty(tmp_path: Path) -> None:
     """Repos with normal ref names must not flag any errors."""
     repo_hygiene = load_repo_hygiene()
     refs_heads = tmp_path / ".git" / "refs" / "heads"
@@ -194,7 +196,7 @@ def test_scan_macos_ghost_git_refs_clean_returns_empty(tmp_path):
     assert repo_hygiene.scan_macos_ghost_git_refs(tmp_path) == []
 
 
-def test_scan_macos_ghost_git_refs_no_git_dir(tmp_path):
+def test_scan_macos_ghost_git_refs_no_git_dir(tmp_path: Path) -> None:
     """Repos without a .git/refs dir must not error."""
     repo_hygiene = load_repo_hygiene()
     assert repo_hygiene.scan_macos_ghost_git_refs(tmp_path) == []

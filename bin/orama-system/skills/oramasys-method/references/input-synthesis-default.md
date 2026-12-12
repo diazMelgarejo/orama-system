@@ -14,7 +14,7 @@ Unless the operator says otherwise, treat every such request as:
 > Review the durability and elegance of the following input files or texts (and reviews) for the
 > best solution. Improve it at its weakest, give the best possible interpretation of its best
 > intentions, and be creative in how to implement them better. Use subagents to finish all of it
-> in parallel — except small Type B work, which stays inline (Mode 1, no subagents).
+> in parallel — except Type A lookups and small Type B work, which stay inline (Mode 1, no subagents).
 
 **Parallel subagents are the default; implementation is not.** An analyze, compare, harmonize or
 synthesize request stays read-only. The subagents and the orchestrator only meld the inputs,
@@ -67,8 +67,9 @@ subagents only. Default to at most five in flight.
    the acceptance notes and probe one behavior by hand instead. An agent's claim is evidence to
    check, not a result.
 7. **Integrate as the single committer (ordered implementation only).** Skip this step on a
-   read-only run. After the operator orders implementation: commit one package at a time, sync
-   canonical to consumers, then run the full suites. Push only on the operator's word, once per
+   read-only run. After implementation, integrate the packages locally and run the applicable full suites
+   on the proposed tree before committing. Sync the verified canonical commit when authorized,
+   then run the consumer’s suites before its commit. Push only on the operator's word, once per
    repository, canonical first. Reply to reviews only after the push, citing the real commit.
 8. **Crystallize.** Save the synthesized plan and a handoff beside earlier ones; on a read-only
    run, that plan is the deliverable. Capture any correction as a lesson. List operator-only

@@ -6,6 +6,7 @@ absolute, package, cycle, symlink). Fixtures live in ``markdown_lint_testlib``.
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -36,6 +37,22 @@ def test_extends_dependency_staged_strict_beats_lax_worktree(tmp_path: Path, lin
     result = gate(repo, linter)
     assert result.returncode != 0
     assert "MD018" in result.stderr, result.stderr
+
+
+def test_override_loads_staged_rule_chain(tmp_path: Path, linter: Path) -> None:
+    """Override-aware linters must enforce the indexed rule even when the working tree relaxes it."""
+    options = {"overrides": [{"filter": ["**/*.md"], "combine": "replace",
+                             "config": {"extends": "./rules/override.json"}}]}
+    strict = '{"MD013":{"line_length":20}}'
+    repo = build(tmp_path, {".markdownlint-cli2.jsonc": json.dumps(options),
+                            "rules/override.json": '{"extends":"./strict.json"}'},
+                 {"rules/strict.json": strict, "a.md": "# Title\n\nA line that exceeds twenty characters.\n"},
+                 worktree={"rules/strict.json": '{"MD013":false}'})
+    result = gate(repo, linter)
+    if linter.name.startswith(f"lint-{PIN}"):
+        assert result.returncode == 0, result.stderr  # 0.17 ignores override options
+    else:
+        assert result.returncode != 0 and "MD013" in result.stderr, result.stderr
 
 
 def test_chained_nested_extends(tmp_path: Path, linter: Path) -> None:
@@ -86,6 +103,9 @@ def test_unrelated_directory_config_is_not_needed(tmp_path: Path, linter: Path) 
          ("lint-rules.json",), {}, "missing"),
         ("traversal", {".markdownlint-cli2.jsonc": '{"config":{"extends":"../../outside.json"}}\n'}, {}, (), {},
          "outside"),
+        ("absolute-override", {".markdownlint-cli2.jsonc": json.dumps(
+            {"overrides": [{"filter": ["**/*.md"], "combine": "replace", "config": {"extends": "/outside.json"}}]}
+        )}, {}, (), {}, "external"),
         ("absolute", {".markdownlint-cli2.jsonc": '{"config":{"extends":"/etc/hosts"}}\n'}, {}, (), {},
          "external"),
         ("tilde", {".markdownlint-cli2.jsonc": '{"config":{"extends":"~/x.json"}}\n'}, {}, (), {}, "external"),

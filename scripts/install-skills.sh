@@ -120,6 +120,7 @@ STAMP_LINE=""      # "<ref> <oid>", empty in working-tree fallback mode
 SOURCE_LABEL=""    # human label for output
 WORKDIR=""
 DRIFT=0
+CHECKED_SOURCES=0
 ERRORS=0
 
 cleanup() {
@@ -238,6 +239,7 @@ sync_one() {
     return 0
   fi
   if [ "$CHECK_MODE" = "1" ]; then
+    CHECKED_SOURCES=$((CHECKED_SOURCES + 1))
     has_changes "$SRC_ROOT/$src" "$dst" || cmp=$?
     case "$cmp" in
       0) echo "DRIFT: $name"; DRIFT=1 ;;
@@ -285,6 +287,10 @@ sync_one "bin/orama-system/skills/skillify"        "oramasys-skillify"
 sync_one ".claude/skills/agent-methodology"        "agent-methodology"
 
 if [ "$CHECK_MODE" = "1" ]; then
+  if [ "$CHECKED_SOURCES" -eq 0 ]; then
+    echo "[install-skills] ERROR: no source directories available to check ($SOURCE_LABEL)" >&2
+    exit 2
+  fi
   if [ "$ERRORS" -ne 0 ]; then
     echo "[install-skills] check: comparison error — result is NOT clean" >&2
     exit 2
