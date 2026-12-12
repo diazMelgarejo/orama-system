@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
 from shell_gotchas_testlib import _ids, cwd, sg
-from shell_gotchas_edits import _command_argv
 
 # --- edit-then-test: the code under test must be the edited code (2026-12-09) ---------------
 # The incident: a python heredoc's own assert stopped an edit, but the command continued with
@@ -375,7 +376,7 @@ def test_env_split_string_command_is_not_assumed_to_be_code(command: str, cwd: s
 ])
 def test_command_argv_expands_env_split_string(stage: str, program: str) -> None:
     """The argv parser expands an env -S split string to find the real program."""
-    assert _command_argv(stage)[0] == program
+    assert sg._edits["_command_argv"](stage)[0] == program
 
 
 @pytest.mark.parametrize(("interpreter", "edits"), [
@@ -486,6 +487,24 @@ def test_shell_redirections_are_not_interpreter_arguments(header: str, edits: bo
     """A redirection on the heredoc line belongs to the shell; it does not name a script."""
     command = f"{header}\nopen('f', 'w').write('x')\nEOF\npytest -q"
     assert (UNCHAINED in _ids(command, cwd)) is edits, header
+
+
+@pytest.mark.parametrize(("redirects", "executes"), [
+    ("<&0", True),
+    ("0<&0", True),
+    ("0<& 0", True),
+    ("0>&0", True),
+    ("< /dev/null 0<&0", False),
+    ("<&-", False),
+    ("0>&1", False),
+])
+def test_stdin_duplication_matches_bash(redirects: str, executes: bool, cwd: str, tmp_path) -> None:
+    """Bash applies redirects in order, including self-duplication of the current stdin."""
+    header = f"python3 <<'EOF' {redirects}"
+    script = f"{header}\nopen('marker', 'w').write('x')\nEOF\n"
+    subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, check=False)
+    assert (tmp_path / "marker").exists() is executes
+    assert (UNCHAINED in _ids(script + "pytest -q", cwd)) is executes
 
 
 @pytest.mark.parametrize(("body", "edits"), [

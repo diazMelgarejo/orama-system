@@ -76,7 +76,7 @@ NODE_VALUE_OPTS = frozenset({
     "--conditions", "--env-file", "--title", "--redirect-warnings", "--openssl-config", "--icu-data-dir",
 })
 # A shell redirection word on the interpreter's line: `>`, `2>`, `&>`, `>>`, `<`, `2>&1`, `>/dev/null`.
-SHELL_REDIRECT = re.compile(r"(?:\d*|&)(?:>>|>\||>&|<&|>|<)(?P<target>.*)")
+SHELL_REDIRECT = re.compile(r"(?P<fd>\d*|&)(?P<op>>>|>\||>&|<&|>|<)(?P<target>.*)")
 # Python `open` reached through an attribute: `io.open(file, mode)` style modules take the mode
 # second, like built-in open; everything else (`Path.open(mode)`) takes it first.
 MODULE_OPENS = frozenset({"io", "codecs", "gzip", "bz2", "lzma", "tarfile", "builtins"})
@@ -258,8 +258,12 @@ def _strip_redirections(args: list[str]) -> tuple[list[str], bool | None]:
             continue
         redirect = SHELL_REDIRECT.fullmatch(args[index])
         if redirect:
-            if re.match(r"(?:0)?<(?!<)", args[index]):
-                heredoc_stdin = False
+            fd, op = redirect.group("fd", "op")
+            target = redirect.group("target") or (args[index + 1] if index + 1 < len(args) else "")
+            if fd == "0" or (fd == "" and op.startswith("<")):
+                # Duplicating stdin onto itself leaves its current source unchanged.
+                if not (op in ("<&", ">&") and target == "0"):
+                    heredoc_stdin = False
             index += 1 if redirect.group("target") else 2
             continue
         kept.append(args[index].replace("\ue000", "<").replace("\ue001", ">"))

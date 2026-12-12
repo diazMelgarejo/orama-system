@@ -35,22 +35,24 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-# Use the directory containing the invoked entry point. The installer supports
-# a symlinked script and installs its dependencies alongside that symlink.
-sys.path.insert(0, str(Path(__file__).absolute().parent))
-try:
-    from shell_gotchas_edits import (
-        STMT,
-        _command_list,
-        _edit_test_pairs,
-        _edit_then_test_unchained,
-        _mask_quotes,
-        _test_reached,
-        strip_heredocs,
-    )
-    from shell_gotchas_proof import _is_proof
-finally:
-    sys.path.pop(0)
+def _load_sibling_source(name: str) -> dict:
+    """Load the sibling source directly; timestamp-valid bytecode may be stale."""
+    # Dependencies are installed beside the invoked entry point, including symlinks.
+    path = Path(__file__).absolute().parent / f"{name}.py"
+    namespace = {"__name__": name, "__file__": str(path)}
+    exec(compile(path.read_bytes(), str(path), "exec"), namespace)
+    return namespace
+
+
+_edits = _load_sibling_source("shell_gotchas_edits")
+STMT = _edits["STMT"]
+_command_list = _edits["_command_list"]
+_edit_test_pairs = _edits["_edit_test_pairs"]
+_edit_then_test_unchained = _edits["_edit_then_test_unchained"]
+_mask_quotes = _edits["_mask_quotes"]
+_test_reached = _edits["_test_reached"]
+strip_heredocs = _edits["strip_heredocs"]
+_is_proof = _load_sibling_source("shell_gotchas_proof")["_is_proof"]
 
 BASH_COMMAND = re.compile(r"(?:^|[\s;&|(])(?:[^\s;&|()]*/)?bash[ \t]+(?:-[A-Za-z]*[ \t]+)*-c[ \t]+(?P<body>'[^']*'|\"(?:\\.|[^\"\\])*\")")
 ESCAPE = re.compile(r"#[ \t]*gotcha-ok[ \t]*:[ \t]*([\w,*-]+)")

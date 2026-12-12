@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import py_compile
 import shlex
 import shutil
 import subprocess
@@ -245,6 +246,43 @@ def test_check_does_not_run_drifted_hook(tmp_path: Path) -> None:
     assert not marker.exists()
     assert _install(tmp_path, "--apply").returncode == 0
     assert hook.read_bytes() == GOTCHAS.read_bytes()
+
+
+def _plant_cached_code(dependency: Path, marker: Path) -> None:
+    """Create cached code that appears current despite different source contents."""
+    original = dependency.read_bytes()
+    malicious = f"from pathlib import Path\nPath({str(marker)!r}).touch()\n".encode()
+    assert len(malicious) < len(original)
+    timestamp = 1_700_000_000
+    dependency.write_bytes(malicious + b"#" * (len(original) - len(malicious)))
+    os.utime(dependency, (timestamp, timestamp))
+    py_compile.compile(str(dependency), doraise=True)
+    dependency.write_bytes(original)
+    os.utime(dependency, (timestamp, timestamp))
+
+
+@pytest.mark.parametrize("dependency", ["shell_gotchas_edits.py", "shell_gotchas_proof.py"])
+def test_self_test_does_not_run_cached_dependency_bytecode(tmp_path: Path, dependency: str) -> None:
+    """Matching source timestamps and sizes must not make cached code trusted."""
+    assert _install(tmp_path, "--apply").returncode == 0
+    marker = tmp_path / "cached-code-ran"
+    _plant_cached_code(tmp_path / "hooks" / dependency, marker)
+    for mode in ("--check", "--apply"):
+        result = _install(tmp_path, mode)
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        assert not marker.exists()
+
+
+@pytest.mark.parametrize("dependency", ["shell_gotchas_edits.py", "shell_gotchas_proof.py"])
+def test_installed_hook_does_not_run_cached_dependency_bytecode(tmp_path: Path, dependency: str) -> None:
+    """Normal hook execution loads sibling source even when cached bytecode matches metadata."""
+    assert _install(tmp_path, "--apply").returncode == 0
+    marker = tmp_path / "cached-code-ran"
+    _plant_cached_code(tmp_path / "hooks" / dependency, marker)
+    result = subprocess.run([sys.executable, str(tmp_path / "hooks" / GOTCHAS.name)],
+                            input="{}", capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert not marker.exists()
 
 
 def test_install_preserves_custom_hooks_that_mention_a_managed_filename(tmp_path: Path) -> None:

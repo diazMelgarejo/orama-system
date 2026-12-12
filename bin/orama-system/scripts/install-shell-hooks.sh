@@ -195,7 +195,16 @@ if apply and (merged != original) and any(a.startswith(("registered", "retired")
 installed = home / "hooks" / "shell-gotchas.py"
 if all((installed.parent / name).is_file() and (installed.parent / name).read_bytes() == canonical[name]
        for name in GOTCHAS_BUNDLE):
-    done = subprocess.run([sys.executable, "-B", str(installed), "--self-test"], capture_output=True, text=True)
+    # -B prevents writing bytecode, but Python can still load an existing .pyc.
+    # Run the verified source in a fresh directory so cached installed bytecode
+    # cannot substitute different code for the files we just checked.
+    with tempfile.TemporaryDirectory(prefix="shell-hooks-self-test-") as directory:
+        for name in GOTCHAS_BUNDLE:
+            (Path(directory) / name).write_bytes(canonical[name])
+        runner = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); "
+                  "sys.argv = [sys.argv[1] + '/shell-gotchas.py', '--self-test']; "
+                  "runpy.run_path(sys.argv[0], run_name='__main__')")
+        done = subprocess.run([sys.executable, "-IB", "-c", runner, directory], capture_output=True, text=True)
     if done.returncode:
         issues.append("shell-gotchas.py --self-test failed: " + (done.stderr.strip().splitlines() or ["?"])[0])
 
