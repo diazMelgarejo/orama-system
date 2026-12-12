@@ -77,8 +77,14 @@ every one of those findings was Low or Medium. The one-line message that marks a
 
 ## Before pushing anything under a scan root
 
-- Build the pinned binary once per session. Scan a clean export of the committed tree
-  (`git archive HEAD <root>`), because a working tree can hold untracked `__pycache__` files.
+- Build the pinned binary once per session. Scan a clean export of the commit being pushed, never
+  the working tree, which can hold untracked `__pycache__` files.
+  - Resolve the pushed ref to a commit id first (`git rev-parse --verify "<pushed-ref>^{commit}"`),
+    then export that id with `git archive <id> <root>` into an empty directory.
+  - `HEAD` names the checked-out branch, so it is right only when the push is of `HEAD`. Pushing
+    branch B while A is checked out must export B.
+  - Export and scan one id per updated ref. A deletion has nothing to scan.
+  - Scan again if the ref is amended or rebased after the scan.
 - Exit 0 is necessary but not enough: new or edited files must add **zero** findings. Compare the
   `new` count with the base, and list any finding in a changed file.
 - A document must not mention what it must not mention. Prose under a scan root is scanned like

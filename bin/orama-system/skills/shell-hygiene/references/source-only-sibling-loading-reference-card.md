@@ -9,7 +9,7 @@ stale or substituted bytecode. The shell-gotchas hook and its two siblings are t
 | Requirement | Why |
 | --- | --- |
 | Never run a cached `.pyc` | A pyc whose recorded mtime and size match the source is trusted without reading the source. An unchecked-hash pyc is trusted outright. |
-| Siblings come from beside the **invoked** path | Installers link the entry point. Use `Path(__file__).absolute().parent`, never `resolve()`. |
+| Siblings come from beside the **invoked** path | The installer copies the entry point and both siblings into one directory. A symlink a user made to an installed file keeps working: the installer writes through it and keeps the link. Use `Path(__file__).absolute().parent`, never `resolve()`, so the loader looks beside the path that was invoked. |
 | No `sys.modules` lookup | A same-named module imported earlier must not be used in place of the file. |
 | Works under `-I` and from any directory | The installer's self-test runs `python3 -IB`, and isolated mode drops the script directory from `sys.path`. |
 | No direct `exec`/`eval` builtin call | Aguara TOXIC_002 pairs that call with any credential-path text in the same file, and fails CI. |
@@ -61,7 +61,18 @@ read pair has no race window. It changes no interpreter-wide state.
 
 ## Tests that pin the contract
 
-`tests/test_install_shell_hooks.py` plants, for each sibling, both a timestamp-and-size-matching
-pyc and an unchecked-hash pyc, then runs the installed hook and the installer's `--check` and
-`--apply`. Replacing `_SourceOnlyLoader` with the default `SourceFileLoader` fails them. Rerun them
-on 3.11, 3.12 and 3.13: `uv run --no-project --python 3.11 --with pytest python -m pytest ...`.
+`tests/test_install_shell_hooks.py` covers two different guarantees. Each test runs once for
+`shell_gotchas_edits.py` and once for `shell_gotchas_proof.py`.
+
+| Test | What it covers |
+| --- | --- |
+| `test_installed_hook_does_not_run_cached_dependency_bytecode` | A pyc whose recorded timestamp and size match the source is planted beside the installed copy. The installed hook, run directly, must not run it. |
+| `test_installed_hook_does_not_run_unchecked_hash_bytecode` | The same for an unchecked-hash pyc. |
+| `test_self_test_does_not_run_cached_dependency_bytecode` | The installer's own self-test. It plants a timestamp-valid pyc, then `--check` and `--apply` must both exit 0. |
+
+Only the two installed-hook tests exercise the loader against both cache types. The self-test
+copies the verified bytes into a fresh directory and runs them under `python3 -IB`, so it never
+sees a planted pyc. It checks the installer's design, not the loader. Replacing
+`_SourceOnlyLoader` with the default `SourceFileLoader` fails the four installed-hook cases and
+leaves the self-test cases green. Rerun on 3.11, 3.12 and 3.13:
+`uv run --no-project --python 3.11 --with pytest python -m pytest -q tests/test_install_shell_hooks.py -k bytecode`.
