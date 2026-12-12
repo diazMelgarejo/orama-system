@@ -748,7 +748,7 @@ def _grep_proves(tokens: list[str], negated: bool, old: str | None, new: str | N
     """
     if negated:
         return False
-    pattern, files, i, invert = None, [], 1, False
+    pattern, files, i, invert, fixed, fold = None, [], 1, False, False, False
     while i < len(tokens):
         token = tokens[i]
         if token == "--":
@@ -761,9 +761,12 @@ def _grep_proves(tokens: list[str], negated: bool, old: str | None, new: str | N
         if token in ("-f", "--file") or token.startswith("--file="):
             return False  # pattern-file semantics are not visible here
         if token.startswith("-") and token != "-":
-            if not token.startswith("--") and "f" in token:
+            short = not token.startswith("--")
+            if short and "f" in token:
                 return False
-            invert = invert or token == "--invert-match" or (not token.startswith("--") and "v" in token)
+            invert = invert or token == "--invert-match" or (short and "v" in token)
+            fixed = fixed or token == "--fixed-strings" or (short and "F" in token)
+            fold = fold or token == "--ignore-case" or (short and "i" in token)
         elif pattern is None:
             pattern = token
         else:
@@ -775,7 +778,28 @@ def _grep_proves(tokens: list[str], negated: bool, old: str | None, new: str | N
         return False
     if old is not None and pattern == old:
         return False  # finding the old text is the failure, not the proof
-    return True
+    return _relates_to_replacement(pattern, new, fixed=fixed, fold=fold)
+
+
+def _relates_to_replacement(pattern: str, new: str | None, *, fixed: bool, fold: bool) -> bool:
+    """Whether finding *pattern* is evidence for the replacement text *new*.
+
+    The pattern must contain the replacement or match it. When the final text is unknown (no
+    substitution, a deletion, or a replacement using `&` or `\\1`) any non-vacuous pattern counts.
+    """
+    if not new or "&" in new or re.search(r"\\[0-9]", new):
+        return True
+    literal = re.sub(r"\\(.)", r"\1", new)
+    if fold:
+        pattern, literal = pattern.lower(), literal.lower()
+    if literal in pattern:
+        return True
+    if fixed:
+        return pattern in literal
+    try:
+        return re.search(pattern, literal) is not None
+    except re.error:
+        return pattern in literal
 
 
 def _is_proof(raw: str, edit_raw: str) -> bool:

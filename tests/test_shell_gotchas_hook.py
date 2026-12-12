@@ -783,3 +783,28 @@ def test_shell_redirections_are_not_interpreter_arguments(header: str, edits: bo
 def test_writable_attribute_open_calls_are_writes(body: str, edits: bool, cwd: str) -> None:
     """`Path.open` takes the mode first; `io.open` and friends take it second, like built-in open."""
     assert (UNCHAINED in _ids(f"python3 <<'EOF'\n{body}\nEOF\npytest -q", cwd)) is edits, body
+
+
+@pytest.mark.parametrize("proof", [
+    "grep -q unrelated f.py",
+    "grep -Fq other f.py",
+    "grep -q -e unrelated f.py",
+])
+def test_grep_for_text_unrelated_to_the_replacement_is_not_proof(proof: str, cwd: str) -> None:
+    """`s/old/new/` then `grep unrelated` succeeds whether or not the edit landed."""
+    ids = _ids(f"{EDIT} && {proof} && pytest -q", cwd)
+    assert UNPROVEN in ids and UNCHAINED not in ids, proof
+
+
+@pytest.mark.parametrize("proof", [
+    "grep -q 'x = new' f.py",
+    "grep -qi NEW f.py",
+])
+def test_grep_for_the_replacement_in_context_still_proves_it(proof: str, cwd: str) -> None:
+    """Positive control: a pattern that contains or matches the replacement is related evidence."""
+    assert UNPROVEN not in _ids(f"{EDIT} && {proof} && pytest -q", cwd), proof
+
+
+def test_substitution_with_backreferences_keeps_the_existing_proof_rule(cwd: str) -> None:
+    """When the replacement uses & or \\1 its final text is unknown, so any non-old grep still counts."""
+    assert UNPROVEN not in _ids("sed -i '' 's/old\\(x\\)/new\\1/' f.py && grep -q newx f.py && pytest -q", cwd)
