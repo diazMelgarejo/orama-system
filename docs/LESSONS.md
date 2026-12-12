@@ -794,3 +794,36 @@ active harness guidance together. Preserve superseded identifiers in the
 explicit deny list so old commands fail closed rather than silently retaining
 an obsolete default. A policy-selected value such as `medium` remains distinct
 from the provider's own default and must be enforced explicitly.
+
+## 2026-12-12 — Aguara TOXIC_002: one new signal completed an old pair
+
+The `aguara (agent-surface)` job on PR #540 failed at `c293fff6` while the scanner was unchanged.
+The pin (`2ad546a9`, aguara v0.27.0), the cache key, the 193 rules and the 158 Low/Medium "new"
+findings were all identical to the passing run at `f7109a53`. The only difference was one High
+finding. TOXIC_002 is a whole-file regex co-occurrence: a credential-path read pattern plus a direct
+`exec`/`eval` call. The read pattern was an old negative example inside the shell hook's secret-file
+rule. The new hook loader that compiled and executed sibling source supplied the call. The rule is
+sensitive, so no baseline can silence it, and `--ci` fails on High. Two plausible narratives were
+wrong: an "unpinned upstream release" and "regenerate the baseline".
+
+The fix removed the hazard, not the finding. The siblings now load through a `SourceFileLoader`
+subclass that always compiles current source, which also closes the unchecked-hash bytecode case the
+old loader never tested. Lessons: diff the passing and failing logs before reading any explanation;
+rebuild the pinned scanner and reproduce exact counts; read the rule source; probe each signal on
+copies. Prose under a scan root is scanned too, so describe trigger categories without spelling
+them. Cards:
+[Aguara](../bin/orama-system/skills/security/references/aguara-scanner-reference-card.md),
+[source-only loading](../bin/orama-system/skills/shell-hygiene/references/source-only-sibling-loading-reference-card.md),
+[CI parity before push](../bin/orama-system/references/ci-parity-prepush-reference-card.md).
+
+## 2026-12-12 — Pre-push parity and "known" test failures
+
+Two pushes in the 2026-12-11 round failed only CI's commit-range hygiene check. It scans committed
+history with `--address-diff-base`/`--address-diff-head`, which the local default run does not. Commit
+first, then run it that way. Fixture addresses are assembled at run time.
+
+Four failures carried as "known environmental" were test defects. IPv6 cases should skip only when an
+AF_INET6 probe fails. A chmod-based permission test passes under root, so inject the error instead.
+A ResourceWarning recorder counted earlier tests' garbage, so collect first. The Markdown gate needs
+the pinned linter that CI installs. Prove each fix with a mutation, and with a deliberately leaky test
+run first.

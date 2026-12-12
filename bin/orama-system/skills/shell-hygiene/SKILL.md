@@ -379,6 +379,10 @@ macOS and BSD tool differences beyond the hook’s coverage (the agent shell's u
 itemize codes, `sha256sum`, hardcoded tool paths, `/private/var`, bash 3.2, LibreSSL, `flock`) are in
 [`references/macos-bsd-quirks.md`](references/macos-bsd-quirks.md).
 
+The hook loads its sibling modules from source only, never from cached bytecode and never through
+a direct `exec` call; the design and its tests are in
+[`references/source-only-sibling-loading-reference-card.md`](references/source-only-sibling-loading-reference-card.md).
+
 ## Enforced by hooks (provision and re-create)
 
 The traps above, and the other zsh and macOS ones agents keep hitting, are stopped before the
