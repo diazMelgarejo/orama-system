@@ -26,6 +26,7 @@ A failure carried from round to round as "known" is debt. Fix the test.
 | A permission test passes the write it expects to fail | Root ignores `chmod` (containers, CI); NTFS ignores it too | Inject the error (monkeypatch the write to raise `PermissionError`) |
 | A `ResourceWarning` test fails only in the full suite | `gc.collect()` inside an `"always"` recorder collects earlier tests' garbage | Collect before the recorder starts |
 | A timing bound fails under load | The measured span includes interpreter start-up | Measure from a readiness barrier, and only if the failure is actually observed |
+| A test hangs only in an agent shell, spinning one CPU | A fixture shim execs `shutil.which(tool)`, which is the harness's wrapper; the wrapper looks its own name up on PATH and finds the shim again | Resolve shim targets from system directories first: `shutil.which(name, path=os.defpath) or shutil.which(name)` |
 
 Prove each fix twice: the new test passes after a deliberately leaky or slow test runs first, and a
 mutation of the code under test still makes it fail.

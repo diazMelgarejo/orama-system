@@ -120,7 +120,9 @@ def _run_fallback(
         ),
     )
     for name in (digest_tool, "awk", "gzip", "mktemp", "rm", "chmod"):
-        real = shutil.which(name)
+        # System directories first: a caller's PATH can hold a wrapper (an agent harness's `rm`
+        # guard) that re-resolves its own name on PATH, finds this shim, and loops forever.
+        real = shutil.which(name, path=os.defpath) or shutil.which(name)
         assert real, f"the host has no {name}"
         _write_exec(bin_dir / name, f"#!/bin/sh\nexec {real} \"$@\"\n")
 
