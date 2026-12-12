@@ -69,6 +69,9 @@ _edit_test_pairs = _edits._edit_test_pairs
 _edit_then_test_unchained = _edits._edit_then_test_unchained
 _mask_quotes = _edits._mask_quotes
 _test_reached = _edits._test_reached
+_simulate = _edits._simulate
+LITERAL_STATUS = _edits.LITERAL_STATUS
+SYNTAX_WORD = re.compile(r"[})]|fi|done|esac|then|do|else|set\b.*|(?:\[\[?|test)[ \t]+\"?\$\?.*")  # not a command that can fail
 strip_heredocs = _edits.strip_heredocs
 _is_proof = _load_sibling("shell_gotchas_proof")._is_proof
 
@@ -256,12 +259,20 @@ def _edit_then_test_unproven(command: str, _cwd: str) -> bool:
 
     A proof counts only when it verifies content (see `_is_proof`) and its own failure keeps the
     test from running (not swallowed by `|| true`, and under the errexit state in force at that point).
+    Every path that reaches the test needs such a proof running on it: the path where nothing fails, and
+    each path where one non-literal command between the edit and the test fails (a skipped or failed
+    check proves nothing on that path). A test no path reaches is not this rule's concern.
     """
-    for between, raw, errexit, return_ok in _edit_test_pairs(command):
+    for between, raw, opts, return_ok in _edit_test_pairs(command):
         elements = _command_list(between, raw, return_ok)
-        if not any(_is_proof(element[2], elements[0][2]) and not _test_reached(elements, k, errexit)
-                   for k, element in enumerate(elements)):
-            return True
+        last = len(elements) - 1
+        proofs = [k for k, element in enumerate(elements[:last]) if _is_proof(element[2], elements[0][2], _cwd)]
+        paths = [frozenset()] + [frozenset({m}) for m in range(1, last) if elements[m][1] not in LITERAL_STATUS and not SYNTAX_WORD.fullmatch(elements[m][1])]
+        for faults in paths:
+            reached, executed = _simulate(elements, faults, opts)
+            if reached and not any(k in executed and k not in faults
+                                   and not _test_reached(elements, faults | {k}, opts) for k in proofs):
+                return True
     return False
 
 

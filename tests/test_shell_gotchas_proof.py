@@ -1,5 +1,6 @@
 """Direct tests for the grep proof parser."""
 import importlib.util
+import os
 from pathlib import Path
 
 import pytest
@@ -31,3 +32,48 @@ spec.loader.exec_module(proof)
 def test_grep_proofs(command: str, expected: bool) -> None:
     """Recognize supported checks without mistaking unrelated matches for evidence."""
     assert proof._is_proof(command, "sed -i 's/old/new/' f.py") is expected
+
+
+EDIT = "sed -i 's/old/new/' f.py"
+
+
+@pytest.fixture
+def proof_dir(tmp_path: Path) -> Path:
+    """A directory with f.py, g.py and (where the OS allows) a hardlink and a symlink to f.py."""
+    (tmp_path / "f.py").write_text("old\n", encoding="utf-8")
+    (tmp_path / "g.py").write_text("new\n", encoding="utf-8")
+    try:
+        os.link(tmp_path / "f.py", tmp_path / "hard.py")
+        os.symlink("f.py", tmp_path / "link.py")
+    except (OSError, NotImplementedError):
+        pass
+    return tmp_path
+
+
+@pytest.mark.parametrize(("command", "expected"), [
+    ("cmp -s f.py ./f.py", False),
+    ("cmp -s ./f.py f.py", False),
+    ("cmp -s f.py g.py", True),
+    ("cmp -s f.py hard.py", False),
+    ("cmp -s f.py link.py", False),
+    ("cmp -s f.py ABS", False),
+    ("diff -q f.py ./f.py", False),
+    ("diff --brief f.py hard.py", False),
+    ("diff -q f.py g.py", True),
+    ("cmp -s f.py missing.py", True),
+    ("cmp -s nofile ./nofile", False),
+    ("cmp -s nofile other", True),
+])
+def test_same_file_comparison_is_not_a_proof(command: str, expected: bool, proof_dir: Path) -> None:
+    """A cmp/diff of a file with itself (names, links or aliases) proves nothing; distinct operands do."""
+    for alias in ("hard.py", "link.py"):
+        if alias in command and not (proof_dir / alias).exists():
+            pytest.skip(f"{alias} unsupported on this platform")
+    command = command.replace("ABS", str(proof_dir / "f.py"))
+    assert proof._is_proof(command, EDIT, str(proof_dir)) is expected
+
+
+def test_same_file_without_cwd_compares_normalized_paths() -> None:
+    """With no cwd the operands are compared as normalized paths, and nothing is read or created."""
+    assert proof._is_proof("cmp -s a.py ./a.py", EDIT) is False
+    assert proof._is_proof("cmp -s a.py b.py", EDIT) is True

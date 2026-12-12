@@ -1,4 +1,5 @@
 """Conservative recognition of content checks following an edit."""
+import os
 import re
 import shlex
 
@@ -109,8 +110,17 @@ def _grep_proves(tokens: list[str], negated: bool, old: str | None, new: str | N
     return all(p != old and _relates_to_replacement(p, new, fixed=fixed, fold=fold, extended=extended) for p in patterns)
 
 
-def _is_proof(raw: str, edit_raw: str) -> bool:
-    """Whether a supported content check demonstrates the replacement."""
+def _same_file(first: str, second: str, cwd: str) -> bool:
+    """Whether two operands name one file: by identity when both exist (links), else by normalized path."""
+    paths = [os.path.join(cwd, p) if cwd else p for p in (first, second)]
+    try:
+        return os.path.samefile(*paths)
+    except OSError:
+        return os.path.normpath(paths[0]) == os.path.normpath(paths[1])
+
+
+def _is_proof(raw: str, edit_raw: str, cwd: str = "") -> bool:
+    """Whether a supported content check demonstrates the replacement; *cwd* resolves relative operands."""
     text = raw.strip()
     negated = text.startswith("!")
     try:
@@ -129,4 +139,4 @@ def _is_proof(raw: str, edit_raw: str) -> bool:
         return _grep_proves(tokens, negated, old, new)
     operands = [t for t in tokens[1:] if not t.startswith("-")]
     expected = tokens[0] == "cmp" and "-s" in tokens or tokens[0] == "diff" and ("-q" in tokens or "--brief" in tokens)
-    return bool(expected and not negated and len(operands) == 2 and operands[0] != operands[1])
+    return bool(expected and not negated and len(operands) == 2 and not _same_file(*operands, cwd))

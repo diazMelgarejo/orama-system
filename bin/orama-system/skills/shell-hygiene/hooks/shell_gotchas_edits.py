@@ -6,7 +6,7 @@ import ast
 import os
 import re
 import shlex
-from typing import Callable
+from typing import Callable, Collection
 
 STMT = r"(?:^|[;&|(\n]|\bthen\b|\bdo\b|\belse\b)[ \t]*"
 HEREDOC = re.compile(r"(?<!<)<<-?[ \t]*(['\"]?)(\w+)\1[^\n]*\n.*?^[ \t]*\2[ \t]*$", re.S | re.M)
@@ -92,9 +92,11 @@ SET_STMT = re.compile(STMT + r"set(?P<args>[ \t][^;&|\n]*)", re.M)
 # carries on, so `*_EXIT[False]` accepts `exit` alone. Where the context is unknown, `return` is not trusted.
 def _exit_patterns(words: str) -> tuple[re.Pattern[str], re.Pattern[str]]:
     """Build the (failure-exit, success-exit) patterns for an alternation of exit words."""
-    failure = re.compile(r"\|\|[ \t]*(?:\{[^}]*\b(?:" + words + r")\b(?![ \t]+0\b)[^}]*\}"
-                         r"|(?:" + words + r")\b(?![ \t]+0\b)[^;&|\n]*)")
-    success = re.compile(r"&&[ \t]*(?:" + words + r")\b(?![ \t]+0\b)[^;&|\n]*")
+    word = r"(?:" + words + r")\b"
+    # Inside a group the word must start a command: after `{`, `;`, a newline, `&&` or a keyword, never an operand.
+    failure = re.compile(r"\|\|[ \t]*(?:\{(?:[^}]*?(?:[;\n{]|&&|\bthen\b|\bdo\b|\belse\b))?[ \t]*" + word + r"[^}]*\}"
+                         r"|" + word + r"[^;&|\n]*)")
+    success = re.compile(r"&&[ \t]*" + word + r"[^;&|\n]*")
     return failure, success
 
 
@@ -116,6 +118,41 @@ RETURN_MARK = "\x00RETURN\x00"  # a guard's `return`: an exit inside a function,
 FUNCTION_OPEN = re.compile(r"(?:^|(?<=[;&|{(\n]))[ \t]*(?:function[ \t]+[\w:.-]+(?:[ \t]*\([ \t]*\))?|[\w:.-]+[ \t]*\([ \t]*\))"
                            r"[ \t]*\n?[ \t]*\{", re.M)
 LIST_SEPARATORS = re.compile(r"(&&|\|\||;|\n|(?<![&>|])&(?![&>]))")
+EXIT_WORD = re.compile(r"exit\b[^;&|\n]*")
+LEADING_KEYWORDS = re.compile(r"^(?:(?:[{(]|\b(?:then|do|else)\b)[ \t]*)+")
+# Status of a command the analysis can decide without running it; anything else is assumed to succeed.
+LITERAL_STATUS = {"false": 1, "true": 0, ":": 0}
+
+
+def _blank_comments(text: str) -> str:
+    """Blank shell comments (a `#` that starts a word, outside quotes), keeping offsets and newlines."""
+    out, quote, i = list(text), None, 0
+    while i < len(text):
+        char = text[i]
+        if char == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            quote = None if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and (i == 0 or text[i - 1] in " \t\n;&|()<>"):
+            end = text.find("\n", i)
+            end = len(text) if end < 0 else end
+            out[i:end] = " " * (end - i)
+            i = end
+            continue
+        i += 1
+    return "".join(out)
+
+
+def _split_unquoted(text: str, pattern: re.Pattern[str]) -> list[str]:
+    """Split *text* at *pattern* matches found outside quotes and escapes."""
+    pieces, last = [], 0
+    for m in pattern.finditer(_mask_quotes(text)):
+        pieces.append(text[last:m.start()])
+        last = m.end()
+    return pieces + [text[last:]]
 
 
 def _env_split_string(words: list[str], i: int) -> tuple[int, list[str]] | None:
@@ -273,8 +310,8 @@ def _strip_redirections(args: list[str]) -> tuple[list[str], bool | None]:
 
 def _heredoc_consumer(prefix: str, header: str) -> str:
     """Return the stdin interpreter, following direct cat/tee pipelines, or empty for data."""
-    stage_text = prefix.rsplit("|", 1)[-1] + HEREDOC_OPERATOR.sub(" __ORAMA_HEREDOC_STDIN__ ", header, count=1)
-    stages = SINGLE_PIPE.split(_protect_quoted_redirects(stage_text))
+    stage_text = _split_unquoted(prefix, SINGLE_PIPE)[-1] + HEREDOC_OPERATOR.sub(" __ORAMA_HEREDOC_STDIN__ ", header, count=1)
+    stages = _split_unquoted(_protect_quoted_redirects(stage_text), SINGLE_PIPE)
     piped_stdin = False
     for stage in stages:
         argv = _command_argv(stage)
@@ -418,7 +455,7 @@ def _heredoc_edit_ends(command: str) -> list[int]:
         if header.startswith("<<-"):
             body = "\n".join(line.lstrip("\t") for line in body.split("\n"))
         line_start = command.rfind("\n", 0, m.start()) + 1
-        prefix = re.split(r";|&&|\|\|", command[line_start:m.start()])[-1]
+        prefix = _split_unquoted(command[line_start:m.start()], re.compile(r";|&&|\|\|"))[-1]
         operator = HEREDOC_OPERATOR.match(header)
         if operator and _heredoc_writes(prefix, header, body):
             ends.append(m.start() - removed + operator.end())
@@ -426,27 +463,40 @@ def _heredoc_edit_ends(command: str) -> list[int]:
     return ends
 
 
-def _errexit_after(args: str, on: bool) -> bool:
-    """The errexit state after `set <args>`, starting from *on*."""
-    tokens, i = args.split(), 0
+def _options_after(args: str, opts: frozenset[str]) -> frozenset[str]:
+    """The `errexit`/`pipefail` options in force after `set <args>`, starting from *opts*."""
+    tokens, i, now = args.split(), 0, set(opts)
     while i < len(tokens):
         token = tokens[i]
-        if token in ("-o", "+o") and i + 1 < len(tokens):
-            on = (token == "-o") if tokens[i + 1] == "errexit" else on
-            i += 2
-            continue
-        if re.fullmatch(r"[-+][A-Za-z]+", token) and "e" in token:
-            on = token[0] == "-"
+        letters = re.fullmatch(r"([-+])([A-Za-z]+)", token)
+        if letters and "e" in letters[2]:
+            (now.add if letters[1] == "-" else now.discard)("errexit")
+        if letters and letters[2].endswith("o") and i + 1 < len(tokens):
+            if tokens[i + 1] in ("errexit", "pipefail"):
+                (now.add if letters[1] == "-" else now.discard)(tokens[i + 1])
+            i += 1
         i += 1
-    return on
+    return frozenset(now)
 
 
-def _errexit_before(masked: str, end: int) -> bool:
-    """Whether `set -e` / `set -o errexit` is the effective option state at offset *end*."""
-    on = False
-    for m in SET_STMT.finditer(masked, 0, end):
-        on = _errexit_after(m.group("args"), on)
-    return on
+def _options_before(masked: str, end: int) -> frozenset[str]:
+    """Options in force at offset *end*: `set` words that ran, not ones an `&&`/`||` list skipped."""
+    opts, status, sep = frozenset(), 0, ""
+    for piece in LIST_SEPARATORS.split(masked[:end]):
+        if piece in ("&&", "||"):
+            sep = piece
+            continue
+        if piece in (";", "\n", "&"):
+            sep = ""
+            continue
+        text = LEADING_KEYWORDS.sub("", piece.strip())
+        if sep and (status != 0) == (sep == "&&"):
+            continue
+        setting = SET_ELEMENT.fullmatch(text)
+        if setting:
+            opts = _options_after(setting.group("args") or "", opts)
+        status = LITERAL_STATUS.get(text, 0)
+    return opts
 
 
 def _normalize_guards(command: str) -> str:
@@ -486,8 +536,8 @@ def _function_spans(masked: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _edit_test_pairs(command: str) -> list[tuple[str, str, bool, bool]]:
-    """Return (masked text, raw text, errexit effective at the edit, `return` valid) between each edit and the next test.
+def _edit_test_pairs(command: str) -> list[tuple[str, str, frozenset[str], bool]]:
+    """Return (masked text, raw text, options in force at the edit, `return` valid) between each edit and the next test.
 
     A return protects the next test in the same innermost function or at the top level of zsh.
 
@@ -502,8 +552,10 @@ def _edit_test_pairs(command: str) -> list[tuple[str, str, bool, bool]]:
     )
     command = _normalize_guards(command)
     stripped = strip_heredocs(command)
+    stripped = _blank_comments(stripped)  # offsets kept; commented-out text is neither an edit nor a test
     masked = _mask_quotes(stripped)
-    edits = [m.end() for m in EDIT_STMT.finditer(masked)] + _heredoc_edit_ends(command)
+    edits = [m.end() for m in EDIT_STMT.finditer(masked)] + [
+        end for end in _heredoc_edit_ends(command) if stripped[end - 1:end].strip()]
     tests = [m.start("cmd") for m in TEST_STMT.finditer(masked)]
     functions = _function_spans(masked)
     pairs = []
@@ -517,7 +569,7 @@ def _edit_test_pairs(command: str) -> list[tuple[str, str, bool, bool]]:
             between, raw = masked[e:t], stripped[e:t]
             neutral = EXIT_MARK if return_ok else "return"
             pairs.append((between.replace(RETURN_MARK, neutral), raw.replace(RETURN_MARK, neutral),
-                          _errexit_before(masked, e), return_ok))
+                          _options_before(masked, e), return_ok))
     return pairs
 
 
@@ -529,6 +581,28 @@ def _sub(masked: str, raw: str, pattern: re.Pattern[str], replace: Callable[[re.
     return masked, raw
 
 
+def _group_exits(text: str, return_ok: bool) -> bool:
+    """Whether an `|| exit` / `|| { ...; exit; }` match really executes its exit word (not skipped by `false &&`).
+
+    A group whose exit is skipped is rewritten to `|| :`: it runs on failure and then succeeds.
+    """
+    if "{" not in text:
+        return True
+    word = re.compile(r"(?:exit|return)\b" if return_ok else r"exit\b")
+    status, sep = 0, ""
+    for piece in LIST_SEPARATORS.split(text[text.index("{") + 1:text.rindex("}")]):
+        if piece in ("&&", "||"):
+            sep = piece
+        elif piece in (";", "\n", "&"):
+            sep = ""
+        elif not (sep and (status != 0) == (sep == "&&")):
+            command = LEADING_KEYWORDS.sub("", piece.strip())
+            if word.match(command):
+                return True
+            status = LITERAL_STATUS.get(command, 0)
+    return False
+
+
 def _command_list(between: str, raw: str, return_ok: bool = False) -> list[tuple[str, str, str]]:
     """Split the text from an edit to its test into [(separator before, command, raw command)].
 
@@ -536,7 +610,8 @@ def _command_list(between: str, raw: str, return_ok: bool = False) -> list[tuple
     """
     pad = lambda m: (m.group(1) or "") + " " * (len(m.group(0)) - len(m.group(1) or ""))  # noqa: E731
     between, raw = _sub(between, raw, re.compile(r"(&&|\|\|)[ \t]*\\?\n|\\\n"), pad)
-    between, raw = _sub(between, raw, FAILURE_EXIT[return_ok], lambda _m: f"|| {EXIT_MARK}")
+    between, raw = _sub(between, raw, FAILURE_EXIT[return_ok],
+                        lambda m: f"|| {EXIT_MARK}" if _group_exits(m[0], return_ok) else "|| :")
     between, raw = _sub(between, raw, SUCCESS_EXIT[return_ok], lambda _m: f"&& {EXIT_MARK}")
     elements, last, sep = [], 0, ""
     for m in LIST_SEPARATORS.finditer(between):
@@ -548,15 +623,16 @@ def _command_list(between: str, raw: str, return_ok: bool = False) -> list[tuple
     return elements + [(";", "", "")]
 
 
-def _test_reached(elements: list[tuple[str, str, str]], failing: int, errexit: bool) -> bool:
-    """Simulate bash over *elements*: does the last one (the test) still run?
+def _simulate(elements: list[tuple[str, str, str]], failing: Collection[int],
+              opts: frozenset[str]) -> tuple[bool, set[int]]:
+    """Simulate bash over *elements*: (does the last one, the test, still run, indices of the elements that ran).
 
-    Element *failing* exits non-zero and the others succeed, except a `$?` comparison, whose status
+    The elements in *failing* exit non-zero; the others succeed unless they are `false`, and a `$?` comparison
     follows the command before it. `&&`/`||` follow the status of the command before them; errexit
     (changed in statement order by `set` elements) stops the shell only on a failing final command
     of a list, never on the exempt non-final commands of an `&&`/`||` list. `EXIT_MARK` leaves the shell.
     """
-    status, i, last = 0, 0, len(elements) - 1
+    status, i, last, executed = 0, 0, len(elements) - 1, set()
     while i <= last:
         j = i + 1
         while j <= last and elements[j][0] in ("&&", "||"):
@@ -567,22 +643,31 @@ def _test_reached(elements: list[tuple[str, str, str]], failing: int, errexit: b
             if k > i and (status != 0) == (sep == "&&"):
                 continue  # `&&` skips after a failure, `||` after a success
             if k == last:
-                return True
-            if text == EXIT_MARK:
-                return False
+                return True, executed
+            text = LEADING_KEYWORDS.sub("", text)
+            if text == EXIT_MARK or EXIT_WORD.fullmatch(text):
+                return False, executed
+            executed.add(k)
             check = STATUS_TEST.fullmatch(text)
             if check:
                 status = int((status == 0) == (check.group("op") in ("-ne", "!=", "-gt")))
             else:
-                status = 1 if k == failing else 0
+                status = 1 if k in failing else LITERAL_STATUS.get(text, 0)
+                if k in failing and "pipefail" not in opts and SINGLE_PIPE.search(text):
+                    status = 0  # a later pipeline stage decides the status
             setting = SET_ELEMENT.fullmatch(text)
-            if setting and k != failing:
-                errexit = _errexit_after(setting.group("args") or "", errexit)
+            if setting and k not in failing:
+                opts = _options_after(setting.group("args") or "", opts)
             ran = k
-        if errexit and status != 0 and ran == j - 1:
-            return False
+        if "errexit" in opts and status != 0 and ran == j - 1:
+            return False, executed
         i = j
-    return False
+    return False, executed
+
+
+def _test_reached(elements: list[tuple[str, str, str]], failing: Collection[int], opts: frozenset[str]) -> bool:
+    """Whether the last element (the test) still runs when the *failing* elements exit non-zero."""
+    return _simulate(elements, failing, opts)[0]
 
 
 def _edit_then_test_unchained(command: str, _cwd: str) -> bool:
@@ -590,5 +675,5 @@ def _edit_then_test_unchained(command: str, _cwd: str) -> bool:
 
     Printing or comparing `$?` is not handling: only a failure exit on the failing branch stops the test.
     """
-    return any(_test_reached(_command_list(between, raw, return_ok), 0, errexit)
-               for between, raw, errexit, return_ok in _edit_test_pairs(command))
+    return any(_test_reached(_command_list(between, raw, return_ok), (0,), opts)
+               for between, raw, opts, return_ok in _edit_test_pairs(command))

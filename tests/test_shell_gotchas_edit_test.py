@@ -124,7 +124,7 @@ def test_effective_errexit_at_the_edit(command: str, denied: bool, cwd: str) -> 
     ("sed -i '' 's/a/b/' f.py || exit 1; pytest -q", False),
     ("f() { sed -i '' 's/a/b/' f.py || return 1; pytest -q; }; f", False),
     ("sed -i '' 's/a/b/' f.py || { echo x; exit 1; }; pytest -q", False),
-    ("sed -i '' 's/a/b/' f.py || exit 0; pytest -q", True),
+    ("sed -i '' 's/a/b/' f.py || exit 0; pytest -q", False),  # `exit 0` still leaves the shell (bash: test never runs)
     ("sed -i '' 's/a/b/' f.py || echo failed; pytest -q", True),
     ("sed -i '' 's/a/b/' f.py; pytest -q", True),
     ("sed -i '' 's/a/b/' f.py || { echo x; }; pytest -q", True),
