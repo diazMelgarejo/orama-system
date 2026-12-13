@@ -1,0 +1,11 @@
+# Owner identity exemptions, kept in sync with repo_hygiene.py.
+.mailmap
+docs/wiki/08-git-hygiene-and-branching.md
+docs/v2/11-idempotency-and-guard-patterns.md
+scripts/git/audit_attribution.sh
+scripts/git/check_identity.sh
+scripts/git/identity-policy.json
+scripts/review/repo_hygiene.py
+tests/test_audit_engine.py
+docs/next/2026-07-24-plan-unified-identity-audit.md
+docs/plans/2026-07-24-unified-identity-audit-integrated-plan.md
