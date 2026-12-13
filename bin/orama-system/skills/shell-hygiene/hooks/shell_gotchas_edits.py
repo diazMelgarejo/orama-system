@@ -577,7 +577,10 @@ def _edit_reachable(prefix: str) -> bool:
             sep = piece if piece in ("&&", "||") else ""
         elif piece.strip():
             command = LEADING_KEYWORDS.sub("", piece.strip())
-            known = _known_status(command)
+            # A closing brace carries the status of its compound command; it is
+            # not a successful command in its own right. The flat list parser
+            # cannot always recover that status, so keep both possibilities.
+            known = None if command == "}" else _known_status(command)
             outcomes = {0, 1} if known is None else {known}
             statuses = {result for status in statuses for result in (
                 {status} if sep and (status != 0) == (sep == "&&") else outcomes)}

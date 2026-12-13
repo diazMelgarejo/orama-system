@@ -80,7 +80,8 @@ every one of those findings was Low or Medium. The one-line message that marks a
 - Build the pinned binary once per session. Scan a clean export of the commit being pushed, never
   the working tree, which can hold untracked `__pycache__` files.
   - Resolve the pushed ref to a commit id first (`git rev-parse --verify "<pushed-ref>^{commit}"`),
-    then export that id with `git archive <id> <root> config/agent-security` into an empty directory.
+    then extract `git archive <id> <root> config/agent-security | tar -x -C <scan-directory>`
+    into an empty scan directory.
     The matching baseline files must come from that same commit, not the checkout.
   - `HEAD` names the checked-out branch, so it is right only when the push is of `HEAD`. Pushing
     branch B while A is checked out must export B.

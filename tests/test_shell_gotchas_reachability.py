@@ -42,6 +42,8 @@ ROWS: list[tuple[str, str, frozenset[str], str | None]] = [
     ("skipped-edit-continued", f"false &&\n {E}; pytest -q", NONE, "comment"),
     ("taken-edit-continued", f"true &&\n {E}; pytest -q", UP, "both"),
     ("taken-edit", f"true && {E}; pytest -q", UP, "both"),
+    ("failed-group-or-edit", f"{{ false; }} || {E}; pytest -q", UP, "both"),
+    ("true-or-skipped-edit", f"true || {E}; pytest -q", NONE, "comment"),
     ("failed-handler-outer-and", f"{E} || {{ false && exit 1; }} && exit 1; pytest -q", frozenset({U}), "both"),
     # finding 1: braces group that only echoes does not stop the shell
     ("brace-echo", f"{E} || {{ echo exit; }}; pytest -q", UP, "both"),
