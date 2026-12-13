@@ -140,6 +140,9 @@ def test_edit_then_test_flow_table(command: str, expected: frozenset[str], bash_
 
 @pytest.mark.parametrize(("args", "start", "result"), [
     ("-e", set(), {"errexit"}),
+    ("-- -e", set(), set()),
+    ("value -e", set(), set()),
+    ("-- +e", {"errexit"}, {"errexit"}),
     ("-euo pipefail", set(), {"errexit", "pipefail"}),
     ("-eo pipefail", set(), {"errexit", "pipefail"}),
     ("+o pipefail", {"pipefail", "errexit"}, {"errexit"}),

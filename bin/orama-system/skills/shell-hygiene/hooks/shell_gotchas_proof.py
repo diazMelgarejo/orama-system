@@ -119,6 +119,25 @@ def _same_file(first: str, second: str, cwd: str) -> bool:
         return os.path.normpath(paths[0]) == os.path.normpath(paths[1])
 
 
+def _has_unquoted_operator(text: str) -> bool:
+    """Reject shell syntax while preserving quoted and escaped filename characters."""
+    quote = ""
+    escaped = False
+    for char in text:
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+        elif char in "|&<>;()":
+            return True
+    return False
+
+
 def _is_proof(raw: str, edit_raw: str, cwd: str = "") -> bool:
     """Whether a supported content check demonstrates the replacement; *cwd* resolves relative operands."""
     text = raw.strip()
@@ -128,7 +147,7 @@ def _is_proof(raw: str, edit_raw: str, cwd: str = "") -> bool:
         edit_tokens = shlex.split(edit_raw)
     except ValueError:
         return False
-    if not tokens or "|" in tokens or any(t in ("&", "<", ">") for t in tokens):
+    if not tokens or _has_unquoted_operator(text):
         return False
     old = new = None
     for token in edit_tokens:

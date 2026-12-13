@@ -215,12 +215,12 @@ copies them to `~/.claude/hooks/` and registers them under `hooks.PreToolUse` in
 [`skills/shell-hygiene/SKILL.md`](../skills/shell-hygiene/SKILL.md) § Enforced by hooks.
 
 ```bash
-bash bin/orama-system/scripts/install-shell-hooks.sh --check   # read-only; exit 1 on drift
-bash bin/orama-system/scripts/install-shell-hooks.sh --apply   # idempotent; backs up settings first
+bash bin/orama-system/scripts/install-shell-hooks.sh --check --mode enforce   # read-only; exit 1 on drift
+bash bin/orama-system/scripts/install-shell-hooks.sh --apply --mode enforce   # idempotent; backs up settings first
 ```
 
 **Idempotent satisfied:** the installed copies (`shell-gotchas.py`, its two sibling modules and
-`no-workstation-paths.py`) match the canonical files, both hooks are registered, the
+`no-workstation-paths.py`) match the canonical files, both hooks are registered, enforce mode is set, the
 superseded `zsh-reserved-vars.py` registration is gone, and `shell-gotchas.py --self-test` passes.
 
 ---

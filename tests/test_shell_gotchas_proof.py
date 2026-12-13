@@ -77,3 +77,14 @@ def test_same_file_without_cwd_compares_normalized_paths() -> None:
     """With no cwd the operands are compared as normalized paths, and nothing is read or created."""
     assert proof._is_proof("cmp -s a.py ./a.py", EDIT) is False
     assert proof._is_proof("cmp -s a.py b.py", EDIT) is True
+
+
+@pytest.mark.parametrize(("command", "expected"), [
+    ("cmp -s f.py g.py|cat", False),
+    ("cmp -s f.py 'g.py|cat'", True),
+    (r"cmp -s f.py g.py\|cat", True),
+    ("diff -q f.py g.py>out", False),
+])
+def test_operator_punctuation(command: str, expected: bool) -> None:
+    """Reject unquoted operators while retaining punctuation in filenames."""
+    assert proof._is_proof(command, EDIT) is expected

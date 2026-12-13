@@ -38,6 +38,11 @@ PO = frozenset({P})
 # "comment" asserts the shell reaches the test because nothing was attempted.
 # (id, command, expected {U,P} subset, bash mode or None for hook-only)
 ROWS: list[tuple[str, str, frozenset[str], str | None]] = [
+    ("skipped-edit", f"false && {E}; pytest -q", NONE, "comment"),
+    ("skipped-edit-continued", f"false &&\n {E}; pytest -q", NONE, "comment"),
+    ("taken-edit-continued", f"true &&\n {E}; pytest -q", UP, "both"),
+    ("taken-edit", f"true && {E}; pytest -q", UP, "both"),
+    ("failed-handler-outer-and", f"{E} || {{ false && exit 1; }} && exit 1; pytest -q", frozenset({U}), "both"),
     # finding 1: braces group that only echoes does not stop the shell
     ("brace-echo", f"{E} || {{ echo exit; }}; pytest -q", UP, "both"),
     ("brace-echo-quoted", f"{E} || {{ echo \"exit\"; }}; pytest -q", UP, "both"),
@@ -143,8 +148,9 @@ def _expand(command: str, root: Path) -> str:
 def test_hook_reports_exact_edit_rules(name: str, command: str, expected: frozenset[str],
                                        mode: str | None, work: Path) -> None:
     """`evaluate()` reports exactly the expected subset of the unchained/unproven rule ids."""
-    if ("hard.py" in command or "link.py" in command) and not (work / "link.py").exists():
-        pytest.skip("hardlinks or symlinks unsupported here")
+    for alias in ("hard.py", "link.py"):
+        if alias in command and not (work / alias).exists():
+            pytest.skip(f"{alias} unavailable")
     got = _ids(_expand(command, work), str(work)) & {U, P}
     assert got == set(expected), name
 
@@ -164,8 +170,12 @@ def _translate(command: str, edit_ok: bool) -> str:
 def _reaches_test(script: str, tmp: Path) -> bool:
     """Run SCRIPT in Bash inside TMP and report whether the test stub ran."""
     _stage(tmp)
+    for alias in ("hard.py", "link.py"):
+        if alias in script and not (tmp / alias).exists():
+            pytest.skip(f"{alias} unavailable")
+    env = {k: v for k, v in os.environ.items() if k not in {"BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS"}}
     subprocess.run([BASH, "--noprofile", "--norc", "-c", script], cwd=tmp, capture_output=True,
-                   check=False, timeout=30)
+                   check=False, timeout=30, env=env)
     return (tmp / "reached").exists()
 
 

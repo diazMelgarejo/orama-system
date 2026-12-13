@@ -478,6 +478,8 @@ def _options_after(args: str, opts: frozenset[str]) -> frozenset[str]:
     tokens, i, now = args.split(), 0, set(opts)
     while i < len(tokens):
         token = tokens[i]
+        if token == "--" or not re.fullmatch(r"[-+][A-Za-z]+", token):
+            break
         letters = re.fullmatch(r"([-+])([A-Za-z]+)", token)
         if letters and "e" in letters[2]:
             (now.add if letters[1] == "-" else now.discard)("errexit")
@@ -489,6 +491,12 @@ def _options_after(args: str, opts: frozenset[str]) -> frozenset[str]:
     return frozenset(now)
 
 
+def _split_shell_list(text: str) -> list[str]:
+    """Split a masked command list, retaining logical operators across newlines."""
+    continued = re.sub(r"(&&|\|\|)[ \t]*\n", r"\1", text)
+    return LIST_SEPARATORS.split(continued)
+
+
 def _options_before(masked: str, end: int) -> frozenset[str]:
     """Options surely in force at offset *end*: on in every state the shell can be in there.
 
@@ -497,7 +505,7 @@ def _options_before(masked: str, end: int) -> frozenset[str]:
     An option on in only some states counts as off, the reading under which more paths reach a test.
     """
     pieces, sep = [], ""
-    for piece in LIST_SEPARATORS.split(masked[:end]):
+    for piece in _split_shell_list(masked[:end]):
         if piece in ("&&", "||", ";", "\n", "&"):
             sep = piece if piece in ("&&", "||") else ""
             continue
@@ -559,6 +567,29 @@ def _function_spans(masked: str) -> list[tuple[int, int]]:
     return spans
 
 
+def _edit_reachable(prefix: str) -> bool:
+    """Whether the command after prefix can run, accounting for its AND/OR list."""
+    pieces = _split_shell_list(prefix)
+    statuses = {0}
+    sep = ""
+    for piece in pieces:
+        if piece in ("&&", "||", ";", "\n", "&"):
+            sep = piece if piece in ("&&", "||") else ""
+        elif piece.strip():
+            command = LEADING_KEYWORDS.sub("", piece.strip())
+            known = _known_status(command)
+            outcomes = {0, 1} if known is None else {known}
+            statuses = {result for status in statuses for result in (
+                {status} if sep and (status != 0) == (sep == "&&") else outcomes)}
+    return any(not sep or (status == 0) == (sep == "&&") for status in statuses)
+
+
+def _heredoc_reachable(masked: str, end: int) -> bool:
+    """Check the list guard before the command consuming a writing heredoc."""
+    separators = list(LIST_SEPARATORS.finditer(masked, 0, end))
+    return _edit_reachable(masked[:separators[-1].end()] if separators else "")
+
+
 def _edit_test_pairs(command: str) -> list[tuple[str, str, frozenset[str], bool]]:
     """Return (masked text, raw text, options in force at the edit, `return` valid) between each edit and the next test.
 
@@ -577,8 +608,9 @@ def _edit_test_pairs(command: str) -> list[tuple[str, str, frozenset[str], bool]
     stripped = strip_heredocs(command)
     stripped = _blank_comments(stripped)  # offsets kept; commented-out text is neither an edit nor a test
     masked = _mask_quotes(stripped)
-    edits = [m.end() for m in EDIT_STMT.finditer(masked)] + [
-        end for end in _heredoc_edit_ends(command) if stripped[end - 1:end].strip()]
+    edits = [m.end() for m in EDIT_STMT.finditer(masked) if _edit_reachable(masked[:m.start() + (masked[m.start():m.start()+1] in ";&|\n")])] + [
+        end for end in _heredoc_edit_ends(command)
+        if stripped[end - 1:end].strip() and _heredoc_reachable(masked, end)]
     tests = [m.start("cmd") for m in TEST_STMT.finditer(masked)]
     functions = _function_spans(masked)
     pairs = []
@@ -604,17 +636,17 @@ def _sub(masked: str, raw: str, pattern: re.Pattern[str], replace: Callable[[re.
     return masked, raw
 
 
-def _group_exits(text: str, return_ok: bool) -> bool:
+def _group_statuses(text: str, return_ok: bool) -> set[int]:
     """Whether an `|| exit` / `|| { ...; exit; }` match executes its exit word on every path through the group.
 
     The exit can be skipped by `false &&`, or by a command of unknown status that fails before `&& exit`.
-    A group that can finish without exiting is rewritten to `|| :`: it runs on failure and then succeeds.
+    Return the statuses of paths that finish without exiting.
     """
     if "{" not in text:
-        return True
+        return set()
     word = re.compile(r"(?:exit|return)\b" if return_ok else r"exit\b")
     statuses, sep = {0}, ""
-    for piece in LIST_SEPARATORS.split(text[text.index("{") + 1:text.rindex("}")]):
+    for piece in _split_shell_list(text[text.index("{") + 1:text.rindex("}")]):
         if piece in ("&&", "||"):
             sep = piece
             continue
@@ -632,7 +664,19 @@ def _group_exits(text: str, return_ok: bool) -> bool:
                 known = _known_status(command)
                 nxt.update((0, 1) if known is None else (known,))
         statuses = nxt
-    return not statuses
+    return statuses
+
+
+def _group_replacement(text: str, return_ok: bool) -> str:
+    """Represent each possible continuing status of a failure handler."""
+    statuses = _group_statuses(text, return_ok)
+    if not statuses:
+        return f"|| {EXIT_MARK}"
+    if statuses == {0}:
+        return "|| :"
+    if statuses == {1}:
+        return "|| false"
+    return "|| __unknown_group_status"
 
 
 def _command_list(between: str, raw: str, return_ok: bool = False) -> list[tuple[str, str, str]]:
@@ -643,7 +687,7 @@ def _command_list(between: str, raw: str, return_ok: bool = False) -> list[tuple
     pad = lambda m: (m.group(1) or "") + " " * (len(m.group(0)) - len(m.group(1) or ""))  # noqa: E731
     between, raw = _sub(between, raw, re.compile(r"(&&|\|\|)[ \t]*\\?\n|\\\n"), pad)
     between, raw = _sub(between, raw, FAILURE_EXIT[return_ok],
-                        lambda m: f"|| {EXIT_MARK}" if _group_exits(m[0], return_ok) else "|| :")
+                        lambda m: _group_replacement(m[0], return_ok))
     between, raw = _sub(between, raw, SUCCESS_EXIT[return_ok], lambda _m: f"&& {EXIT_MARK}")
     elements, last, sep = [], 0, ""
     for m in LIST_SEPARATORS.finditer(between):
