@@ -275,11 +275,19 @@ def test_main_withholds_registered_paths_in_every_message(tmp_path: Path) -> Non
     assert "dir/plain.md:1" in result.stderr
 
 
+@pytest.mark.parametrize("hostile_index", [False, True], ids=["clean", "alternate-index"])
 def test_production_exemptions_match_hygiene_and_apply_to_staged_blobs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], hostile_index: bool
 ) -> None:
     """The indexed production list preserves hygiene's policy and still blocks other paths."""
-    from test_private_literal_gate import GATE, IDENTITY_REGISTRY, _registry, _run_git, _staged_repo, gate
+    from test_private_literal_gate import GATE, IDENTITY_REGISTRY, LOCAL_ENV_VARS, _registry, _run_git, _staged_repo, gate
+
+    if hostile_index:
+        monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "absent-index"))
+    # The staged-repo helpers already remove these variables from their subprocesses.
+    # The loader invokes git itself, so it must see the same repository and index.
+    for name in LOCAL_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
 
     list_path = "scripts/review/identity_exempt_paths.txt"
     production_list = (GATE.parents[2] / list_path).read_text(encoding="utf-8")
