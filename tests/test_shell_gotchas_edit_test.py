@@ -153,6 +153,13 @@ def test_registry_text_qualifies_errexit_and_names_a_real_proof() -> None:
     assert "git diff --stat" in unproven.hint and "nothing changed" in unproven.hint
 
 
+def test_unchained_hint_explains_a_guarded_setter_or_handler_exit() -> None:
+    """A block on `cd repo && set -e; ...` or `|| { cleanup && exit 1; }` must say why and how to fix it."""
+    hint = {r.id: r for r in sg.RULES}[UNCHAINED].hint
+    assert "`cd repo && set -e`" in hint and "put `set -e` first" in hint
+    assert "`; exit 1`" in hint
+
+
 # --- round 4 (WP-5): content-verifying proofs, interpreter-aware heredocs, ordered status ------
 
 EDIT = "sed -i '' 's/old/new/' f.py"

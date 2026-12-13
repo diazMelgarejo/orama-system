@@ -362,7 +362,9 @@ RULES: tuple[Rule, ...] = (
          "`set -e` is weaker: it does not abort on failures in if-conditions or non-final commands of "
          "`&&`/`||` lists (`set -e; git apply missing.patch || pytest -q` still runs pytest), "
          "and `|| exit 1` (or `if ! ...; then exit 1; fi`) is needed for a handled failure; "
-         "printing `$?` does not stop anything",
+         "printing `$?` does not stop anything; a `set -e` or `exit` placed after `cmd &&` runs only when "
+         "`cmd` succeeds (`cd repo && set -e` leaves errexit off if `cd` fails), so put `set -e` first "
+         "and end a failure handler with `; exit 1`, not `&& exit 1`",
          _edit_then_test_unchained,
          ("sed -i '' 's/a/b/' f.py; pytest -q",
           "python3 - <<'EOF'\nopen('f.py', 'w').write('x')\nEOF\npytest -q",
