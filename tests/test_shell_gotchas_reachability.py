@@ -94,6 +94,18 @@ ROWS: list[tuple[str, str, frozenset[str], str | None]] = [
     ("fully-chained-proof", f"set -e; {SED} && grep -q new f.py && pytest -q", NONE, "proof"),
     ("no-errexit-skipped-grep", f"{SED}; false && grep -q new f.py; pytest -q", UP, "fail"),
     ("edit-exit0-unreachable", f"{SED}; exit 0; pytest -q", NONE, "proof"),
+    # follow-up on finding 4: a setter guarded by a command of unknown status may or may not run
+    ("unknown-and-set-e", f"grep -q needle missing.txt && set -e; {E}; pytest -q", UP, "both"),
+    ("unknown-or-set-plus-e", f"set -e; mycheck || set +e; {E}; pytest -q", UP, "both"),
+    # follow-up on finding 8: several unknown guards can all fail on one path
+    ("two-unknown-guards", f"set -e; {SED}; mycheck && grep -q new f.py; othercheck && grep -q new f.py; pytest -q",
+     PO, "proof"),
+    ("three-unknown-guards", f"set -e; {SED}; a1 && grep -q new f.py; a2 && grep -q new f.py; "
+     f"a3 && grep -q new f.py; pytest -q", PO, "proof"),
+    ("guarded-then-plain-proof", f"set -e; {SED}; mycheck && grep -q new f.py; grep -q new f.py; pytest -q",
+     NONE, "proof"),
+    # an unknown command inside a failure handler can fail and skip the handler's exit
+    ("brace-unknown-and-exit", f"{E} || {{ cleanup && exit 1; }}; pytest -q", UP, "both"),
 ]
 IDS = [row[0] for row in ROWS]
 

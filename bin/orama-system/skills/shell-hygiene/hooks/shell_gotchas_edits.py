@@ -120,8 +120,18 @@ FUNCTION_OPEN = re.compile(r"(?:^|(?<=[;&|{(\n]))[ \t]*(?:function[ \t]+[\w:.-]+
 LIST_SEPARATORS = re.compile(r"(&&|\|\||;|\n|(?<![&>|])&(?![&>]))")
 EXIT_WORD = re.compile(r"exit\b[^;&|\n]*")
 LEADING_KEYWORDS = re.compile(r"^(?:(?:[{(]|\b(?:then|do|else)\b)[ \t]*)+")
-# Status of a command the analysis can decide without running it; anything else is assumed to succeed.
+# Status of a command the analysis can decide without running it. Any other command may succeed or
+# fail, and the path analysis follows both outcomes.
 LITERAL_STATUS = {"false": 1, "true": 0, ":": 0}
+SYNTAX_WORD = re.compile(r"[})]|fi|done|esac|then|do|else|set\b.*|(?:\[\[?|test)[ \t]+\"?\$\?.*")  # not a command that can fail
+ECHO_WORD = re.compile(r"echo\b.*")  # fails only when its output cannot be written, so it counts as succeeding
+
+
+def _known_status(text: str) -> int | None:
+    """The status of a command the analysis can decide without running it, else None (it may go either way)."""
+    if text in LITERAL_STATUS:
+        return LITERAL_STATUS[text]
+    return 0 if SYNTAX_WORD.fullmatch(text) or ECHO_WORD.fullmatch(text) else None
 
 
 def _blank_comments(text: str) -> str:
@@ -480,23 +490,36 @@ def _options_after(args: str, opts: frozenset[str]) -> frozenset[str]:
 
 
 def _options_before(masked: str, end: int) -> frozenset[str]:
-    """Options in force at offset *end*: `set` words that ran, not ones an `&&`/`||` list skipped."""
-    opts, status, sep = frozenset(), 0, ""
+    """Options surely in force at offset *end*: on in every state the shell can be in there.
+
+    `set` words run only on the paths that reach them: an `&&`/`||` list skips them by the status
+    before it, and a command whose status is unknown may go either way, so both outcomes are kept.
+    An option on in only some states counts as off, the reading under which more paths reach a test.
+    """
+    pieces, sep = [], ""
     for piece in LIST_SEPARATORS.split(masked[:end]):
-        if piece in ("&&", "||"):
-            sep = piece
+        if piece in ("&&", "||", ";", "\n", "&"):
+            sep = piece if piece in ("&&", "||") else ""
             continue
-        if piece in (";", "\n", "&"):
-            sep = ""
-            continue
-        text = LEADING_KEYWORDS.sub("", piece.strip())
-        if sep and (status != 0) == (sep == "&&"):
-            continue
-        setting = SET_ELEMENT.fullmatch(text)
-        if setting:
-            opts = _options_after(setting.group("args") or "", opts)
-        status = LITERAL_STATUS.get(text, 0)
-    return opts
+        if piece.strip():
+            pieces.append((sep, LEADING_KEYWORDS.sub("", piece.strip())))
+    states = {(0, frozenset())}  # (status of the last command, options)
+    for index, (sep, text) in enumerate(pieces):
+        ends_list = index + 1 == len(pieces) or pieces[index + 1][0] == ""
+        nxt = set()
+        for status, opts in states:
+            if sep and (status != 0) == (sep == "&&"):
+                nxt.add((status, opts))
+                continue
+            setting = SET_ELEMENT.fullmatch(text)
+            if setting:
+                outcomes, opts = (0,), _options_after(setting.group("args") or "", opts)
+            else:
+                known = _known_status(text)
+                outcomes = (0, 1) if known is None else (known,)
+            nxt.update((s, opts) for s in outcomes if not (s and ends_list and "errexit" in opts))
+        states = nxt
+    return frozenset.intersection(*(opts for _s, opts in states)) if states else frozenset()
 
 
 def _normalize_guards(command: str) -> str:
@@ -582,25 +605,34 @@ def _sub(masked: str, raw: str, pattern: re.Pattern[str], replace: Callable[[re.
 
 
 def _group_exits(text: str, return_ok: bool) -> bool:
-    """Whether an `|| exit` / `|| { ...; exit; }` match really executes its exit word (not skipped by `false &&`).
+    """Whether an `|| exit` / `|| { ...; exit; }` match executes its exit word on every path through the group.
 
-    A group whose exit is skipped is rewritten to `|| :`: it runs on failure and then succeeds.
+    The exit can be skipped by `false &&`, or by a command of unknown status that fails before `&& exit`.
+    A group that can finish without exiting is rewritten to `|| :`: it runs on failure and then succeeds.
     """
     if "{" not in text:
         return True
     word = re.compile(r"(?:exit|return)\b" if return_ok else r"exit\b")
-    status, sep = 0, ""
+    statuses, sep = {0}, ""
     for piece in LIST_SEPARATORS.split(text[text.index("{") + 1:text.rindex("}")]):
         if piece in ("&&", "||"):
             sep = piece
-        elif piece in (";", "\n", "&"):
+            continue
+        if piece in (";", "\n", "&"):
             sep = ""
-        elif not (sep and (status != 0) == (sep == "&&")):
-            command = LEADING_KEYWORDS.sub("", piece.strip())
-            if word.match(command):
-                return True
-            status = LITERAL_STATUS.get(command, 0)
-    return False
+            continue
+        command = LEADING_KEYWORDS.sub("", piece.strip())
+        if not command:
+            continue
+        nxt = set()
+        for status in statuses:
+            if sep and (status != 0) == (sep == "&&"):
+                nxt.add(status)
+            elif not word.match(command):  # an exit word ends that path
+                known = _known_status(command)
+                nxt.update((0, 1) if known is None else (known,))
+        statuses = nxt
+    return not statuses
 
 
 def _command_list(between: str, raw: str, return_ok: bool = False) -> list[tuple[str, str, str]]:
@@ -670,10 +702,69 @@ def _test_reached(elements: list[tuple[str, str, str]], failing: Collection[int]
     return _simulate(elements, failing, opts)[0]
 
 
+def _run_element(text: str, k: int, status: int, opts: frozenset[str], edit_ok: bool,
+                 proofs: Collection[int]) -> tuple[frozenset[str], list[tuple[int, bool]]] | None:
+    """Run element *k*: (options after it, [(status, proved)] per possible outcome), or None if it exits."""
+    if text == EXIT_MARK or EXIT_WORD.fullmatch(text):
+        return None
+    check = STATUS_TEST.fullmatch(text)
+    setting = SET_ELEMENT.fullmatch(text)
+    if check:
+        return opts, [(int((status == 0) == (check.group("op") in ("-ne", "!=", "-gt"))), False)]
+    if k == 0:  # the rest of the edit command
+        failed = 0 if "pipefail" not in opts and SINGLE_PIPE.search(text) else 1
+        return opts, [(0 if edit_ok else failed, False)]
+    if setting:
+        return _options_after(setting.group("args") or "", opts), [(0, False)]
+    known = _known_status(text)
+    if known is not None:
+        return opts, [(known, False)]
+    return opts, [(0, k in proofs), (1, False)]  # unknown status: both outcomes; a proof proves only on success
+
+
+def _reaches_test(elements: list[tuple[str, str, str]], opts: frozenset[str], edit_ok: bool,
+                  proofs: Collection[int] = ()) -> bool:
+    """Whether the test (the last element) can run with no successful proof on the way.
+
+    Follows every path at once: a command of unknown status (including a proof) may succeed or fail,
+    `&&`/`||` follow the status before them, a `set` element changes options for what follows, errexit
+    stops the shell when the final command of an `&&`/`||` list fails, and `EXIT_MARK`/`exit` leave the
+    shell. States are (status, options, proved, ran the list's final command), merged as they repeat,
+    so the work grows with the number of elements, not the number of paths.
+    """
+    last = len(elements) - 1
+    states = {(0, opts, False, False)}
+    i = 0
+    while i < last and states:
+        j = i + 1
+        while j <= last and elements[j][0] in ("&&", "||"):
+            j += 1
+        for k in range(i, j):
+            sep, text = elements[k][0], LEADING_KEYWORDS.sub("", elements[k][1])
+            nxt = set()
+            for status, now, proved, _ran in states:
+                if k > i and (status != 0) == (sep == "&&"):
+                    nxt.add((status, now, proved, False))
+                    continue
+                if k == last:
+                    if not proved:
+                        return True
+                    continue
+                run = _run_element(text, k, status, now, edit_ok, proofs)
+                if run is not None:
+                    after, outcomes = run
+                    nxt.update((s, after, proved or p, k == j - 1) for s, p in outcomes)
+            states = nxt
+        states = {(s, o, p, False) for s, o, p, ran in states if not ("errexit" in o and s and ran)}
+        i = j
+    return any(not proved for _s, _o, proved, _r in states) if i == last else False
+
+
 def _edit_then_test_unchained(command: str, _cwd: str) -> bool:
     """A test still runs after the edit before it failed: `;`, a newline or `||`, errexit not covering it.
 
     Printing or comparing `$?` is not handling: only a failure exit on the failing branch stops the test.
+    Commands of unknown status between the edit and the test may fail as well as succeed.
     """
-    return any(_test_reached(_command_list(between, raw, return_ok), (0,), opts)
+    return any(_reaches_test(_command_list(between, raw, return_ok), opts, edit_ok=False)
                for between, raw, opts, return_ok in _edit_test_pairs(command))
