@@ -702,53 +702,6 @@ def _command_list(between: str, raw: str, return_ok: bool = False) -> list[tuple
     return elements + [(";", "", "")]
 
 
-def _simulate(elements: list[tuple[str, str, str]], failing: Collection[int],
-              opts: frozenset[str]) -> tuple[bool, set[int]]:
-    """Simulate bash over *elements*: (does the last one, the test, still run, indices of the elements that ran).
-
-    The elements in *failing* exit non-zero; the others succeed unless they are `false`, and a `$?` comparison
-    follows the command before it. `&&`/`||` follow the status of the command before them; errexit
-    (changed in statement order by `set` elements) stops the shell only on a failing final command
-    of a list, never on the exempt non-final commands of an `&&`/`||` list. `EXIT_MARK` leaves the shell.
-    """
-    status, i, last, executed = 0, 0, len(elements) - 1, set()
-    while i <= last:
-        j = i + 1
-        while j <= last and elements[j][0] in ("&&", "||"):
-            j += 1
-        ran = None
-        for k in range(i, j):
-            sep, text, _raw = elements[k]
-            if k > i and (status != 0) == (sep == "&&"):
-                continue  # `&&` skips after a failure, `||` after a success
-            if k == last:
-                return True, executed
-            text = LEADING_KEYWORDS.sub("", text)
-            if text == EXIT_MARK or EXIT_WORD.fullmatch(text):
-                return False, executed
-            executed.add(k)
-            check = STATUS_TEST.fullmatch(text)
-            if check:
-                status = int((status == 0) == (check.group("op") in ("-ne", "!=", "-gt")))
-            else:
-                status = 1 if k in failing else LITERAL_STATUS.get(text, 0)
-                if k in failing and "pipefail" not in opts and SINGLE_PIPE.search(text):
-                    status = 0  # a later pipeline stage decides the status
-            setting = SET_ELEMENT.fullmatch(text)
-            if setting and k not in failing:
-                opts = _options_after(setting.group("args") or "", opts)
-            ran = k
-        if "errexit" in opts and status != 0 and ran == j - 1:
-            return False, executed
-        i = j
-    return False, executed
-
-
-def _test_reached(elements: list[tuple[str, str, str]], failing: Collection[int], opts: frozenset[str]) -> bool:
-    """Whether the last element (the test) still runs when the *failing* elements exit non-zero."""
-    return _simulate(elements, failing, opts)[0]
-
-
 def _run_element(text: str, k: int, status: int, opts: frozenset[str], edit_ok: bool,
                  proofs: Collection[int]) -> tuple[frozenset[str], list[tuple[int, bool]]] | None:
     """Run element *k*: (options after it, [(status, proved)] per possible outcome), or None if it exits."""

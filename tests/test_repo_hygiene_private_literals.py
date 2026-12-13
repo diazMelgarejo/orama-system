@@ -273,3 +273,24 @@ def test_main_withholds_registered_paths_in_every_message(tmp_path: Path) -> Non
     assert "zzmachinestem" not in combined
     assert "<withheld-path-" in result.stderr
     assert "dir/plain.md:1" in result.stderr
+
+
+def test_production_exemptions_match_hygiene_and_apply_to_staged_blobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The indexed production list preserves hygiene's policy and still blocks other paths."""
+    from test_private_literal_gate import GATE, IDENTITY_REGISTRY, _registry, _run_git, _staged_repo, gate
+
+    list_path = "scripts/review/identity_exempt_paths.txt"
+    production_list = (GATE.parents[2] / list_path).read_text(encoding="utf-8")
+    _registry(tmp_path, monkeypatch, IDENTITY_REGISTRY)
+    approved = load_repo_hygiene().IDENTITY_DOC_EXCEPTIONS
+    repo = _staged_repo(tmp_path, {list_path: production_list, **{path: "zzowner\n" for path in approved}})
+    exemptions = gate.load_identity_exempt_list(repo, list_path, staged=True)
+    assert exemptions == approved
+    args = ["--staged", "--repo", str(repo), "--identity-exempt-list", list_path]
+    assert gate.main(args) == 0
+    (repo / "notes.md").write_text("zzowner\n", encoding="utf-8")
+    _run_git(repo, "add", "--", "notes.md")
+    assert gate.main(args) == 1
+    assert "private verboten literal in notes.md:1" in capsys.readouterr().err

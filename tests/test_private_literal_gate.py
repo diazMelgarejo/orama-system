@@ -12,8 +12,6 @@ from types import ModuleType
 
 import pytest
 
-from repo_hygiene_testlib import load_repo_hygiene
-
 GATE = Path(__file__).resolve().parents[1] / "scripts" / "git" / "private_literal_gate.py"
 
 
@@ -386,25 +384,6 @@ def _staged_repo(tmp_path: Path, files: Mapping[str, str]) -> Path:
 
 IDENTITY_REGISTRY = BASE_REGISTRY + "owner_name=zzowner\n"
 EXEMPT_LIST = "# exempt paths\n\n./docs/allowed.md\nnotes/ok.md\n"
-
-
-def test_production_exemptions_match_hygiene_and_apply_to_staged_blobs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The indexed production list preserves hygiene's policy and still blocks other paths."""
-    list_path = "scripts/review/identity_exempt_paths.txt"
-    production_list = (GATE.parents[2] / list_path).read_text(encoding="utf-8")
-    _registry(tmp_path, monkeypatch, IDENTITY_REGISTRY)
-    approved = load_repo_hygiene().IDENTITY_DOC_EXCEPTIONS
-    repo = _staged_repo(tmp_path, {list_path: production_list, **{path: "zzowner\n" for path in approved}})
-    exemptions = gate.load_identity_exempt_list(repo, list_path, staged=True)
-    assert exemptions == approved
-    args = ["--staged", "--repo", str(repo), "--identity-exempt-list", list_path]
-    assert gate.main(args) == 0
-    (repo / "notes.md").write_text("zzowner\n", encoding="utf-8")
-    _run_git(repo, "add", "--", "notes.md")
-    assert gate.main(args) == 1
-    assert "private verboten literal in notes.md:1" in capsys.readouterr().err
 
 
 def test_load_identity_exempt_list_parses_staged_and_worktree(tmp_path: Path) -> None:
