@@ -225,6 +225,13 @@ require_merge() {
   fi
 }
 
+# Track the identity-exempt list so commit-clean's staged private-literal gate can load it.
+install_identity_exempt_list() {
+  local repo="$1"
+  mkdir -p "$repo/scripts/review"
+  printf '# fixture exemptions\ndocs/identity.md\n' >"$repo/scripts/review/identity_exempt_paths.txt"
+}
+
 # Create a temp repo with the commit helpers installed and one base commit.
 make_fixture() {
   local dir="$1"
@@ -243,7 +250,9 @@ make_fixture() {
   printf '{"config":{"default":true}}\n' >"$dir/.markdownlint-cli2.jsonc"
   printf '{"default":true}\n' >"$dir/docs/.markdownlint.json"
   printf 'base\n' >"$dir/README.md"
-  git -C "$dir" add README.md .markdownlint-cli2.jsonc docs/.markdownlint.json
+  install_identity_exempt_list "$dir"
+  git -C "$dir" add README.md .markdownlint-cli2.jsonc docs/.markdownlint.json \
+    scripts/review/identity_exempt_paths.txt
   git -C "$dir" commit -q -m "init"
 }
 
