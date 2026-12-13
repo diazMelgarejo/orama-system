@@ -567,21 +567,51 @@ def _function_spans(masked: str) -> list[tuple[int, int]]:
     return spans
 
 
+def _reachability_pieces(text: str) -> list[str] | None:
+    """Split command atoms; return None for ambiguous brace boundaries."""
+    text = re.sub(r"(&&|\|\|)[ \t]*\n", r"\1", text.replace("\\\n", ""))
+    tokens = re.compile(r"&&|\|\||;|\n|(?<![&>|])&(?![&>])|(?<!\S)[{}](?=\s|$|[;&|])")
+    pieces, start, depth = [], 0, 0
+    for match in tokens.finditer(text):
+        if match[0] == "{":
+            if depth == 0 and text[start:match.start()].strip():
+                return None
+            depth += 1
+        elif match[0] == "}":
+            if depth == 0:
+                return None
+            depth -= 1
+        elif depth == 0:
+            pieces.extend((text[start:match.start()], match[0]))
+            start = match.end()
+    return None if depth else pieces + [text[start:]]
+
+
+def _reachability_group_statuses(group: str) -> set[int]:
+    """Use the list evaluator only for literal commands; anything else is uncertain."""
+    supported = all(piece.strip() in LITERAL_STATUS for piece in _split_shell_list(group[1:-1])
+                    if piece not in ("&&", "||", ";", "\n") and piece.strip())
+    return _group_statuses(group, False) if supported else {0, 1}
+
+
 def _edit_reachable(prefix: str) -> bool:
     """Whether the command after prefix can run, accounting for its AND/OR list."""
-    pieces = _split_shell_list(prefix)
-    statuses = {0}
-    sep = ""
+    pieces = _reachability_pieces(prefix)
+    if pieces is None:
+        return True
+    statuses, sep = {0}, ""
     for piece in pieces:
         if piece in ("&&", "||", ";", "\n", "&"):
             sep = piece if piece in ("&&", "||") else ""
         elif piece.strip():
-            command = LEADING_KEYWORDS.sub("", piece.strip())
-            # A closing brace carries the status of its compound command; it is
-            # not a successful command in its own right. The flat list parser
-            # cannot always recover that status, so keep both possibilities.
-            known = None if command == "}" else _known_status(command)
-            outcomes = {0, 1} if known is None else {known}
+            command = piece.strip()
+            if command.startswith("{") and command.endswith("}"):
+                outcomes = _reachability_group_statuses(command)
+            elif "{" in command or "}" in command:
+                outcomes = {0, 1}
+            else:
+                known = _known_status(LEADING_KEYWORDS.sub("", command))
+                outcomes = {0, 1} if known is None else {known}
             statuses = {result for status in statuses for result in (
                 {status} if sep and (status != 0) == (sep == "&&") else outcomes)}
     return any(not sep or (status == 0) == (sep == "&&") for status in statuses)
@@ -597,7 +627,6 @@ def _edit_test_pairs(command: str) -> list[tuple[str, str, frozenset[str], bool]
     """Return (masked text, raw text, options in force at the edit, `return` valid) between each edit and the next test.
 
     A return protects the next test in the same innermost function or at the top level of zsh.
-
     Edits: `sed -i`, `perl -i`, `git apply`, `patch`, and heredocs that write files (a writing
     `cat`/`tee` command line, or a body that writes). Quoted text is ignored in the masked text; the
     raw text, the same length, keeps it so that a proof's pattern can be read.

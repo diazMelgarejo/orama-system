@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -553,3 +554,37 @@ def test_grep_for_the_replacement_in_context_still_proves_it(proof: str, cwd: st
 def test_substitution_with_backreferences_keeps_the_existing_proof_rule(cwd: str) -> None:
     """When the replacement uses & or \\1 its final text is unknown, so any non-old grep still counts."""
     assert UNPROVEN not in _ids("sed -i '' 's/old\\(x\\)/new\\1/' f.py && grep -q newx f.py && pytest -q", cwd)
+
+
+@pytest.mark.parametrize(("prefix", "runs"), [
+    ("{ true; } ||", False),
+    ("{ true; }||", False),
+    ("{ false; } ||", True),
+    ("true ||", False),
+    ("false && { true; true; } ||", True),
+    ("{ false || true; } ||", False),
+    ("{ true && false; } ||", True),
+    ("{ true; \\\n true; } ||", False),
+])
+def test_brace_group_reachability_matches_bash(prefix: str, runs: bool, cwd: str) -> None:
+    """Treat a brace group as one gated command, including its internal list."""
+    marker = "touch marker"
+    subprocess.run(["bash", "-c", f"{prefix} {marker}"], cwd=cwd, check=False)
+    assert (Path(cwd) / "marker").exists() is runs
+    edit = "sed -i 's/a/b/' f.py"
+    assert (UNCHAINED in _ids(f"{prefix} {edit}; pytest", cwd)) is runs
+    assert (UNPROVEN in _ids(f"{prefix} {edit} && pytest", cwd)) is runs
+
+
+@pytest.mark.parametrize(("prefix", "runs"), [
+    ("{ command true; } ||", False),
+    ("{ { true; }; } ||", False),
+    ("{ true | false; } ||", True),
+])
+def test_uncertain_group_status_remains_reachable(prefix: str, runs: bool, cwd: str) -> None:
+    """Unknown commands and unsupported group syntax retain both outcomes."""
+    subprocess.run(["bash", "-c", f"{prefix} touch marker"], cwd=cwd, check=False)
+    assert (Path(cwd) / "marker").exists() is runs
+    edit = "sed -i 's/a/b/' f.py"
+    assert UNCHAINED in _ids(f"{prefix} {edit}; pytest", cwd)
+    assert UNPROVEN in _ids(f"{prefix} {edit} && pytest", cwd)
