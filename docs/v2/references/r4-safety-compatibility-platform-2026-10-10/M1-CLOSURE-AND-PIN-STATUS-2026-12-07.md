@@ -142,3 +142,28 @@ Agate [#5](https://github.com/oramasys/agate/pull/5) and Telos
 pinned producer revisions. Treat the standalone native Windows private
 store CI as additional component evidence. Its results leave the separate
 serving-host and independent-review gates open.
+
+## Preservation publication receipt (2026-12-14)
+
+[Gen-2 evidence prerelease](https://github.com/oramasys/oramasys/releases/tag/m1-gen2-evidence-2026-10-17)
+was published at 17:16:23 UTC (release ID `482001194`). The tag resolves to the exact
+qualification harness commit `902d2a8edc3fb1b9f7a91fe93a8aca6f4f000100`. All
+nine assets were redownloaded and verified before and after publication.
+This closes the asset upload and readback item in the checkpoint above.
+
+| Asset | GitHub asset ID | SHA-256 |
+| --- | ---: | --- |
+| `final-producer-evidence-3.11.zip` | `880786935` | `d50486ca98651138f9ec50a7209c1ba0f9b7a1378293d9ef3aeda9d4d81600cf` |
+| `final-producer-evidence-3.12.zip` | `880787890` | `069ef886e2990a20da82feaad2c08b5b29940e5ce2b3125dfa97f56c29422234` |
+| `provenance-117506819539.json` | `880785375` | `e69936fd20a12660425263ca9988a4c2708871f2ac9395ae3ac24ec81a68e836` |
+| `provenance-117506819581.json` | `880785274` | `a6e82c67b4db1e18044170b5e3413565d6e2d83f7294c514ab6a729f82ff77c9` |
+| `provenance-117512453169.json` | `880785408` | `b695578cb294438d1cca9cae85611d8d383e1c4b66de27b5782e7fe2d27d22d7` |
+| `provenance-117512453337.json` | `880785475` | `2eedaf79fd366b859ce79292ae7fd7828af1f5d96c2002d16748c7e0d66bd1e2` |
+| `provenance-117520080729.json` | `880785497` | `f86c75d8220d81e99e87318a4fe2aad8182e101170121bb6e546290c2ed1ccc7` |
+| `provenance-117520081098.json` | `880785439` | `5841ed1eb9e04fceb5c566ca578b8024a8b449033612ece9564d743efcd1441b` |
+| `SHA256SUMS.txt` | `880785341` | `0ee5c22f6f1065d3b7e0020fede2cd6c0591351db7ec4c6b4bfed5c4e92de82f` |
+
+Classic branch protection still requires operator readback. This prerelease
+preserves hosted qualification evidence. Real-host qualification,
+independent review, promotion and serving authorization retain their
+separate gates.
