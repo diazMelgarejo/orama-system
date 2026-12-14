@@ -221,7 +221,7 @@ titles, bodies, commit messages, or shell history.
     # already assumes root = Path.cwd()); __file__-relative pathing breaks
     # once it's copied out of this exact reference card's own location.
     sys.path.insert(0, str(Path.cwd() / "scripts" / "review"))
-    from repo_hygiene import private_literal_values, openclaw_workspace_root  # noqa: E402
+    from repo_hygiene import private_literal_values  # noqa: E402
 
     KEYS = ("owner_gmail", "owner_name", "forbidden_attribution")
 

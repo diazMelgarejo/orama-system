@@ -37,6 +37,13 @@ the prompt's actual shape:
 - [ ] Type C (8+ step, parallel) prompts route to Mode 3 — and only after
       the "Ask First: spawning the full Mode-3 network" gate is honored.
 
+## Fixture paths
+
+Resolve each `files` entry in `evals.json` relative to the skill root (the
+folder containing `SKILL.md`). For eval 5, supply all four files to the
+evaluation workspace; extract `plan-b.zip` there to read its plan. The source
+file is the live source for this isolated scenario.
+
 ## Sandbox Limitation Note
 
 This repo's live integrations (`gbrain`, `mcp-oramasys` at

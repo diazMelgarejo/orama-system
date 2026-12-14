@@ -462,11 +462,11 @@ check_shell_hooks() {
     _json_set_component "shell_hooks" "warn" "no installer"
     return 0
   fi
-  if out="$(bash "$installer" --check 2>&1)"; then
+  if out="$(bash "$installer" --check --mode enforce 2>&1)"; then
     _ok "0.8 shell hooks installed and registered (shell-gotchas, no-workstation-paths)"
     _json_set_component "shell_hooks" "ok" "in sync"
   else
-    _warn "0.8 shell hooks drifted: run bash bin/orama-system/scripts/install-shell-hooks.sh --apply"
+    _warn "0.8 shell hooks drifted: run bash bin/orama-system/scripts/install-shell-hooks.sh --apply --mode enforce"
     printf '%s\n' "$out" >&2
     _json_set_component "shell_hooks" "warn" "drift"
   fi
@@ -481,10 +481,10 @@ run_shell_hooks() {
     return 0
   fi
   if $DRY_RUN; then
-    echo "[dry-run] bash \"$installer\" --apply"
+    echo "[dry-run] bash \"$installer\" --apply --mode enforce"
     return 0
   fi
-  if bash "$installer" --apply; then
+  if bash "$installer" --apply --mode enforce; then
     _ok "0.8 shell hooks provisioned (idempotent; settings backed up before any change)"
     _json_set_component "shell_hooks" "ok" "applied"
   else

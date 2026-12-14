@@ -241,6 +241,7 @@ When two sides wrote the same content, keep the stronger guarantee from each, dr
 | LINT-007 | **UTF-8 mojibake** — a multibyte lead char (U+00C2–U+00EF) followed by a continuation byte (U+0080–U+00BF) or a cp1252 high-punctuation codepoint. Caused by UTF-8 bytes read as Windows-1252/Latin-1 then re-saved (e.g. an em-dash U+2014 becoming `a-circumflex+euro+quote`); most often a tool reading/writing without explicit `encoding="utf-8"` on a cp1252-default platform (Windows). **Fix:** repair the bytes (per-char cp1252→latin-1 re-encode → decode UTF-8); always pass `encoding="utf-8"` to `open()`. **When documenting mojibake, describe it by codepoint — never paste a literal example, or you trip this rule.** |
 | LINT-008 | **Unapproved `Co-authored-by:` co-author** — a `Co-authored-by:` trailer whose email domain is not in `WELL_KNOWN_COAUTHOR_DOMAIN_SUFFIXES` AND whose name contains no substring from `WELL_KNOWN_COAUTHOR_NAME_MARKERS` in `scripts/git/check_commit_message.sh`. **Fix:** add the agent's domain + name to BOTH arrays in that file (single source of truth in orama-system), verify with a `check_commit_message.sh` smoke test, then sync to PT via `sync-attribution-guard-scripts.sh`. |
 | LINT-009 | **zsh word-splitting in a scripted insertion** — `set -- $var`, `for x in $var`, or a command stored in a variable in any script the `scripting` rank (5) writes or runs through the Bash tool. zsh does not split, so arguments are silently swallowed (2026-11-17: `set -- $spec` made a `gh api` call return 404). **Fix:** explicit arguments, a function, an array, or `printf '%s\n' "$x" \| while IFS= read -r line`. **Advisory, agent-side** — not enforced by `repo_hygiene.py`. Card: [`shell-portability-invariants.md`](../references/shell-portability-invariants.md) invariant 4. |
+| LINT-010 | **Bash 4 construct in a committed shell script** — `${v,,}`/`${v^^}`, `mapfile`/`readarray`, `declare -A`, `&>>`, `\|&`, `${a[-1]}` and similar on a line added to a `*.sh`, `.githooks/*` or bash-shebang file. macOS `/bin/bash` is 3.2, so the script fails there, and a test script can end with status 0 having skipped its checks (2026-12-09). **Fix:** the portable form in the card, or `# bash32: ok (<reason>)` for Linux-only tooling. **Enforced, forward-only** (added lines only) by `scripts/git/check_bash32_compat.py`. Card: [`bash-32-git-script-portability.md`](../skills/git-history-surgery/references/bash-32-git-script-portability.md). |
 
 > LINT-006 and LINT-007 are enforced by `scripts/review/repo_hygiene.py`
 > (`scan_personal_paths` / `scan_openclaw_workstation_layout`, `scan_mojibake`),
@@ -253,6 +254,11 @@ When two sides wrote the same content, keep the stronger guarantee from each, dr
 > `audit_attribution.sh` pre-push). **Single source of truth in orama-system —
 > never hand-edit the downstream copy in PT or AlphaClaw.** Sync via
 > `sync-attribution-guard-scripts.sh <target>`.
+>
+> LINT-010 is enforced by `scripts/git/check_bash32_compat.py` (orama-system canonical,
+> byte-synced to PT): `--staged` from both repos' pre-commit hooks and from
+> `commit-clean.sh`, `--range <base> HEAD` in CI on pull requests. Only lines a commit
+> adds are checked; existing lines are never re-flagged.
 
 ### LINT-008 — Co-Author Attribution Policy
 

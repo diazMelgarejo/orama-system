@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import os
 import re
 import subprocess
 import sys
@@ -12,41 +10,12 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-HOOKS = ROOT / "bin/orama-system/skills/shell-hygiene/hooks"
-GOTCHAS = HOOKS / "shell-gotchas.py"
-
-_spec = importlib.util.spec_from_file_location("shell_gotchas", GOTCHAS)
-assert _spec is not None and _spec.loader is not None
-sg = importlib.util.module_from_spec(_spec)
-sys.modules["shell_gotchas"] = sg
-_spec.loader.exec_module(sg)
+from shell_gotchas_testlib import GOTCHAS, _clean_env, _hook, _ids, cwd, sg
 
 CASES = [(rule.id, case, True) for rule in sg.RULES for case in rule.bad] + [
     (rule.id, case, False) for rule in sg.RULES for case in rule.good
 ]
 
-
-@pytest.fixture
-def cwd(tmp_path: Path) -> str:
-    """A scratch working directory holding one file, for the glob rule."""
-    (tmp_path / "exists.txt").write_text("x", encoding="utf-8")
-    return str(tmp_path)
-
-
-def _ids(command: str, where: str) -> set[str]:
-    return {rule.id for rule in sg.evaluate(command, where)}
-
-
-def _clean_env() -> dict[str, str]:
-    """The inherited environment minus the hook's own controls, so a developer's exports cannot change a test."""
-    return {k: v for k, v in os.environ.items() if k not in {"SHELL_GOTCHAS_MODE", "SHELL_GOTCHAS_LOG"}}
-
-
-def _hook(command: str, where: str, **env: str) -> subprocess.CompletedProcess[str]:
-    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": where})
-    full_env = {**_clean_env(), "SHELL_GOTCHAS_LOG": os.devnull, **env}
-    return subprocess.run([sys.executable, str(GOTCHAS)], input=payload, capture_output=True, text=True, env=full_env)
 
 
 def test_rule_ids_are_unique_and_levels_valid() -> None:
@@ -117,11 +86,13 @@ def test_hook_blocks_with_exit_2_and_names_the_rule(cwd: str) -> None:
 
 
 def test_hook_allows_clean_commands_silently(cwd: str) -> None:
+    """A clean command passes with no output at all."""
     done = _hook("git status -sb", cwd)
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
 
 
 def test_warn_rules_add_context_without_blocking(cwd: str) -> None:
+    """A warn-level rule adds context for the agent but does not block."""
     done = _hook("pkill -f server", cwd)
     assert done.returncode == 0
     context = json.loads(done.stdout)["hookSpecificOutput"]
@@ -129,6 +100,7 @@ def test_warn_rules_add_context_without_blocking(cwd: str) -> None:
 
 
 def test_mode_warn_downgrades_blocks_and_off_disables(cwd: str) -> None:
+    """SHELL_GOTCHAS_MODE=warn downgrades blocks to warnings and =off disables the hook."""
     warned = _hook("git commit", cwd, SHELL_GOTCHAS_MODE="warn")
     assert warned.returncode == 0 and "git-commit-no-message" in warned.stdout
     off = _hook("git commit", cwd, SHELL_GOTCHAS_MODE="off")
@@ -136,6 +108,7 @@ def test_mode_warn_downgrades_blocks_and_off_disables(cwd: str) -> None:
 
 
 def test_malformed_input_never_blocks() -> None:
+    """Input that is not JSON never blocks a command."""
     done = subprocess.run([sys.executable, str(GOTCHAS)], input="not json", capture_output=True, text=True)
     assert done.returncode == 0
 
@@ -184,12 +157,14 @@ def test_env_dump_safe_filter_applies_to_the_env_pipeline_only(cwd: str) -> None
 
 @pytest.mark.parametrize(("selection", "fires"), [("1", False), ("1-", True), ("1,2", True)])
 def test_env_dump_cut_field_selection(selection: str, fires: bool, cwd: str) -> None:
+    """env | cut fires the secret-dump rule only when the selected fields include the values."""
     assert ("secret-env-dump" in _ids(f"env | cut -d= -f{selection}", cwd)) is fires
 
 
 @pytest.mark.parametrize(("args", "fires"), [("-c HEAD", True), ("-C HEAD", False),
                                              ("-c HEAD --no-edit", False)])
 def test_commit_reuse_message_options(args: str, fires: bool, cwd: str) -> None:
+    """git commit fires the no-message rule unless an option reuses or supplies a message."""
     assert ("git-commit-no-message" in _ids(f"git commit {args}", cwd)) is fires
 
 
@@ -208,6 +183,7 @@ def test_commit_reuse_message_options(args: str, fires: bool, cwd: str) -> None:
     ('result="$(( $(mapfile -t items < file) + 1 ))"', True),
 ])
 def test_bash4_rule_distinguishes_quoted_text(command: str, fires: bool, cwd: str) -> None:
+    """The bash4-in-zsh rule ignores bash 4 syntax that appears only inside quoted text."""
     assert ("bash4-in-zsh" in _ids(command, cwd)) is fires
 
 
@@ -227,10 +203,12 @@ def test_bash4_rule_distinguishes_quoted_text(command: str, fires: bool, cwd: st
     (r"""printf '%s\n' 'example: bash -c "echo $(status=1)"'""", False),
 ])
 def test_bash_exemption_is_limited_to_quoted_body(command: str, fires: bool, cwd: str) -> None:
+    """The bash -c exemption for zsh-reserved names covers only the quoted bash body."""
     assert ("zsh-reserved-var" in _ids(command, cwd)) is fires
 
 
 def test_bash_double_quoted_caller_expansions(cwd: str) -> None:
+    """Inside a double-quoted bash -c body, the caller's own expansions are still checked."""
     assert "bash4-in-zsh" in _ids('bash -c "echo $(mapfile -t items)"', cwd)
     assert "bash4-in-zsh" in _ids('bash -c "echo ${value,,}"', cwd)
     assert "bash4-in-zsh" in _ids('bash -c "echo \'${value,,}\'"', cwd)
@@ -250,6 +228,7 @@ def test_bash_double_quoted_caller_expansions(cwd: str) -> None:
     (r'echo \$(status=1)', "zsh-reserved-var", False),
 ])
 def test_quote_sensitive_substitution_corpus(command: str, rule: str, fires: bool, cwd: str) -> None:
+    """Each corpus command fires (or does not fire) its rule according to its quoting."""
     assert (rule in _ids(command, cwd)) is fires
 
 
@@ -258,6 +237,7 @@ def test_quote_sensitive_substitution_corpus(command: str, rule: str, fires: boo
     """echo "$(printf '%s' "$(printf '%s' "'")")"; echo "$(status=1)" """,
 ])
 def test_substitution_quotes_do_not_leak_into_later_statement(command: str, cwd: str) -> None:
+    """Quotes opened inside a command substitution do not leak into the next statement."""
     assert "zsh-reserved-var" in _ids(command, cwd)
 
 
@@ -277,5 +257,6 @@ def test_rendered_table_rows_never_split_on_a_pipe_inside_a_cell() -> None:
 
 
 def test_self_test_passes() -> None:
+    """The hook's built-in self-test passes."""
     done = subprocess.run([sys.executable, str(GOTCHAS), "--self-test"], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr

@@ -211,8 +211,10 @@ def test_markdown_lint_gate_passes_awkward_staged_paths_through_unquoted(
     """Spaces and non-ASCII names reach the linter exactly, not C-quoted.
 
     Without NUL-delimited output git quotes such paths ("caf\\303\\251.md"), so
-    the linter would be handed a name that does not exist. A stub linter records
-    its argv so the test does not depend on markdownlint being installed.
+    the staged snapshot would hold a name that does not exist. The gate hands the
+    linter that snapshot to enumerate (``--no-globs '**/*.md'``), so a stub linter
+    lists the Markdown files in its working directory and prints the one count
+    line the gate requires; the test does not depend on markdownlint being installed.
     """
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -228,7 +230,16 @@ def test_markdown_lint_gate_passes_awkward_staged_paths_through_unquoted(
     (tmp_path / "bin").mkdir()
     record = tmp_path / "argv.txt"
     stub = tmp_path / "bin" / "markdownlint-cli2"
-    stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{record}"\n', encoding="utf-8")
+    stub.write_text(
+        "#!/bin/sh\n"
+        f'find . -name "*.md" -type f | sed "s|^\\./||" > "{record}"\n'
+        # Like the real recorder rule: the verifier requires the load marker, and every processed
+        # file is recorded by its physical path (the gate compares against the real snapshot path).
+        '[ -z "${ORAMA_MDLINT_LOADED:-}" ] || printf 1 > "$ORAMA_MDLINT_LOADED"\n'
+        '[ -z "${ORAMA_MDLINT_RECORD:-}" ] || find "$(pwd -P)" -name "*.md" -type f -print0 >> "$ORAMA_MDLINT_RECORD"\n'
+        f'printf "Linting: %s file(s)\\n" "$(wc -l < "{record}" | tr -d " ")"\n',
+        encoding="utf-8",
+    )
     stub.chmod(0o755)
 
     def git(*args: str) -> None:

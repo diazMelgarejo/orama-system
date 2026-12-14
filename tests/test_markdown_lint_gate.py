@@ -1,5 +1,6 @@
 """Regression coverage for the counted Markdown lint gate."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -9,6 +10,32 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+PINNED_LINTER = "0.17.2"  # the version CI installs (.github/workflows/ci.yml, markdown-lint.yml)
+INSTALL_HINT = (f"npm install --prefix {ROOT} --no-save --no-package-lock --ignore-scripts "
+                f"markdownlint-cli2@{PINNED_LINTER}")
+
+
+def require_pinned_linter() -> None:
+    """Fail in CI, skip locally with the install command, unless the pinned linter is installed.
+
+    These tests run the real markdownlint-cli2 from the repository's node_modules. CI installs it
+    before pytest, so a missing or different linter there is a broken pipeline and must fail; a
+    developer checkout may simply not have run that install yet.
+    """
+    package = ROOT / "node_modules/markdownlint-cli2/package.json"
+    try:
+        version = json.loads(package.read_text(encoding="utf-8")).get("version")
+    except (OSError, ValueError):
+        version = None
+    if version == PINNED_LINTER and (ROOT / "node_modules/.bin/markdownlint-cli2").exists():
+        return
+    found = f"found {version}" if version else "not installed"
+    message = f"markdownlint-cli2 {PINNED_LINTER} is required ({found}); install it with: {INSTALL_HINT}"
+    if os.environ.get("CI"):
+        pytest.fail(message)
+    pytest.skip(message)
 
 
 def git(repo: Path, *args: str) -> str:
@@ -51,6 +78,7 @@ def test_debt_scan_rejects_zero_files(repo: Path) -> None:
 
 def test_real_scan_counts_first_party_and_excludes_vendor_and_environments(repo: Path) -> None:
     """The real linter scans first-party files but skips excluded trees."""
+    require_pinned_linter()
     for name in ("good.md", "vendor/bad.md", ".venv/bad.md", "venv/bad.md",
                  ".tox/bad.md", ".nox/bad.md", "nested/vendor/bad.md"):
         path = repo / name
@@ -64,6 +92,7 @@ def test_real_scan_counts_first_party_and_excludes_vendor_and_environments(repo:
 
 def test_changed_scan_fails_on_new_violation_and_skips_no_changes(repo: Path) -> None:
     """Changed files must pass lint; an empty change is explicitly skipped."""
+    require_pinned_linter()
     (repo / "good.md").write_text("# Good\n")
     base = commit(repo)
     assert "lint skipped" in run(repo, "changed", "--base", base).stdout

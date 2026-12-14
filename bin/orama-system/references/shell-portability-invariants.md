@@ -1,9 +1,9 @@
 <!-- lint-ignore LINT-013 -->
 # Shell Portability Invariants
 
-> Four invariants every agent and script must honour on this stack: `codex review` needs
-> `< /dev/null`, never bare `timeout` on macOS, the OpenClaw delegation key name, and zsh word
-> splitting. The first three were moved verbatim out of `SKILL.md`; the heading stays there as a pointer.
+> Five invariants every agent and script must honour on this stack: `codex review` needs
+> `< /dev/null`, never bare `timeout` on macOS, the OpenClaw delegation key name, zsh word
+> splitting, and bash 3.2 for committed shell scripts. The first three were moved verbatim out of `SKILL.md`; the heading stays there as a pointer.
 
 ## Shell Portability Invariants (all agents / all scripts)
 
@@ -46,3 +46,9 @@ printf '%s\n' "$multiline" | while IFS= read -r line; do printf '%s\n' "$line"; 
 - A word that starts with `=` expands as `=cmd`: `echo ======` fails ("= not found"). Use
   `printf -- '======\n'`.
 - An unmatched glob aborts the whole command in zsh; quote it or use `find -exec`.
+
+**5. Committed shell scripts run under macOS `/bin/bash` 3.2.** No `${v,,}`, `mapfile`,
+`declare -A`, `&>>` or other bash-4 constructs on new lines, and no bare `"${a[@]}"` of a
+possibly empty array under `set -u`. Enforced (forward-only, added lines) by
+`scripts/git/check_bash32_compat.py` in pre-commit, `commit-clean.sh` and CI. Card:
+[`bash-32-git-script-portability.md`](../skills/git-history-surgery/references/bash-32-git-script-portability.md).

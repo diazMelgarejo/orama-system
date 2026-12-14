@@ -11,11 +11,13 @@
 #   bash install-shell-hooks.sh --check
 #   bash install-shell-hooks.sh --apply         # idempotent: copy, register, back up, self-test
 #   bash install-shell-hooks.sh --apply --claude-home DIR   # DIR instead of $CLAUDE_HOME or ~/.claude
-#   bash install-shell-hooks.sh --apply --mode enforce      # promote from the default warn rollout
+#   bash install-shell-hooks.sh --apply --mode warn         # report only, block nothing
 #
-# shell-gotchas.py is registered in warn mode by default (findings are reported, nothing is blocked)
-# while the rules are tuned: review them with `python3 ~/.claude/hooks/shell-gotchas.py --report`,
-# then promote with --mode enforce. --mode only changes how shell-gotchas.py is registered.
+# shell-gotchas.py is registered in enforce mode on a fresh install (since 2026-12-09): `deny` rules
+# block the command, `warn` rules only add context. --mode warn demotes it; a later plain --apply
+# keeps whichever mode is registered. Review firings with `python3 ~/.claude/hooks/shell-gotchas.py
+# --report`. --mode only changes how shell-gotchas.py is registered. scripts/git/ensure_shell_hooks.sh
+# (run by install-local-hooks.sh on every clone setup) applies --mode enforce explicitly.
 #
 # --apply never replaces settings.json wholesale: it merges, keeps every other key and hook, writes a
 # timestamped settings.json.bak-* first, and retires the superseded zsh-reserved-vars.py registration
@@ -65,6 +67,7 @@ default_home = home.absolute() == Path.home() / ".claude"
 resolved_home = home.resolve()
 apply = mode == "apply"
 HOOKS = (("shell-gotchas.py", "Bash"), ("no-workstation-paths.py", "Write|Edit"))
+GOTCHAS_BUNDLE = ("shell_gotchas_edits.py", "shell_gotchas_proof.py", "shell-gotchas.py")
 LEGACY = (("zsh-reserved-vars.py", "Bash"),)  # superseded by the zsh-reserved-var rule
 issues, actions = [], []
 
@@ -113,8 +116,9 @@ for group in groups:
         invalid_settings()
 settings.setdefault("hooks", {}).setdefault("PreToolUse", groups)
 
-for name, _ in HOOKS:
-    wanted, dest = (src / name).read_bytes(), home / "hooks" / name
+canonical = {name: (src / name).read_bytes() for name in (*GOTCHAS_BUNDLE, "no-workstation-paths.py")}
+for name, wanted in canonical.items():
+    dest = home / "hooks" / name
     if not dest.is_file() or dest.read_bytes() != wanted:
         issues.append(f"hooks/{name} is missing or differs from the canonical copy")
         if apply:
@@ -149,7 +153,7 @@ for name, matcher in HOOKS:
     if not current:
         issues.append(f"{name} is not registered for {matcher}")
         if apply:
-            groups.append({"matcher": matcher, "hooks": [{"type": "command", "command": command_for(name, hook_mode or "warn"), "timeout": 10}]})
+            groups.append({"matcher": matcher, "hooks": [{"type": "command", "command": command_for(name, hook_mode or "enforce"), "timeout": 10}]})
             actions.append(f"registered {name} for {matcher}")
     for entry, registered_mode in current:
         want = hook_mode or registered_mode
@@ -189,8 +193,18 @@ if apply and (merged != original) and any(a.startswith(("registered", "retired")
     json.loads(settings_path.read_text(encoding="utf-8"))  # must still parse
 
 installed = home / "hooks" / "shell-gotchas.py"
-if installed.is_file() and installed.read_bytes() == (src / "shell-gotchas.py").read_bytes():
-    done = subprocess.run([sys.executable, str(installed), "--self-test"], capture_output=True, text=True)
+if all((installed.parent / name).is_file() and (installed.parent / name).read_bytes() == canonical[name]
+       for name in GOTCHAS_BUNDLE):
+    # -B prevents writing bytecode, but Python can still load an existing .pyc.
+    # Run the verified source in a fresh directory so cached installed bytecode
+    # cannot substitute different code for the files we just checked.
+    with tempfile.TemporaryDirectory(prefix="shell-hooks-self-test-") as directory:
+        for name in GOTCHAS_BUNDLE:
+            (Path(directory) / name).write_bytes(canonical[name])
+        runner = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); "
+                  "sys.argv = [sys.argv[1] + '/shell-gotchas.py', '--self-test']; "
+                  "runpy.run_path(sys.argv[0], run_name='__main__')")
+        done = subprocess.run([sys.executable, "-IB", "-c", runner, directory], capture_output=True, text=True)
     if done.returncode:
         issues.append("shell-gotchas.py --self-test failed: " + (done.stderr.strip().splitlines() or ["?"])[0])
 

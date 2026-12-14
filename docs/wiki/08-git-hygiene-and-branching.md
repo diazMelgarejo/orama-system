@@ -447,6 +447,43 @@ Types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `recovery`
 
 ---
 
+## Private-literal commit gate
+
+`scripts/git/private_literal_gate.py` is the canonical gate that keeps workstation-private
+literals (machine stem, account token, local path fragments) out of commits. The values live
+only in the gitignored local registry (`OPENCLAW_VERBOTEN_LITERALS`, else
+`.verboten-literals.local` at the OpenClaw workspace root); never write them in tracked files.
+
+- `scripts/git/commit-clean.sh` runs `private_literal_gate.py --staged` before `git write-tree`.
+  It scans the full staged blob of every staged path, so a literal staged and then removed from
+  the worktree is still refused. CI uses `--tracked` through `scripts/review/repo_hygiene.py`.
+- `forbidden_attribution` is a case-insensitive substring; `verboten_word` is a case-insensitive
+  whole word. Reports are `path:line` and never print the value.
+- Registry grammar, one `key=value` per line:
+  - A full-line comment starts with `#` after optional whitespace.
+  - An unquoted value ends at the first `#` that is preceded by whitespace, so
+    `key=token # note` stores `token`. A `#` with no whitespace before it stays in the value.
+  - A double-quoted value (`key="..."`) is taken literally, with `\"` and `\\` as the only
+    escapes. It is the only way to store a value that contains a space followed by `#`.
+  - Empty values are ignored.
+- Fail-closed opt-in: set `OPENCLAW_PRIVATE_LITERALS_REQUIRED=1` or run
+  `bash scripts/git/install-local-hooks.sh --operator-machine` (sets global git config
+  `openclaw.privateLiteralsRequired`). Required mode exits 1 with
+  `private literal registry missing or incomplete` when the registry is missing, unreadable,
+  empty, or lacks either key. The default install never sets it, so cloud agents are unaffected.
+- Required mode is enforced on both hook routes: the installed `.githooks/pre-commit` runs
+  `private_literal_gate.py --staged` before the hygiene gate, and `scripts/review/repo_hygiene.py`
+  reports the same problem as an error when the gate is required. In optional mode neither adds
+  an error for a missing registry.
+- Path-fragment keys apply only under `.agent/`, except for the path redactor source
+  (`.agent/memory/path_hygiene.py`), whose own patterns contain such fragments. Word,
+  attribution, and phone checks (and identity, where enabled) still apply to that file.
+- Status line on stderr (no contents): `private-literal registry: configured (<n> keys)`, with
+  `, <m> inline comments` appended when inline comments were stripped (a count only), or
+  `missing`, `unreadable`, `empty`, or `not provisioned (CI)`.
+- Perpetua-Tools carries a byte-identical copy through `sync-attribution-guard-scripts.sh`; see
+  its runbook, `docs/coordination/private-literal-gate.md` in that repository.
+
 ## Portable paths in tracked files (no workstation leaks)
 
 `scripts/review/repo_hygiene.py` runs in CI

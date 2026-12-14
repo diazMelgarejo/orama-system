@@ -53,7 +53,7 @@ Ollama models or re-run `setup-embeddings` when those components are already `ok
 | 0.5.1 | Unified embeddings | `setup-embeddings` reports bge-m3 wired | Re-probe only if `ok`; re-run `setup-embeddings` manually to heal |
 | 0.6 | Claude Code + profiles | `claude` on PATH; profiles dir exists under code-review skill | Re-check only |
 | 0.7 | PreCompact hook | `PreCompact` present in `.claude/settings.local.json` | Re-check only |
-| 0.8 | Shell-safety hooks | `install-shell-hooks.sh --check` passes: `shell-gotchas.py` and `no-workstation-paths.py` match the canonical copies and are registered in `~/.claude/settings.json` | `install` runs `--apply` (idempotent, settings backed up first; new installs start in warn mode, promote with `--mode enforce`); never blocks first-run |
+| 0.8 | Shell-safety hooks | `install-shell-hooks.sh --check --mode enforce` passes: `shell-gotchas.py` and `no-workstation-paths.py` match the canonical copies, are registered in `~/.claude/settings.json`, and `shell-gotchas.py` is registered in enforce mode (a warn registration reports drift) | `install` runs `--apply --mode enforce` (idempotent, settings backed up first; enforce is requested explicitly, so a fresh install blocks on deny rules and an existing warn registration is promoted on every run; use `--mode warn` by hand for report-only); an installer failure is recorded as a warning and never blocks first-run |
 | 0.9 | OpenClaw runtime | `install-openclaw-runtime.sh --check` passes: node 24.22.3 is the nvm default, the global openclaw equals the version AlphaClaw pins, the fork build is installed in `~/.alphaclaw`, and the gateway service uses the stable node link | `--apply` repoints and reloads only on change; macOS only; `OPENCLAW_RUNTIME=skip` opts out |
 | — | MCP orchestration stack | **Separate** — see [`install-mcp-stack.sh`](../scripts/install-mcp-stack.sh) | Not part of first-run.done |
 | A.1 | OmniRoute (optional) | Probe only — never blocks first-run | Probe only |
@@ -215,11 +215,12 @@ copies them to `~/.claude/hooks/` and registers them under `hooks.PreToolUse` in
 [`skills/shell-hygiene/SKILL.md`](../skills/shell-hygiene/SKILL.md) § Enforced by hooks.
 
 ```bash
-bash bin/orama-system/scripts/install-shell-hooks.sh --check   # read-only; exit 1 on drift
-bash bin/orama-system/scripts/install-shell-hooks.sh --apply   # idempotent; backs up settings first
+bash bin/orama-system/scripts/install-shell-hooks.sh --check --mode enforce   # read-only; exit 1 on drift
+bash bin/orama-system/scripts/install-shell-hooks.sh --apply --mode enforce   # idempotent; backs up settings first
 ```
 
-**Idempotent satisfied:** both hook files match the canonical copies, both are registered, the
+**Idempotent satisfied:** the installed copies (`shell-gotchas.py`, its two sibling modules and
+`no-workstation-paths.py`) match the canonical files, both hooks are registered, enforce mode is set, the
 superseded `zsh-reserved-vars.py` registration is gone, and `shell-gotchas.py --self-test` passes.
 
 ---

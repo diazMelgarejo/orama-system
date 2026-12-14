@@ -681,57 +681,6 @@ Closed #299, #300, #301, #302 with evidence-based comments (specific file
 correspondences and test results, not just "superseded") pointing to
 #303 → #305. No new PR created — nothing was left to integrate.
 
-## 2026-08-16 — Check for a successful competing integration before assuming an apprentice-pattern branch cluster needs synthesis
-
-### Context
-
-Two "apprentice" branch clusters existed this session, both the same
-underlying pattern: independent parallel attempts at one deliverable,
-created close together, without cross-session awareness. The Tier-5
-pipeline cluster (Perpetua-Tools PRs #347/#348/#349/#350) genuinely needed
-synthesis — no single attempt subsumed the others, so the strongest pieces
-of each were ported into one branch (PT PR #356). Applying that same
-"synthesize a confluence PR" instinct to a second cluster here — orama PRs
-#299 + #300 (one attempt) and #301 + #302 (a second attempt, ~12 minutes
-later) at `ai-cli-mcp` first-run readiness + ORAMASYS mastery P0-P2
-convergence — would have been wrong and wasted work.
-
-### What was actually true
-
-A **third, different** attempt at the same deliverable — PR #303
-(`feat/v1-mcp-first-run-readiness`) stacked with PR #305
-(`feat/v1-mastery-p0-p2-convergence`) — had already merged, 2026-08-10, six
-days before this session's review. Verified directly against current
-`main`, not assumed from PR titles: the tests and scripts #303/#305
-introduced are present, current, and pass (23/23) in a clean clone. Diffing
-each of #299/#300/#301/#302 against current `main` directly showed zero
-genuine gaps — files unique to those branches were either pre-rename
-predecessors of what's now on `main` (main's versions are strict
-supersets), or, in one case, a test asserting the same safety guarantee
-with different wording than what actually landed
-(`"cannot self-approve"` vs main's `"Self-authorize a privileged... step"`
-— same rule, independently-phrased).
-
-### Prevention rule
-
-Before treating an apprentice-pattern branch cluster as needing synthesis:
-check whether a **different** branch/PR pair from the same rough time
-window already completed the integration successfully. `gh pr list --head
-<branch>` and `git diff --stat origin/<branch> origin/main` (or the
-equivalent tree-twin scan) answer this cheaply — grep-ing PR titles for the
-deliverable's name is not enough, since a successful integration attempt
-may use different branch/file names entirely (as it did here: `#303`/`#305`
-share no naming pattern with `#299`-`#302`). Getting this backwards costs a
-full redundant synthesis pass; getting it right is one `git diff --stat`
-and a test run.
-
-### Outcome
-
-Closed #299, #300, #301, #302 with evidence-based comments (specific file
-correspondences and test results, not just "superseded") pointing to
-#303 → #305. No new PR created — nothing was left to integrate.
-
-
 ## 2026-10-06 — Sites readiness: source, migration and authentication are separate gates
 
 A passing build did not detect the missing history-index migration. Verify exact assembled
@@ -794,3 +743,36 @@ active harness guidance together. Preserve superseded identifiers in the
 explicit deny list so old commands fail closed rather than silently retaining
 an obsolete default. A policy-selected value such as `medium` remains distinct
 from the provider's own default and must be enforced explicitly.
+
+## 2026-12-12 — Aguara TOXIC_002: one new signal completed an old pair
+
+The `aguara (agent-surface)` job on PR #540 failed at `c293fff6` while the scanner was unchanged.
+The pin (`2ad546a9`, aguara v0.27.0), the cache key, the 193 rules and the 158 Low/Medium "new"
+findings were all identical to the passing run at `f7109a53`. The only difference was one High
+finding. TOXIC_002 is a whole-file regex co-occurrence: a credential-path read pattern plus a direct
+`exec`/`eval` call. The read pattern was an old negative example inside the shell hook's secret-file
+rule. The new hook loader that compiled and executed sibling source supplied the call. The rule is
+sensitive, so no baseline can silence it, and `--ci` fails on High. Two plausible narratives were
+wrong: an "unpinned upstream release" and "regenerate the baseline".
+
+The fix removed the hazard, not the finding. The siblings now load through a `SourceFileLoader`
+subclass that always compiles current source, which also closes the unchecked-hash bytecode case the
+old loader never tested. Lessons: diff the passing and failing logs before reading any explanation;
+rebuild the pinned scanner and reproduce exact counts; read the rule source; probe each signal on
+copies. Prose under a scan root is scanned too, so describe trigger categories without spelling
+them. Cards:
+[Aguara](../bin/orama-system/skills/security/references/aguara-scanner-reference-card.md),
+[source-only loading](../bin/orama-system/skills/shell-hygiene/references/source-only-sibling-loading-reference-card.md),
+[CI parity before push](../bin/orama-system/references/ci-parity-prepush-reference-card.md).
+
+## 2026-12-12 — Pre-push parity and "known" test failures
+
+Two pushes in the 2026-12-11 round failed only CI's commit-range hygiene check. It scans committed
+history with `--address-diff-base`/`--address-diff-head`, which the local default run does not. Commit
+first, then run it that way. Fixture addresses are assembled at run time.
+
+Four failures carried as "known environmental" were test defects. IPv6 cases should skip only when an
+AF_INET6 probe fails. A chmod-based permission test passes under root, so inject the error instead.
+A ResourceWarning recorder counted earlier tests' garbage, so collect first. The Markdown gate needs
+the pinned linter that CI installs. Prove each fix with a mutation, and with a deliberately leaky test
+run first.
