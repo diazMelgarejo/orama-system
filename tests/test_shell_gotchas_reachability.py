@@ -112,6 +112,10 @@ ROWS: list[tuple[str, str, frozenset[str], str | None]] = [
      f"a3 && grep -q new f.py; pytest -q", PO, "proof"),
     ("guarded-then-plain-proof", f"set -e; {SED}; mycheck && grep -q new f.py; grep -q new f.py; pytest -q",
      NONE, "proof"),
+    # quoted command words are hidden from the ordinary mask, but a hidden word is not an empty slot
+    ("opaque-top-level-or-edit", f"'false' || {E}; pytest -q", UP, "both"),
+    ("literal-group-still-prunes", f"{{ true; }} || {E}; pytest -q", NONE, "comment"),
+    ("opaque-group-then-true-prunes", f"{{ \"false\"; true; }} || {E}; pytest -q", NONE, "comment"),
     # an unknown command inside a failure handler can fail and skip the handler's exit
     ("brace-unknown-and-exit", f"{E} || {{ cleanup && exit 1; }}; pytest -q", UP, "both"),
 ]
@@ -223,3 +227,60 @@ def test_bash_control_skipped_set_e_leaves_errexit_off(tmp_path: Path) -> None:
     taken.mkdir()
     assert _reaches_test(_STUBS[0] + "false && set -e; false; pytest -q", skipped)
     assert not _reaches_test(_STUBS[0] + "true && set -e; false; pytest -q", taken)
+
+
+# --- Quote-hidden commands inside a group guarding an edit ----------------------------------
+# (name, group, Bash status of the group, exact): when `exact`, the hook must reach the edit after
+# `GROUP ||` exactly when Bash does; otherwise the hook deliberately keeps both outcomes
+# (a hidden command's status is unknown unless a later literal settles the group).
+CONT, NL = "\\\n", "\n"
+GROUPS: list[tuple[str, str, int, bool]] = [
+    ("literal-true", "{ true; }", 0, True),
+    ("single-quoted-false", "{ 'false'; }", 1, True),
+    ("double-quoted-false", '{ "false"; }', 1, True),
+    ("literal-then-single", "{ true; 'false'; }", 1, True),
+    ("literal-then-double", '{ true; "false"; }', 1, True),
+    ("opaque-then-true", "{ 'false'; true; }", 0, True),
+    ("quoted-semicolon", "{ 'false;true'; }", 127, True),
+    ("quoted-andand", '{ "true && true"; }', 127, True),
+    ("continuation-before-quoted", "{ true; " + CONT + '"false"; }', 1, True),
+    ("escaped-newline-in-quotes", '{ true; "fal' + CONT + 'se"; }', 1, True),
+    ("comment-hides-quoted", '{ true; # "false"' + NL + "}", 0, True),
+    ("opaque-true-conservative", "{ 'true'; }", 0, False),
+]
+GROUP_IDS = [g[0] for g in GROUPS]
+WRITING = "python3 - <<'EOF'" + PY_BODY
+# A heredoc header is read from its own physical line, so a quote opened on an earlier line (here the
+# `"fal\\<newline>se"` split) is outside what the heredoc-writer detection supports: no finding either way.
+UNSUPPORTED_HEREDOC = {"escaped-newline-in-quotes"}
+
+
+@needs_bash
+@pytest.mark.parametrize(("name", "group", "status", "exact"), GROUPS, ids=GROUP_IDS)
+def test_bash_control_group_status(name: str, group: str, status: int, exact: bool, tmp_path: Path) -> None:
+    """Bash reports the group's exit status and the marker, whether or not the hook can prove it."""
+    done = run_bash_control(f"{group}{NL}rc=$?; echo group-status=$rc; exit $rc", tmp_path)
+    assert (done.returncode, done.stdout) == (status, f"group-status={status}{NL}"), name
+
+
+@pytest.mark.parametrize(("name", "group", "status", "exact"), GROUPS, ids=GROUP_IDS)
+@pytest.mark.parametrize("edit", [E, WRITING], ids=["ordinary-edit", "writing-heredoc"])
+def test_hook_group_gates_edit_by_its_status(name: str, group: str, status: int, exact: bool,
+                                             edit: str) -> None:
+    """Failure-flow (U) and content-proof (P) rules fire independently exactly when the `||` edit is reachable."""
+    if edit == WRITING and name in UNSUPPORTED_HEREDOC:
+        pytest.skip("heredoc header on a line that starts inside a quote is unsupported")
+    suffix = "" if edit == WRITING else "; pytest -q"
+    got = _ids(f"{group} || {edit}{suffix}", ".")
+    reachable = status != 0 or not exact
+    assert (U in got) is reachable, name
+    assert (P in got) is reachable, name
+
+
+@needs_bash
+@pytest.mark.parametrize(("name", "group", "status", "exact"), [g for g in GROUPS if g[3]], ids=[g[0] for g in GROUPS if g[3]])
+def test_bash_edit_after_group_runs_exactly_when_the_hook_reaches_it(
+        name: str, group: str, status: int, exact: bool, tmp_path: Path) -> None:
+    """The edit stand-in's marker exists exactly when the group failed, matching the hook's reachability."""
+    done = run_bash_control(f"{group} || touch edit-ran{NL}echo end", tmp_path)
+    assert (done.returncode, done.stdout, (tmp_path / "edit-ran").exists()) == (0, "end" + NL, status != 0), name

@@ -11,8 +11,8 @@ from typing import Callable, Collection
 STMT = r"(?:^|[;&|(\n]|\bthen\b|\bdo\b|\belse\b)[ \t]*"
 HEREDOC = re.compile(r"(?<!<)<<-?[ \t]*(['\"]?)(\w+)\1[^\n]*\n.*?^[ \t]*\2[ \t]*$", re.S | re.M)
 
-def _mask_quotes(command: str, *, double: bool = True) -> str:
-    """Mask quoted text, retaining double-quoted expansions when requested."""
+def _mask_quotes(command: str, *, double: bool = True, hide: str = " ") -> str:
+    """Mask quoted text with *hide* (blank by default), retaining double-quoted expansions when requested."""
     chars = list(command)
     quote = None
     i = 0
@@ -23,13 +23,11 @@ def _mask_quotes(command: str, *, double: bool = True) -> str:
             i += 2
             continue
         if quote is None and c in "'\"":
-            quote = c
-            chars[i] = " "
+            quote, chars[i] = c, hide
         elif c == quote:
-            quote = None
-            chars[i] = " "
+            quote, chars[i] = None, hide
         elif quote == "'" or (quote == '"' and double):
-            chars[i] = " "
+            chars[i] = hide
         i += 1
     return "".join(chars)
 
@@ -113,6 +111,7 @@ GUARD_STATUS = re.compile(r"[ \t]*(?:;|\n)[ \t]*if[ \t]+(?:\[\[?|test)[ \t]+\"?\
 # A `$?` comparison as a command of its own: its status follows the status of the command before it.
 STATUS_TEST = re.compile(r"(?:\[\[?|test)[ \t]+\"?\$\?\"?[ \t]+(?P<op>-ne|!=|-gt|-eq|==)[ \t]+\"?0\"?[ \t]*(?:\]\]?)?")
 SET_ELEMENT = re.compile(r"set(?P<args>[ \t].*)?$")
+OPAQUE = "\x01"  # stands for quoted text in the reachability view, so a hidden command is not blank
 EXIT_MARK = "\x00EXIT\x00"  # cannot occur in typed text, so a command cannot spoof an exit
 RETURN_MARK = "\x00RETURN\x00"  # a guard's `return`: an exit inside a function, a no-op at the top level
 FUNCTION_OPEN = re.compile(r"(?:^|(?<=[;&|{(\n]))[ \t]*(?:function[ \t]+[\w:.-]+(?:[ \t]*\([ \t]*\))?|[\w:.-]+[ \t]*\([ \t]*\))"
@@ -129,9 +128,7 @@ ECHO_WORD = re.compile(r"echo\b.*")  # fails only when its output cannot be writ
 
 def _known_status(text: str) -> int | None:
     """The status of a command the analysis can decide without running it, else None (it may go either way)."""
-    if text in LITERAL_STATUS:
-        return LITERAL_STATUS[text]
-    return 0 if SYNTAX_WORD.fullmatch(text) or ECHO_WORD.fullmatch(text) else None
+    return LITERAL_STATUS.get(text, 0 if SYNTAX_WORD.fullmatch(text) or ECHO_WORD.fullmatch(text) else None)
 
 
 def _blank_comments(text: str) -> str:
@@ -587,15 +584,23 @@ def _reachability_pieces(text: str) -> list[str] | None:
     return None if depth else pieces + [text[start:]]
 
 
+def _unhide(text: str) -> str:
+    """Name a command slot the lexer hid (`'false'`, `"x"`) `__opaque`; blank hidden operands, which cannot change a status."""
+    return re.sub(r"(?:^|(?<=[;&|{(\n]))([ \t]*)" + OPAQUE + "+", r"\1__opaque", text).replace(OPAQUE, " ")
+
+
 def _reachability_group_statuses(group: str) -> set[int]:
-    """Use the list evaluator only for literal commands; anything else is uncertain."""
-    supported = all(piece.strip() in LITERAL_STATUS for piece in _split_shell_list(group[1:-1])
-                    if piece not in ("&&", "||", ";", "\n") and piece.strip())
-    return _group_statuses(group, False) if supported else {0, 1}
+    """Use the list evaluator only for literal or opaque commands, never for an empty group.
+
+    A hidden command's status is unknown, so the evaluator follows both outcomes through it, and a later literal
+    can still settle the group (`{ 'x'; true; }` succeeds). A group without any command has nothing to prove.
+    """
+    atoms = [p.strip() for p in _split_shell_list(group[1:-1]) if p not in ("&&", "||", ";", "\n") and p.strip()]
+    return _group_statuses(group, False) if atoms and all(a in LITERAL_STATUS or a == "__opaque" for a in atoms) else {0, 1}
 
 
 def _edit_reachable(prefix: str) -> bool:
-    """Whether the command after prefix can run, accounting for its AND/OR list."""
+    """Whether the command after prefix (quoted text hidden as OPAQUE, not blank) can run, accounting for its AND/OR list."""
     pieces = _reachability_pieces(prefix)
     if pieces is None:
         return True
@@ -604,7 +609,7 @@ def _edit_reachable(prefix: str) -> bool:
         if piece in ("&&", "||", ";", "\n", "&"):
             sep = piece if piece in ("&&", "||") else ""
         elif piece.strip():
-            command = piece.strip()
+            command = _unhide(piece.strip())
             if command.startswith("{") and command.endswith("}"):
                 outcomes = _reachability_group_statuses(command)
             elif "{" in command or "}" in command:
@@ -640,9 +645,10 @@ def _edit_test_pairs(command: str) -> list[tuple[str, str, frozenset[str], bool]
     stripped = strip_heredocs(command)
     stripped = _blank_comments(stripped)  # offsets kept; commented-out text is neither an edit nor a test
     masked = _mask_quotes(stripped)
-    edits = [m.end() for m in EDIT_STMT.finditer(masked) if _edit_reachable(masked[:m.start() + (masked[m.start():m.start()+1] in ";&|\n")])] + [
+    opaque = _mask_quotes(stripped, hide=OPAQUE)  # same offsets as masked; reachability tells hidden commands from layout
+    edits = [m.end() for m in EDIT_STMT.finditer(masked) if _edit_reachable(opaque[:m.start() + (masked[m.start():m.start()+1] in ";&|\n")])] + [
         end for end in _heredoc_edit_ends(command)
-        if stripped[end - 1:end].strip() and _heredoc_reachable(masked, end)]
+        if stripped[end - 1:end].strip() and _heredoc_reachable(opaque, end)]
     tests = [m.start("cmd") for m in TEST_STMT.finditer(masked)]
     functions = _function_spans(masked)
     pairs = []
@@ -702,13 +708,7 @@ def _group_statuses(text: str, return_ok: bool) -> set[int]:
 def _group_replacement(text: str, return_ok: bool) -> str:
     """Represent each possible continuing status of a failure handler."""
     statuses = _group_statuses(text, return_ok)
-    if not statuses:
-        return f"|| {EXIT_MARK}"
-    if statuses == {0}:
-        return "|| :"
-    if statuses == {1}:
-        return "|| false"
-    return "|| __unknown_group_status"
+    return "|| " + (EXIT_MARK if not statuses else {(0,): ":", (1,): "false"}.get(tuple(statuses), "__unknown_group_status"))
 
 
 def _command_list(between: str, raw: str, return_ok: bool = False) -> list[tuple[str, str, str]]:
