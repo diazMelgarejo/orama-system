@@ -116,3 +116,29 @@ This record supersedes these stale status lines. Each now carries a forward poin
 
 The pin is now `6d75cfe`. See also
 [architecture status 2026-11-06](../../architecture-status-2026-11-06.md).
+
+## Preservation update (2026-12-14)
+
+Both original run `39070456148` archives were recovered. Their bytes match
+the Actions digests, the `m1-gen2` inventory, and all 19 sealed-file
+digests per cell. Each archive retained its extra unsealed
+`evidence-status.json`. The six source logs were read again. Four CI cells
+showed the non-editable install assertion for Core `6d75cfe`. The two
+evidence cells corroborate installed-set inputs within their own scope.
+Allowlisted provenance summaries preserve the observed job metadata while
+the source logs remain at the original Actions links.
+
+The prerelease draft (ID `482001194`) targets harness `902d2a8e`. The
+upload endpoint refused this session with HTTP 401. Preservation remains
+open until every asset has been uploaded, redownloaded, and verified. The
+original artifacts expire at `2027-01-15T21:19:34Z`.
+
+The active ruleset still lists all ten required contexts and no bypass
+actors. The classic protection endpoint returned HTTP 403. Admin
+enforcement and any classic review requirements remain pending readback.
+
+Agate [#5](https://github.com/oramasys/agate/pull/5) and Telos
+[#7](https://github.com/oramasys/telos/pull/7) were verified merged at the
+pinned producer revisions. Treat the standalone native Windows private
+store CI as additional component evidence. Its results leave the separate
+serving-host and independent-review gates open.
