@@ -124,7 +124,12 @@ publish_on_default_path() {
     current="$(readlink -f "$dest" 2>/dev/null || true)"
     [[ "$current" == "$want" ]] && return 0
   fi
-  mkdir -p "$root"
+  if [[ ! -d "$root" ]]; then
+    if ! mkdir -p "$root" 2>/dev/null && ! sudo -n mkdir -p "$root" 2>/dev/null; then
+      echo "cloud-install: cannot create ${root} (needs write access to parent or passwordless sudo)" >&2
+      return 1
+    fi
+  fi
   if [[ -w "$root" ]]; then
     ln -sfn "$target" "$dest"
   elif ! sudo -n ln -sfn "$target" "$dest" 2>/dev/null; then
