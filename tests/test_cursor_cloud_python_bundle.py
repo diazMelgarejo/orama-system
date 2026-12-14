@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_cloud_install_pins_the_sqlite_floor_bundle() -> None:
+    """Check installer source for the pinned bundle, SQLite floor, and search tools."""
     script = (ROOT / "scripts" / "cursor" / "cloud-install.sh").read_text(
         encoding="utf-8"
     )
@@ -32,6 +33,7 @@ def test_cloud_install_pins_the_sqlite_floor_bundle() -> None:
 
 
 def _functions(names: tuple[str, ...]) -> str:
+    """Extract named shell function definitions from the cloud installer."""
     text = (ROOT / "scripts" / "cursor" / "cloud-install.sh").read_text(encoding="utf-8")
     chunks: list[str] = []
     for name in names:
@@ -42,6 +44,7 @@ def _functions(names: tuple[str, ...]) -> str:
 
 
 def test_publish_on_default_path_links_each_name(tmp_path: Path) -> None:
+    """Check published symlinks and exact gbrain version matching."""
     bind = tmp_path / "bin"
     targets = {}
     for name in ("uv", "uvx", "gbrain"):
@@ -80,6 +83,7 @@ def test_publish_on_default_path_links_each_name(tmp_path: Path) -> None:
 
 
 def test_cloud_install_is_valid_bash() -> None:
+    """Check that the cloud installer passes Bash syntax validation."""
     result = subprocess.run(
         ["bash", "-n", "scripts/cursor/cloud-install.sh"],
         cwd=ROOT,
@@ -91,6 +95,7 @@ def test_cloud_install_is_valid_bash() -> None:
 
 
 def _stub(bindir: Path, name: str, body: str) -> None:
+    """Write an executable POSIX shell stub in bindir."""
     bindir.mkdir(exist_ok=True)
     path = bindir / name
     path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
@@ -98,6 +103,7 @@ def _stub(bindir: Path, name: str, body: str) -> None:
 
 
 def test_failed_gbrain_download_removes_temp_file(tmp_path: Path) -> None:
+    """Check that a failed download reports an error and removes temporary files."""
     stubs = tmp_path / "stubs"
     _stub(stubs, "curl", "exit 22")
     tmpdir = tmp_path / "tmp"
@@ -125,6 +131,7 @@ def test_failed_gbrain_download_removes_temp_file(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write any directory")
 def test_unwritable_publish_dir_without_sudo_fails_with_message(tmp_path: Path) -> None:
+    """Check the diagnostic when publishing fails without passwordless sudo."""
     stubs = tmp_path / "stubs"
     _stub(stubs, "sudo", "exit 1")
     bind = tmp_path / "bin"
