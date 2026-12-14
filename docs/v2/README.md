@@ -310,7 +310,8 @@ orama-system/docs/v2/
   — ratified D-LG-7 umbrella ADR, subsystem contracts, plan T0–T11 and review
   record. The publication restoration and canonical registry-baseline refresh are
   recorded in [the T0 evidence record](references/r4-safety-compatibility-platform-2026-10-10/T0-RESTORATION-AND-REGISTRY-BASELINE-2026-10-10.md);
-  documentation only, with P0 pin promotion still gated.
+  documentation only. Current status (2026-12-07): Core pin is `6d75cfe`; M1 is accepted for its
+  defined scope; see the [M1 closure record](references/r4-safety-compatibility-platform-2026-10-10/M1-CLOSURE-AND-PIN-STATUS-2026-12-07.md).
 
 - [Biafra lockstep remediation record (2026-11-17)](references/biafra/lockstep-remediation-2026-11-17.md)
   — inputs, commit-subject map, verification and review verdicts for PT #516 and orama #519
