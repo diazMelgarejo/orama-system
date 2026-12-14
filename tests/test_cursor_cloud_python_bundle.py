@@ -164,30 +164,73 @@ def test_unwritable_publish_dir_without_sudo_fails_with_message(tmp_path: Path) 
     assert "passwordless sudo is unavailable" in result.stderr
 
 
-@pytest.mark.parametrize("sudo_succeeds", [True, False])
+@pytest.mark.parametrize("sudo_access", ["none", "mkdir", "mkdir-and-ln"])
 @pytest.mark.skipif(os.name != "posix", reason="POSIX shell test")
-def test_missing_publish_dir_uses_sudo_fallback(tmp_path: Path, sudo_succeeds: bool) -> None:
-    """Require noninteractive directory creation or a diagnostic before linking."""
+def test_missing_publish_dir_uses_sudo_fallback(tmp_path: Path, sudo_access: str) -> None:
+    """Check privileged creation, ordinary and privileged linking, and refusal."""
+    if sudo_access == "mkdir-and-ln" and os.geteuid() == 0:
+        pytest.skip("root can write any directory")
+
     stubs = tmp_path / "stubs"
-    _stub(stubs, "mkdir", "exit 1")
-    sudo_body = '[ "$1" = -n ] && [ "$2" = mkdir ] || exit 2\nshift 2\nexec /bin/mkdir "$@"'
-    _stub(stubs, "sudo", sudo_body if sudo_succeeds else "exit 1")
     bind = tmp_path / "missing"
     target = tmp_path / "target"
+    trace = tmp_path / "sudo-calls"
     target.write_text("x", encoding="utf-8")
+    _stub(stubs, "mkdir", "exit 1")
+    _stub(
+        stubs,
+        "sudo",
+        """set -eu
+[ "$1" = -n ] || exit 2
+printf '%s\n' "$*" >> "$SUDO_TRACE"
+shift
+command_name=$1
+shift
+case "$SUDO_ACCESS:$command_name" in
+    mkdir:mkdir) /bin/mkdir "$@" ;;
+    mkdir-and-ln:mkdir)
+        /bin/mkdir "$@"
+        chmod 0555 "$PUBLISH_BIN_DIR"
+        ;;
+    mkdir-and-ln:ln)
+        chmod 0755 "$PUBLISH_BIN_DIR"
+        trap 'chmod 0555 "$PUBLISH_BIN_DIR"' EXIT
+        /bin/ln "$@"
+        ;;
+    *) exit 1 ;;
+esac
+""",
+    )
     script = tmp_path / "harness.sh"
     script.write_text(
         "#!/bin/bash\nset -euo pipefail\n"
-        f'PUBLISH_BIN_DIR="{bind}"\n'
         f"{_functions(('publish_on_default_path',))}\n"
-        f'publish_on_default_path gbrain "{target}"\n', encoding="utf-8"
+        'publish_on_default_path gbrain "$PUBLISH_TARGET"\n',
+        encoding="utf-8",
     )
-    result = subprocess.run(["bash", str(script)], capture_output=True, text=True,
-                            env={"PATH": f"{stubs}:/usr/bin:/bin"}, check=False)
-    if sudo_succeeds:
-        assert result.returncode == 0, result.stderr
-        assert (bind / "gbrain").resolve() == target
-    else:
+    env = {
+        "PATH": f"{stubs}:/usr/bin:/bin",
+        "PUBLISH_BIN_DIR": str(bind),
+        "PUBLISH_TARGET": str(target),
+        "SUDO_ACCESS": sudo_access,
+        "SUDO_TRACE": str(trace),
+    }
+    try:
+        result = subprocess.run(
+            ["bash", str(script)], capture_output=True, text=True, env=env, check=False
+        )
+    finally:
+        if bind.is_dir():
+            bind.chmod(0o755)
+
+    expected_calls = [f"-n mkdir -p {bind}"]
+    if sudo_access == "mkdir-and-ln":
+        expected_calls.append(f"-n ln -sfn {target} {bind / 'gbrain'}")
+    assert trace.read_text(encoding="utf-8").splitlines() == expected_calls
+    if sudo_access == "none":
         assert result.returncode != 0
         assert f"cannot create {bind}" in result.stderr
         assert not bind.exists()
+    else:
+        assert result.returncode == 0, result.stderr
+        assert (bind / "gbrain").resolve(strict=True) == target

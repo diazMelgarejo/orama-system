@@ -44,9 +44,9 @@ review (R6) are **release gates after M1**. They are not part of M1.
 | Sealed files | All 19 sealed files per cell match `sealed-digests.json` | VERIFIED |
 | Extra file | An unsealed `evidence-status.json` is present in each artifact | VERIFIED |
 
-The artifacts expire **2027-01-15T21:19:34Z**. A prerelease `m1-gen2-evidence-2026-10-17`
-(target `902d2a8e…`) to preserve them is staged but **not yet created**. The session API
-refused release creation, so the operator must create it.
+The original Actions artifacts expire **2027-01-15T21:19:34Z**. The prerelease
+was pending on December 7. The [publication receipt](#preservation-publication-receipt-2026-12-14)
+supersedes that status and records the release, tag target, and asset readback.
 
 ## PEP 610 fresh install of `6d75cfe`
 
@@ -64,10 +64,10 @@ refused release creation, so the operator must create it.
 | T2 | Core #11 (`609ff0ed`), Core #12 (`013d6600`), oramasys `99283f78` | VERIFIED merged |
 | Later work | Phylax #30, #31, #33 and oramasys #92 merged CI-green; oramasys `main` `4b34462` has 25/25 green | VERIFIED |
 | Phylax pin in production | Verify-only pin `0c3e860` | VERIFIED |
+| Agate #5 and Telos #7 | Merged at the pinned producer revisions | [VERIFIED on December 14](#preservation-update-2026-12-14) |
 
 ## Still CLAIMED-ONLY (not independently verified here)
 
-- Agate #5 and Telos #7 merges.
 - T2-A test counts.
 - The #55 approval comment `6241262040`.
 - T2-B conformance to REV3 section 6. `budget_ledger.py` named in the plan does not exist;
@@ -84,18 +84,18 @@ open.** Release gates R4 to R8 are open, and `ORAMA_GRANT_SERVING` is unset.
 
 The consumer tracks these tasks in the [Oramasys preservation plan](https://github.com/oramasys/oramasys/pull/105).
 
-1. Verify both original qualification ZIPs against the generation inventory
-   and all sealed digests before creating the prerelease. After upload, fetch
-   the assets again and record the release link, target and verified digests
-   here. Artifact expiry is January 15, 2027. Retain the exact fresh-install
-   job links above and distinguish those logs from the frozen qualification run.
-2. On December 7 the branch endpoint reported protected, and the effective
-   rules listed all eight P0 checks plus two Core gate checks. Preserve them.
-   Classic protection details returned HTTP 403. An authorized operator should
-   verify admin enforcement and required reviews are disabled, reconcile only
-   a confirmed discrepancy and record the readback here. If access is refused,
-   return the exact pending command and error to the operator.
-   [Effective rules](https://api.github.com/repos/oramasys/oramasys/rules/branches/main)
+The [publication receipt](#preservation-publication-receipt-2026-12-14) closes
+the prerequisite to verify both archives, publish the prerelease, and verify
+the assets after upload. The fresh-install job links above remain separate
+from the frozen qualification run.
+
+On December 7 the branch endpoint reported protected, and the effective
+rules listed all eight P0 checks plus two Core gate checks. Preserve them.
+Classic protection details returned HTTP 403. An authorized operator should
+verify admin enforcement and required reviews are disabled, reconcile only
+a confirmed discrepancy and record the readback here. If access is refused,
+return the exact pending command and error to the operator.
+[Effective rules](https://api.github.com/repos/oramasys/oramasys/rules/branches/main)
 
 ## Out of M1
 
@@ -128,10 +128,9 @@ evidence cells corroborate installed-set inputs within their own scope.
 Allowlisted provenance summaries preserve the observed job metadata while
 the source logs remain at the original Actions links.
 
-The prerelease draft (ID `482001194`) targets harness `902d2a8e`. The
-upload endpoint refused this session with HTTP 401. Preservation remains
-open until every asset has been uploaded, redownloaded, and verified. The
-original artifacts expire at `2027-01-15T21:19:34Z`.
+The initial upload attempt to prerelease draft `482001194` returned HTTP 401.
+The [publication receipt](#preservation-publication-receipt-2026-12-14) records
+the completed upload and verification.
 
 The active ruleset still lists all ten required contexts and no bypass
 actors. The classic protection endpoint returned HTTP 403. Admin
