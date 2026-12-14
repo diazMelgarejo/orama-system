@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -43,3 +44,15 @@ def _hook(command: str, where: str, **env: str) -> subprocess.CompletedProcess[s
     payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": where})
     full_env = {**_clean_env(), "SHELL_GOTCHAS_LOG": os.devnull, **env}
     return subprocess.run([sys.executable, str(GOTCHAS)], input=payload, capture_output=True, text=True, env=full_env)
+
+def run_bash_control(script: str, where: str | Path) -> subprocess.CompletedProcess[str]:
+    """Run a fixed shell test without inherited Bash startup configuration."""
+    bash = shutil.which("bash")
+    if not bash:
+        pytest.skip("Bash is unavailable")
+    blocked = {"BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS"}
+    env = {k: v for k, v in os.environ.items() if k not in blocked and not k.startswith("BASH_FUNC_")}
+    return subprocess.run(
+        [bash, "--noprofile", "--norc", "-c", script], cwd=where, env=env,
+        capture_output=True, check=False, text=True, timeout=30,
+    )

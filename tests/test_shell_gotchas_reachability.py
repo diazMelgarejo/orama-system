@@ -17,12 +17,11 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
-from shell_gotchas_testlib import _ids
+from shell_gotchas_testlib import _ids, run_bash_control
 
 U = "edit-then-test-unchained"
 P = "edit-then-test-unproven"
@@ -40,6 +39,8 @@ PO = frozenset({P})
 ROWS: list[tuple[str, str, frozenset[str], str | None]] = [
     ("skipped-edit", f"false && {E}; pytest -q", NONE, "comment"),
     ("skipped-edit-continued", f"false &&\n {E}; pytest -q", NONE, "comment"),
+    ("skipped-group-blank-lines", f"false &&\n\n\n {{ {E}; }}; pytest -q", NONE, "comment"),
+    ("skipped-group-comments", f"true ||\n# comment\n\n# again\n {{ {E}; }}; pytest -q", NONE, "comment"),
     ("taken-edit-continued", f"true &&\n {E}; pytest -q", UP, "both"),
     ("taken-edit", f"true && {E}; pytest -q", UP, "both"),
     ("failed-group-or-edit", f"{{ false; }} || {E}; pytest -q", UP, "both"),
@@ -175,9 +176,7 @@ def _reaches_test(script: str, tmp: Path) -> bool:
     for alias in ("hard.py", "link.py"):
         if alias in script and not (tmp / alias).exists():
             pytest.skip(f"{alias} unavailable")
-    env = {k: v for k, v in os.environ.items() if k not in {"BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS"}}
-    subprocess.run([BASH, "--noprofile", "--norc", "-c", script], cwd=tmp, capture_output=True,
-                   check=False, timeout=30, env=env)
+    run_bash_control(script, tmp)
     return (tmp / "reached").exists()
 
 

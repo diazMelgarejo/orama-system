@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
 
-from shell_gotchas_testlib import _ids, cwd, sg
+from shell_gotchas_testlib import _ids, cwd, run_bash_control, sg
 
 # --- edit-then-test: the code under test must be the edited code (2026-12-09) ---------------
 # The incident: a python heredoc's own assert stopped an edit, but the command continued with
@@ -510,7 +509,7 @@ def test_stdin_duplication_matches_bash(redirects: str, executes: bool, cwd: str
     """Bash applies redirects in order, including self-duplication of the current stdin."""
     header = f"python3 <<'EOF' {redirects}"
     script = f"{header}\nopen('marker', 'w').write('x')\nEOF\n"
-    subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, check=False)
+    run_bash_control(script, tmp_path)
     assert (tmp_path / "marker").exists() is executes
     assert (UNCHAINED in _ids(script + "pytest -q", cwd)) is executes
 
@@ -569,7 +568,7 @@ def test_substitution_with_backreferences_keeps_the_existing_proof_rule(cwd: str
 def test_brace_group_reachability_matches_bash(prefix: str, runs: bool, cwd: str) -> None:
     """Treat a brace group as one gated command, including its internal list."""
     marker = "touch marker"
-    subprocess.run(["bash", "-c", f"{prefix} {marker}"], cwd=cwd, check=False)
+    run_bash_control(f"{prefix} {marker}", cwd)
     assert (Path(cwd) / "marker").exists() is runs
     edit = "sed -i 's/a/b/' f.py"
     assert (UNCHAINED in _ids(f"{prefix} {edit}; pytest", cwd)) is runs
@@ -583,7 +582,7 @@ def test_brace_group_reachability_matches_bash(prefix: str, runs: bool, cwd: str
 ])
 def test_uncertain_group_status_remains_reachable(prefix: str, runs: bool, cwd: str) -> None:
     """Unknown commands and unsupported group syntax retain both outcomes."""
-    subprocess.run(["bash", "-c", f"{prefix} touch marker"], cwd=cwd, check=False)
+    run_bash_control(f"{prefix} touch marker", cwd)
     assert (Path(cwd) / "marker").exists() is runs
     edit = "sed -i 's/a/b/' f.py"
     assert UNCHAINED in _ids(f"{prefix} {edit}; pytest", cwd)

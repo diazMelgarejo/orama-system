@@ -569,7 +569,7 @@ def _function_spans(masked: str) -> list[tuple[int, int]]:
 
 def _reachability_pieces(text: str) -> list[str] | None:
     """Split command atoms; return None for ambiguous brace boundaries."""
-    text = re.sub(r"(&&|\|\|)[ \t]*\n", r"\1", text.replace("\\\n", ""))
+    text = re.sub(r"(&&|\|\|)(?:[ \t]*\n)+", r"\1", text.replace("\\\n", ""))
     tokens = re.compile(r"&&|\|\||;|\n|(?<![&>|])&(?![&>])|(?<!\S)[{}](?=\s|$|[;&|])")
     pieces, start, depth = [], 0, 0
     for match in tokens.finditer(text):
