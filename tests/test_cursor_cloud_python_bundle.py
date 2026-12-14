@@ -133,9 +133,10 @@ def test_failed_gbrain_download_removes_temp_file(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX shell test")
-@pytest.mark.skipif(getattr(os, "geteuid", lambda: None)() == 0, reason="root can write any directory")
 def test_unwritable_publish_dir_without_sudo_fails_with_message(tmp_path: Path) -> None:
     """Check the diagnostic when publishing fails without passwordless sudo."""
+    if os.geteuid() == 0:
+        pytest.skip("root can write any directory")
     stubs = tmp_path / "stubs"
     _stub(stubs, "sudo", "exit 1")
     bind = tmp_path / "bin"
@@ -166,10 +167,11 @@ def test_unwritable_publish_dir_without_sudo_fails_with_message(tmp_path: Path) 
 @pytest.mark.parametrize("sudo_succeeds", [True, False])
 @pytest.mark.skipif(os.name != "posix", reason="POSIX shell test")
 def test_missing_publish_dir_uses_sudo_fallback(tmp_path: Path, sudo_succeeds: bool) -> None:
+    """Require noninteractive directory creation or a diagnostic before linking."""
     stubs = tmp_path / "stubs"
     _stub(stubs, "mkdir", "exit 1")
-    # The privileged command must bypass the failing unprivileged mkdir stub.
-    _stub(stubs, "sudo", 'shift; shift; exec /bin/mkdir "$@"' if sudo_succeeds else "exit 1")
+    sudo_body = '[ "$1" = -n ] && [ "$2" = mkdir ] || exit 2\nshift 2\nexec /bin/mkdir "$@"'
+    _stub(stubs, "sudo", sudo_body if sudo_succeeds else "exit 1")
     bind = tmp_path / "missing"
     target = tmp_path / "target"
     target.write_text("x", encoding="utf-8")
@@ -188,3 +190,4 @@ def test_missing_publish_dir_uses_sudo_fallback(tmp_path: Path, sudo_succeeds: b
     else:
         assert result.returncode != 0
         assert f"cannot create {bind}" in result.stderr
+        assert not bind.exists()
