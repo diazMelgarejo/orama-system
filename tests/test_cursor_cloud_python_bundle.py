@@ -43,6 +43,7 @@ def _functions(names: tuple[str, ...]) -> str:
     return "\n".join(chunks)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX shell test")
 def test_publish_on_default_path_links_each_name(tmp_path: Path) -> None:
     """Check published symlinks and exact gbrain version matching."""
     bind = tmp_path / "bin"
@@ -82,6 +83,7 @@ def test_publish_on_default_path_links_each_name(tmp_path: Path) -> None:
         assert link.resolve() == target.resolve()
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX shell test")
 def test_cloud_install_is_valid_bash() -> None:
     """Check that the cloud installer passes Bash syntax validation."""
     result = subprocess.run(
@@ -102,6 +104,7 @@ def _stub(bindir: Path, name: str, body: str) -> None:
     path.chmod(0o755)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX shell test")
 def test_failed_gbrain_download_removes_temp_file(tmp_path: Path) -> None:
     """Check that a failed download reports an error and removes temporary files."""
     stubs = tmp_path / "stubs"
@@ -129,7 +132,8 @@ def test_failed_gbrain_download_removes_temp_file(tmp_path: Path) -> None:
     assert list(tmpdir.iterdir()) == []
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root can write any directory")
+@pytest.mark.skipif(os.name != "posix", reason="POSIX shell test")
+@pytest.mark.skipif(getattr(os, "geteuid", lambda: None)() == 0, reason="root can write any directory")
 def test_unwritable_publish_dir_without_sudo_fails_with_message(tmp_path: Path) -> None:
     """Check the diagnostic when publishing fails without passwordless sudo."""
     stubs = tmp_path / "stubs"
@@ -157,3 +161,30 @@ def test_unwritable_publish_dir_without_sudo_fails_with_message(tmp_path: Path) 
     assert result.returncode != 0
     assert str(bind) in result.stderr
     assert "passwordless sudo is unavailable" in result.stderr
+
+
+@pytest.mark.parametrize("sudo_succeeds", [True, False])
+@pytest.mark.skipif(os.name != "posix", reason="POSIX shell test")
+def test_missing_publish_dir_uses_sudo_fallback(tmp_path: Path, sudo_succeeds: bool) -> None:
+    stubs = tmp_path / "stubs"
+    _stub(stubs, "mkdir", "exit 1")
+    # The privileged command must bypass the failing unprivileged mkdir stub.
+    _stub(stubs, "sudo", 'shift; shift; exec /bin/mkdir "$@"' if sudo_succeeds else "exit 1")
+    bind = tmp_path / "missing"
+    target = tmp_path / "target"
+    target.write_text("x", encoding="utf-8")
+    script = tmp_path / "harness.sh"
+    script.write_text(
+        "#!/bin/bash\nset -euo pipefail\n"
+        f'PUBLISH_BIN_DIR="{bind}"\n'
+        f"{_functions(('publish_on_default_path',))}\n"
+        f'publish_on_default_path gbrain "{target}"\n', encoding="utf-8"
+    )
+    result = subprocess.run(["bash", str(script)], capture_output=True, text=True,
+                            env={"PATH": f"{stubs}:/usr/bin:/bin"}, check=False)
+    if sudo_succeeds:
+        assert result.returncode == 0, result.stderr
+        assert (bind / "gbrain").resolve() == target
+    else:
+        assert result.returncode != 0
+        assert f"cannot create {bind}" in result.stderr
