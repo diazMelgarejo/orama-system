@@ -210,7 +210,10 @@ or a current errata route for preserved historical sources. Existing formatting
 debt remains explicit; do not silently exempt new content or call it verified.
 Orama-scope C1 dispositions are in the
 [C1 ledger](closure/c1-orama-dispositions-2026-11-06.md), which also records
-where the C2 artifacts live. PR publication and implementation evidence do not
+where the C2 artifacts live. Orama-side C4/C5/C5a inventory (2026-12-15, counts
+only) is in
+[c4-c5-c5a-legacy-coordination-2026-12-15.md](closure/c4-c5-c5a-legacy-coordination-2026-12-15.md).
+PR publication and implementation evidence do not
 by themselves close review, host qualification or activation.
 
 C4 covers stored data as well as new events. Inventory existing gossip records
