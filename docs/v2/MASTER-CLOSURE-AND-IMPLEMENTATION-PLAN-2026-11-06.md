@@ -137,6 +137,14 @@ all other budgets remain unchanged. Three consecutive operator-run Mac
 passes, exact-head acceptance and separate native Windows qualification
 remain required; this amendment does not qualify an agent diagnostic.
 
+**2026-12-15 native Windows operator amendments.** Scheduled p95 and
+successful-send p95 each use a 150 ms target and a binding 200 ms inclusive
+allowance. Mac/POSIX p95 remains 60 ms. Scheduled p99 remains 250 ms.
+For the RTX 3080 comparison, use the
+[November 15 same-host C6 replay and manual operator readback](https://github.com/oramasys/oramasys/blob/f68fb01aaeabb11f5e381a7c0254e746f60ba514/docs/closure/c6-windows-baseline-replay.md).
+The operator confirms, holds or separately amends the policy on readback.
+Preserve the criteria and verdicts of historical runs.
+
 Cross-repository CI pairs differently named review branches through
 `config/docs-pointer-peers.json`: PR number to immutable PT commit. An explicit
 partner checkout must fail closed, never fall back to main on failure. Other
