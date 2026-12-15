@@ -141,9 +141,9 @@ remain required; this amendment does not qualify an agent diagnostic.
 successful-send p95 each use a 150 ms target and a binding 200 ms inclusive
 allowance. Mac/POSIX p95 remains 60 ms. Scheduled p99 remains 250 ms.
 For the RTX 3080 comparison, use the
-[November 15 same-host C6 replay and manual operator readback](https://github.com/oramasys/oramasys/blob/f68fb01aaeabb11f5e381a7c0254e746f60ba514/docs/closure/c6-windows-baseline-replay.md).
-The operator confirms, holds or separately amends the policy on readback.
-Preserve the criteria and verdicts of historical runs.
+[November 15 same-host C6 replay and final limits](https://github.com/oramasys/oramasys/blob/972ae8d3fc063e47de68f13c7145a93fd9780b1e/docs/closure/c6-windows-baseline-replay.md).
+The operator decision gate is closed. Apply the limits to the requested replay
+and report the evidence. Preserve the criteria and verdicts of historical runs.
 
 Cross-repository CI pairs differently named review branches through
 `config/docs-pointer-peers.json`: PR number to immutable PT commit. An explicit
