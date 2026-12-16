@@ -101,13 +101,13 @@ Merged-commit evidence:
 
 | ID | v1 capability | v2 owner and location | Status | Evidence | Required proving test |
 | --- | --- | --- | --- | --- | --- |
-| A1 | Deterministic CSV artifact from validated sources and records | Oramasys `src/orama/workspace/workflow.py` | SHIPPED | `cae8bf9`; `cf4c9c4`; v1 24 passed; v2 `test_offline_run_...` fails on native Windows because of its network guard (section 1) and was not run on POSIX here; one-off run: CSV text byte-equal for the shared fixture | A committed golden test in Oramasys that vendors the v1-produced CSV bytes for the synthetic fixture and asserts v2 output equal. Today the equality was observed once, not enforced |
+| A1 | Deterministic CSV artifact from validated sources and records | Oramasys `src/orama/workspace/workflow.py` | PARTIAL | `cae8bf9`; `cf4c9c4`; v1 24 passed; v2 `test_offline_run_...` fails on native Windows because of its network guard (section 1) and was not run on POSIX here; one-off run: CSV text byte-equal for the shared fixture | PENDING, not yet written: a committed golden test in Oramasys that vendors the v1-produced CSV bytes for the synthetic fixture and asserts v2 output byte-equal, so the CSV parity is enforced and not merely observed once. It must also pass on native Windows, where the existing `test_offline_run_...` fails on `d620d1b0`. Oramasys PR #109 (`97ee0d94`, not on `main`) exempts the Windows self-pipe loopback in that test and is relevant to the Windows half only; it adds no golden test |
 | A2 | Receipt contents and hash binding | Oramasys `workflow.py` | PARTIAL | v1 receipt schema `workspace-artifact-v1` has no `source_order` and no `input_sha256`; v2 schema is `workspace-artifact-v2` (`78204da`, `daa153f`). The two receipts differ by design now | Owner decision first: backport the input binding to v1 or freeze v1. Then a test pinning whichever is chosen. The plan's "same fields and synthetic parity fixtures" promise holds for CSV only |
 | A3 | Independent verifier: reparses CSV, checks schema, rows, source bindings, quote support, artifact hash | Oramasys `src/orama/workspace/verify.py` | SHIPPED | v1 `workspace_verify.py` and `test_verifier_rejects_tampering_independently`; v2 same test name plus `test_a_legacy_v1_receipt_still_verifies_with_an_explicit_note` and `test_an_unknown_receipt_version_fails_closed`. One-off run: v2 verifier accepted genuine v1 output with the note that `input_sha256` was not independently checked | Replace the v2 legacy test's synthesized legacy receipt (a v2 receipt with fields removed) with vendored bytes from a real v1 run. Direction is v2 accepts v1; v1 never imports v2 |
 | A4 | v1 verifier on v2 output | none (not required) | n/a (recorded non-parity, not a status) | One-off run: v1 verifier on a v2 receipt fails `receipt_schema`. Consistent with "v1 never calls v2" | None needed. Record that downloaded v2 artifacts must be checked with the v2 verifier |
 | A5 | Input refusal: extra fields, duplicate IDs, blank text, unsupported quotes, spreadsheet formulas, oversize body | Oramasys `workflow.py`, `api.py` | SHIPPED | Both repos: `test_invalid_or_unsupported_inputs_do_not_publish`, `test_spreadsheet_formula_cells_are_refused`, `test_oversized_request_is_refused_before_validation` | Existing tests suffice for the shared refusals |
 | A6 | Published numeric limits in `capabilities` | Oramasys `workflow.py` | PARTIAL | v2 `test_capabilities_expose_the_numeric_limits` (256 KiB body, 32 sources, 100 records, 12000 and 500 character caps). v1 `capabilities()` returns no limits | Same decision as A2, then a v1 test or an explicit note that v1 is unbounded by contract |
-| A7 | Privacy profiles (local, sources, redacted, open) with no egress in any profile | Oramasys `workflow.py` | SHIPPED | Both: `test_sharing_opt_in_does_not_create_egress`. Caveat: v2's no-network guard breaks native Windows (section 1) | Port the v1 `socketpair`-aware guard to the v2 test, then run on a native Windows host |
+| A7 | Privacy profiles (local, sources, redacted, open) with no egress in any profile | Oramasys `workflow.py` | PARTIAL | Both: `test_sharing_opt_in_does_not_create_egress` asserts `receipt["actual_disclosure"] == "none"` for each profile, a disclosure claim and not an egress check. The `client` fixture (`src/tests/test_local_workspace.py` at `d620d1b0`) only sets loopback-only environment variables and installs no network guard. The only `socket.socket.connect` guard is inside `test_offline_run_...` (profile `local`, row A1), and it fails on native Windows (section 1) | Install the egress guard where all four profiles run (for example an autouse fixture that fails any non-loopback connect), so every profile is proven offline, and make it pass on native Windows. Oramasys PR #109 (`97ee0d94`, not on `main`) only loosens the guard inside `test_offline_run_...` and does not cover the other profiles |
 | A8 | Authenticated endpoints (`/api/workspace/run`, `/api/workspace/capabilities`) | Oramasys `api.py` | SHIPPED | Both: `test_control_plane_auth_remains_required` | Existing |
 | A9 | Metadata-only observation envelope (no task, source or private text) | Oramasys `workflow.py`; PT Periscope adapter stays shim-only | SHIPPED | Both: `test_observation_excludes_task_source_and_private_text` | Existing. The PT adapter's reading of the envelope is row B24 |
 | A10 | Browser workspace front door (`web/src/features/workspace/Workspace.tsx`, `Workspace.test.tsx`) | Oramasys; no UI exists | DEFERRED | Oramasys tree at `d620d1b0` has `src/orama/workspace/{api,verify,workflow}.py` and no front-end; the plan calls the v2 UI "a later slice". v1 keeps the operator console as the front door | Component and rendered-state tests in Oramasys when the slice is chosen; until then v1 stays the only UI |
@@ -121,7 +121,8 @@ Findings from this part:
    longer true for the receipt.
 3. v2 handles v1 receipts but its proof of that is synthetic (A3). A frozen byte
    fixture from a real v1 run would make the claim durable.
-4. The v2 egress test does not run on native Windows (A7).
+4. The v2 egress guard lives only in the `local`-profile offline test, which does not run
+   on native Windows, and the four-profile egress test has no guard (A1, A7).
 
 ## 3. Rest of the v1 inventory
 
@@ -199,8 +200,8 @@ Rows A1 to A10 and B1 to B37 (the A4 row is a recorded non-parity, not a status)
 
 | Status | Rows |
 | --- | --- |
-| SHIPPED | A1, A3, A5, A7, A8, A9 (6) |
-| PARTIAL | A2, A6, B1, B2, B6, B7, B9, B10, B11, B12, B13, B15, B18, B19, B21, B23, B24, B27, B28 (19) |
+| SHIPPED | A3, A5, A8, A9 (4) |
+| PARTIAL | A1, A2, A6, A7, B1, B2, B6, B7, B9, B10, B11, B12, B13, B15, B18, B19, B21, B23, B24, B27, B28 (21) |
 | DEFERRED | A10, B3, B4, B5, B8, B14, B16, B17, B20, B22, B25, B26, B29, B30, B31, B32, B33, B34, B35, B36, B37 (21) |
 | RETIRED | none |
 
