@@ -137,6 +137,23 @@ all other budgets remain unchanged. Three consecutive operator-run Mac
 passes, exact-head acceptance and separate native Windows qualification
 remain required; this amendment does not qualify an agent diagnostic.
 
+**2026-12-15 native Windows operator amendments.** Scheduled p95 and
+successful-send p95 each use a 150 ms target and a binding 200 ms inclusive
+allowance. Mac/POSIX p95 remains 60 ms. Scheduled p99 remains 250 ms.
+For the RTX 3080 comparison, use the
+[November 15 same-host C6 replay and final limits](https://github.com/oramasys/oramasys/blob/972ae8d3fc063e47de68f13c7145a93fd9780b1e/docs/closure/c6-windows-baseline-replay.md).
+The operator decision gate is closed. Apply the limits to the requested replay
+and report the evidence. Preserve the criteria and verdicts of historical runs.
+
+**2026-12-16 RTX 3080 replay result.** The same-host replay ran on Oramasys
+`ff81c6dc` and Phylax `2c11d15` with the retained interpreter. Tier 1 passed
+and Tier 2 is BLOCKED because its archived argv was never saved. All four
+Tier 3 cells are within the 200 ms ceiling for scheduled and successful-send
+p95: control A met the 150 ms target, and candidates 1–3 missed it by 1–6 ms.
+This is replay evidence, not native Windows qualification. Details are in the
+[readback](https://github.com/oramasys/oramasys/blob/3156d101d68c47a6909abe2c9ba461781c698f1d/docs/closure/c6-windows-baseline-replay.md#4-readback-2026-12-16-replay).
+The native C5a rehearsal on the same host passed (Perpetua-Tools PR 541).
+
 Cross-repository CI pairs differently named review branches through
 `config/docs-pointer-peers.json`: PR number to immutable PT commit. An explicit
 partner checkout must fail closed, never fall back to main on failure. Other
