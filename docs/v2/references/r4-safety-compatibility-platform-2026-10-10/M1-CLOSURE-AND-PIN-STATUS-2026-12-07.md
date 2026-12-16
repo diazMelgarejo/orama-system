@@ -166,3 +166,45 @@ Classic branch protection still requires operator readback. This prerelease
 preserves hosted qualification evidence. Real-host qualification,
 independent review, promotion and serving authorization retain their
 separate gates.
+
+## Branch-protection readback (2026-12-16)
+
+This section is appended as a dated correction. Earlier text above is left as
+written. The operator gh session re-ran the four reads below against
+`oramasys/oramasys` on 2026-12-16.
+
+| Command | Result |
+| --- | --- |
+| `gh api repos/oramasys/oramasys/branches/main/protection` | HTTP 404, "Branch not protected" |
+| `gh api repos/oramasys/oramasys/rulesets` | one ruleset: `T1-gate-req`, id `24843674`, enforcement `active` |
+| `gh api repos/oramasys/oramasys/rulesets/24843674` | details below |
+| `gh api repos/oramasys/oramasys/rules/branches/main` | the same three rules, all sourced from ruleset `24843674` |
+
+Correction: the classic endpoint now returns HTTP 404, not the HTTP 403
+recorded above. Classic branch protection is absent on `main`, so there are no
+classic admin-enforcement or classic review settings to read back. Enforcement
+on `main` comes entirely from the repository ruleset.
+
+Ruleset `T1-gate-req` (id `24843674`):
+
+- Target: branch, condition include `~DEFAULT_BRANCH`, no excludes.
+- Enforcement: `active`.
+- `bypass_actors`: empty. `current_user_can_bypass`: `never`. No actor is
+  exempt, including repository admins.
+- Rules: `deletion`, `non_fast_forward` and `required_status_checks`.
+- Required status checks (10, all with integration id `15368`):
+  - `test (3.11)` and `test (3.12)`
+  - `offline-oracles` for each of 3.11 and 3.12 across `core-r3`,
+    `policy-r3` and `production` (6 cells)
+  - `core-gate (3.11)` and `core-gate (3.12)`
+- `strict_required_status_checks_policy`: `false`.
+  `do_not_enforce_on_create`: `false`.
+- No `pull_request` rule, so required reviews are not enforced.
+
+Facts: both test jobs, all six offline-oracles cells and both core gates are
+enforced on `main`. Nobody can bypass the ruleset. No required-review rule
+exists and the strict (up-to-date branch) policy is off.
+
+Open operator item: decide whether this posture (no required-review rule,
+strict policy off, classic protection absent) matches the intended policy.
+This record states observed facts only and changes no repository setting.
