@@ -117,7 +117,8 @@ Findings from this part:
 1. The synthetic fixture produces identical CSV from both implementations, so the
    artifact itself has parity.
 2. Receipts have diverged. Both produce `input_sha256`, but only v2 verifies it
-   (via `source_order`) and versions the receipt as v2; the v1 verifier does not check it. The plan's wording that both contracts "have the same fields" is no
+   (via `source_order`) and versions the receipt as v2; the v1 verifier does not
+   check it. The plan's wording that both contracts "have the same fields" is no
    longer true for the receipt.
 3. v2 handles v1 receipts but its proof of that is synthetic (A3). A frozen byte
    fixture from a real v1 run would make the claim durable.
@@ -259,7 +260,8 @@ Discrepancies found while building this:
 
 ## 7. Open owner decisions this inventory does not make
 
-- Backport `source_order` and `input_sha256` verification to v1, or freeze v1 receipts as legacy (A2, A6).
+- Backport `source_order` and `input_sha256` verification to v1, or freeze v1
+  receipts as legacy (A2, A6).
 - Whether B16, B17, B20 and B30 to B37 have any v2 owner or are simply v1-retained.
 - Whether any v1 repository is retired. Until then, no row can be RETIRED and D2
   shims stay.
@@ -276,6 +278,8 @@ and `orama.workspace.verify`. Build the synthetic fixture used in both suites
 `WorkspaceTask.model_validate(FIXTURE)` and call v1 `run_task` on that; build the v2
 task with the v2 model and call v2 `run_task`. Compare `csv`, then call each
 `verify_artifact(csv, receipt)` on both outputs. `verify_artifact` returns a non-empty
-dict even on failure, so assert `result["passed"]` (and inspect `result["checks"]`),
-not truthiness, for both suites.
+dict even on failure, so judge each outcome from `result["passed"]` (and inspect
+`result["checks"]`), not dictionary truthiness. Assert `result["passed"]` for
+v1-on-v1, v2-on-v1, and v2-on-v2; assert `not result["passed"]` for the expected
+v1-on-v2 rejection (A4).
 Expected today: equal CSV; v2 passes on both; v1 passes only on its own.
