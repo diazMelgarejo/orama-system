@@ -186,13 +186,16 @@ documented recovery rules move a claim, and only the controller applies them.
   request returns the frozen original receipt marked `replayed`, with the same
   receipt id, lease id, task version, and task state; the idempotent result is
   unchanged. The original claim returns the `lease_token`; the first fully
-  admitted replay returns it once more while the one-use replay row is present,
-  and that token is consumed before the response is returned. Later replays
-  return the receipt with `lease_token` set to `None`. Reusing a key with a
-  different request digest is refused rather than silently served. Replay still
-  passes transport and capability checks first, and a refused replay does not
-  consume the allowance. The current partial implementation enforces this; its
-  store tests (`test_identical_replay_returns_the_original_receipt` and
+  admitted replay returns it once more while the one-use replay row is present.
+  That row, the one-time replay allowance, is consumed in the same store
+  transaction before the response is returned; the token's authority over the
+  active lease is untouched. Later replays return the receipt with `lease_token`
+  set to `None` and neither revoke nor rotate a token already delivered. Reusing
+  a key with a different request digest is refused rather than silently served.
+  Replay still passes transport and capability checks first, and a refused
+  replay does not consume the allowance. The current partial implementation
+  enforces this; its store tests
+  (`test_identical_replay_returns_the_original_receipt` and
   `test_claim_replay_token_is_delivered_only_once_after_original`) cover the
   identical replay and the one-time disclosure.
 - **Version guard (IC-14):** a stale `expected_task_version` cannot mutate
