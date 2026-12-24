@@ -183,8 +183,21 @@ documented recovery rules move a claim, and only the controller applies them.
   share no key and no table, which is why the ownership tables can both say
   "idempotency" without creating a second claim authority.
 - **Same key, different content is rejected (IC-13):** repeating an identical
-  request returns the original result; reusing a key with a different request
-  digest is refused rather than silently served.
+  request returns the frozen original receipt marked `replayed`, with the same
+  receipt id, lease id, task version, and task state; the idempotent result is
+  unchanged. The original claim returns the `lease_token`; the first fully
+  admitted replay returns it once more while the one-use replay row is present.
+  That row, the one-time replay allowance, is consumed in the same store
+  transaction before the response is returned; the token's authority over the
+  active lease is untouched. Later replays return the receipt with `lease_token`
+  set to `None` and neither revoke nor rotate a token already delivered. Reusing
+  a key with a different request digest is refused rather than silently served.
+  Replay still passes transport and capability checks first, and a refused
+  replay does not consume the allowance. The current partial implementation
+  enforces this; its store tests
+  (`test_identical_replay_returns_the_original_receipt` and
+  `test_claim_replay_token_is_delivered_only_once_after_original`) cover the
+  identical replay and the one-time disclosure.
 - **Version guard (IC-14):** a stale `expected_task_version` cannot mutate
   state; the caller is told it conflicts.
 
@@ -234,9 +247,16 @@ documented recovery rules move a claim, and only the controller applies them.
 
 #### H. Dependency direction
 
-- **One-way dependencies (IC-26):** the controller imports Core contracts
-  only, consumes Telos transport and Phylax decisions, and treats Agate as
-  optional placement input that cannot authorize or claim work.
+- **One-way dependencies (IC-26):** the dependency rule is one-way: Core,
+  Telos, and Phylax are upstream of the controller, which consumes Core
+  contracts, Telos transport, and Phylax decisions; Agate is optional placement
+  input that cannot authorize or claim work. The current controller slice
+  (`src/orama/orchestrator_controller/`) is not wired that way yet: it imports
+  no Core at all — only the standard library, its own package, and the
+  same-repository `orama.graph.private_store` utility — and declares Telos/Phylax
+  ports with deny-all defaults, consuming decisions only through them without
+  importing either package. Core contracts and its header validators are the
+  intended v2 home for shared header logic when wired, not an import in this slice.
 - **The application composes (IC-27):** `oramasys/oramasys` submits declared
   jobs and renders controller state. It never reimplements claim semantics, and
   no second job-state writer may exist.
