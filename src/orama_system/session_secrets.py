@@ -201,12 +201,45 @@ def _current_user_dacl(path: Path, *, directory: bool) -> None:
         kernel32.LocalFree(descriptor)
 
 
+def _has_protected_dacl(path: Path) -> bool:
+    """Windows: whether ``path`` really carries an access list cut off from its parent's.
+
+    FAT and exFAT keep no access lists, and Windows still reports success when one is set there.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    advapi32.GetNamedSecurityInfoW.argtypes = [
+        wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
+    advapi32.GetSecurityDescriptorControl.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(wintypes.WORD), ctypes.POINTER(wintypes.DWORD)]
+    descriptor = ctypes.c_void_p()
+    # SE_FILE_OBJECT; DACL_SECURITY_INFORMATION
+    error = advapi32.GetNamedSecurityInfoW(str(path), 1, 0x00000004, None, None, None, None, ctypes.byref(descriptor))
+    if error:
+        raise ctypes.WinError(error)
+    try:
+        control, revision = wintypes.WORD(), wintypes.DWORD()
+        if not advapi32.GetSecurityDescriptorControl(descriptor, ctypes.byref(control), ctypes.byref(revision)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return bool(control.value & 0x1000)  # SE_DACL_PROTECTED
+    finally:
+        kernel32.LocalFree(descriptor)
+
+
 def _restrict(path: Path, *, directory: bool = False) -> None:
     """Make ``path`` private to its owner, or refuse: a secret is never left readable by others."""
     try:
         os.chmod(path, 0o700 if directory else 0o600)
         if os.name == "nt":
             _current_user_dacl(path, directory=directory)
+            if not _has_protected_dacl(path):
+                raise OSError("this volume keeps no access lists")
     except OSError as exc:
         raise SessionSecretsError(f"cannot restrict access to {path.name}") from exc
 

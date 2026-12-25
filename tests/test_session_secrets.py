@@ -120,6 +120,24 @@ def test_a_file_that_cannot_be_made_private_is_not_written(tmp_path, monkeypatch
     assert list(store.path.parent.iterdir()) == []
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows access lists")
+def test_nothing_is_written_where_windows_keeps_no_access_list(tmp_path, monkeypatch):
+    """FAT and exFAT accept a new access list and ignore it, so the applied list is read back."""
+    import orama_system.session_secrets as session_secrets_mod
+
+    plain = tmp_path / "plain"
+    plain.write_bytes(b"")
+    assert not session_secrets_mod._has_protected_dacl(plain)
+    session_secrets_mod._restrict(plain)
+    assert session_secrets_mod._has_protected_dacl(plain)
+
+    monkeypatch.setattr(session_secrets_mod, "_has_protected_dacl", lambda path: False)
+    store = _store(tmp_path)
+    with pytest.raises(SessionSecretsError, match="cannot restrict access"):
+        store.set("TOKEN_X", SECRET)
+    assert not [path for path in store.path.parent.rglob("*") if path.is_file()]
+
+
 def test_the_value_is_not_readable_in_the_file_on_disk(tmp_path):
     store = _store(tmp_path)
     store.set("WANDB_API_KEY", SECRET)
