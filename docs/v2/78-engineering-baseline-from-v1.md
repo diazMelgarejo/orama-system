@@ -84,8 +84,32 @@ Use these with it:
 - Say what "done" looks like before delegating. No hook can supply that.
 - A check finds only what it was written to find. It does not replace a review (section 4).
 
-Source: [anstap on harnesses](https://x.com/anstapnever/status/2117588016529371530),
-one practitioner's account, summarised here. Its figures were not checked and its pictures not read.
+When something goes wrong, ask first which part of the harness missed it: context (what the model
+sees), tools (what it may touch), triggers (code that runs without the model), checks (what counts
+as done) or state (what survives a reset). Repair the output, then put the rule in that part.
+
+### Work that spans sessions
+
+A new session starts without the memory of the last one. Nothing in this list is enforced by a
+script yet.
+
+1. Start by confirming the directory and branch, then read the git log, the progress file and the
+   open items. Run one basic check of the whole product before new work, to catch what the last
+   session broke.
+2. Keep the list of required behaviours in a structured file such as JSON, each entry starting as
+   failing. A worker may change an entry's status, never delete or reword the entry.
+3. Take one item at a time. Commit it, and update the progress file in the same step.
+4. Mark an item done only after an end-to-end check, as a user would meet it. Unit tests alone do
+   not show that.
+5. End with a tree that another session can build on, and write down what is unfinished.
+
+Sources, summarised here:
+
+- [anstap on harnesses](https://x.com/anstapnever/status/2117588016529371530), one practitioner's
+  account with its pictures. Its costs and event counts were not checked.
+- [Effective harnesses for long-running agents](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents),
+  Anthropic, 2025-11-26. Its evidence is from web application work, and it leaves open whether the
+  practices carry over to other fields.
 
 ## 4. What a review must cover
 
