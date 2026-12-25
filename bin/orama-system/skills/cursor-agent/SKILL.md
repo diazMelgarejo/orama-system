@@ -387,6 +387,9 @@ cursor-agent about       # show version + system info
 
 ## PR body updates (Cloud agents)
 
+Before pushing to an existing PR: check `isDraft`, convert to draft, push once. Reply
+to each review comment with `@{{BotName}} We fixed this in commit {{SHA}}`.
+
 When a Cloud agent updates an **existing** PR after harmonization, review fixes, or CI notes:
 
 1. **Default:** `post_comment` / `gh pr comment` only (Layer 0).
@@ -401,7 +404,7 @@ Scripts: `scripts/cursor/grant-pr-body-human-override.sh`, `scripts/cursor/appen
 ## References
 
 - Platform affinity (when to use cursor-agent vs Hermes vs OpenClaw): [`../hermes-harness/references/platform-affinity-routing.md`](../hermes-harness/references/platform-affinity-routing.md)
-- orama-system Stage 4: [`../../../SKILL.md § MODE 2 Stage 4`](../../../SKILL.md)
+- orama-system Stage 4: [`../../SKILL.md § MODE 2 Stage 4`](../../SKILL.md)
 - Win PATH bootstrap: [`../hermes-harness/SKILL.md § Windows Bring-Up`](../hermes-harness/SKILL.md)
 - [`../git-history-surgery/SKILL.md`](../git-history-surgery/SKILL.md) § Multi-Agent Branch Merge —
   reconciliation protocol once fanned-out branches need merging; § Decision Flow,

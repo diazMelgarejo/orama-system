@@ -1,9 +1,17 @@
 ---
 name: codex-openclaw-agent
 description: Create or reconcile the dedicated OpenClaw Codex sub-agent at `~/.openclaw/agents/codex-agent` using the native `codex/gpt-5.5` catalog and the current OpenClaw agent schema. Use when installing, repairing, or validating the explicit `codex-agent` without changing the Main Agent, global default routing, or the existing `coder` agent.
+version: 1.0.0
+compatibility: claude-code, codex, openclaw
+triggers:
+  - codex-openclaw-agent
+  - codex sub-agent
+allowed-tools: bash, file-operations
 ---
 
 # Codex OpenClaw Agent
+
+## Purpose
 
 Maintain one explicit coding sub-agent. It is never the default route.
 
@@ -39,10 +47,10 @@ force-push `main`.
 
 ```bash
 # Bind codex-agent (idempotent)
-bash bin/orama-system/skills/codex-openclaw-agent/scripts/bind_codex_backend.sh
+bash bin/orama-system/skills/openclaw-skills/codex-openclaw-agent/scripts/bind_codex_backend.sh
 
 # Preview without writing
-bash bin/orama-system/skills/codex-openclaw-agent/scripts/bind_codex_backend.sh --dry-run
+bash bin/orama-system/skills/openclaw-skills/codex-openclaw-agent/scripts/bind_codex_backend.sh --dry-run
 
 # Invoke the agent
 openclaw run codex-agent --task "your task here"
@@ -178,6 +186,16 @@ workspace defaults without touching the OpenClaw config or restarting the gatewa
 
 ## Boundaries
 
+### Always Do
+
+- Preview with `--dry-run` when the state is unknown.
+
+### Ask First
+
+- Before the interactive `openclaw models auth login` flow, or before any commit or push.
+
+### Never Do
+
 - Do not modify `agents.defaults.model`, the Main Agent, `coder`, or gateway/LaunchAgent settings.
 - Do not add a channel binding, a fallback model, a custom Codex endpoint, or an ACP runtime unless a separately installed and verified runtime requires it.
 - Do not delete bootstrap files, workspace memory, sessions, or operator-authored content.
@@ -198,7 +216,7 @@ provider is authenticated.
 ## Related
 
 - [Native binding contract](references/codex-backend-binding.md)
-- [Codex CLI v0.142.x dispatch profiles](../../../../references/codex-cli-v142-dispatch.md) — fanout flags, `-C` repo root, no hardcoded paths
+- [Codex CLI v0.142.x dispatch profiles](../../../references/codex-cli-v142-dispatch.md) — fanout flags, `-C` repo root, no hardcoded paths
 - [OramaClaw control-plane plan](../../../../../docs/superpowers/plans/2026-06-20-oramaclaw-control-plane-v1.md)
 - [OramaClaw plan punch list](../../../../../docs/superpowers/plans/2026-06-20-oramaclaw-plan-punch-list.md)
 - [OpenClaw new-agent skill](../skills/openclaw-new-agent/SKILL.md)

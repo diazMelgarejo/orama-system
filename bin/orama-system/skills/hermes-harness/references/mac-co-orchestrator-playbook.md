@@ -143,7 +143,7 @@ Per `/self-improve` rules: **nothing** commits to `docs/LESSONS.md` until operat
 | [`co-orchestrator-handoff.md`](co-orchestrator-handoff.md) | Win-side handoff summary |
 | [`cursor-agent/SKILL.md`](../../cursor-agent/SKILL.md) | Install, models, fanout patterns |
 | [`autoresearch-fanout-example.json`](autoresearch-fanout-example.json) | Sample fan-out manifest |
-| [`docs/guides/lan-peer-bidirectional-talk-2026-06-28.md`](../../../../docs/guides/lan-peer-bidirectional-talk-2026-06-28.md) | Attempt log and layer model |
+| [`docs/guides/lan-peer-bidirectional-talk-2026-06-28.md`](../../../../../docs/guides/lan-peer-bidirectional-talk-2026-06-28.md) | Attempt log and layer model |
 | **PT** [`docs/LESSONS.md`](https://github.com/diazMelgarejo/Perpetua-Tools/blob/main/docs/LESSONS.md) | Human-readable co-orchestrator section |
 | **PT (local only)** `$PERPETUA_TOOLS_PATH/.agent/memory/working/CO_ORCHESTRATOR_LAN_PEER_2026-06-28.md` | Lesson landmark + subagent routing (workspace checkout) |
 | **PT (local only)** `$PERPETUA_TOOLS_PATH/.agent/memory/semantic/DOMAIN_KNOWLEDGE.md` | Co-orchestrator gold nuggets (workspace checkout) |

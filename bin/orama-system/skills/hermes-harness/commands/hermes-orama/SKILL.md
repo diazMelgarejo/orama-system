@@ -44,7 +44,7 @@ foreground, via Perpetua-Tools `hermes_harness.py` — sequential
 - Required: a single task description (everything after the command is
   joined as the task text; empty input is rejected with a usage message).
 - Requires: Perpetua-Tools root resolvable (see
-  [`../scripts/resolve_perp_harness.sh`](../scripts/resolve_perp_harness.sh)).
+  [`../../scripts/resolve_perp_harness.sh`](../../scripts/resolve_perp_harness.sh)).
 
 ## Procedure
 
@@ -110,4 +110,4 @@ directly.
 
 - [`../hermes-spawn/SKILL.md`](../hermes-spawn/SKILL.md) — background session variant
 - [`../hermes-delegate/SKILL.md`](../hermes-delegate/SKILL.md) — 2-5 parallel independent workers
-- [`../references/quickstart.md`](../references/quickstart.md) — first-run PT setup walkthrough
+- [`../../references/quickstart.md`](../../references/quickstart.md) — first-run PT setup walkthrough

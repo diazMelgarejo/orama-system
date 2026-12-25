@@ -11,8 +11,8 @@
 
 | Variable | Meaning | Code-fallback default | Set in |
 |---|---|---|---|
-| `MAC_IP` | Mac host LAN IP | `192.168.254.110` | `.env` / `start.sh` |
-| `WIN_IP` | Windows host LAN IP | `192.168.254.108` | `.env` / `start.ps1` |
+| `MAC_IP` | Mac host LAN IP | `{{MAC_IP}}` | `.env` / `start.sh` |
+| `WIN_IP` | Windows host LAN IP | `{{WIN_IP}}` | `.env` / `start.ps1` |
 | `LM_STUDIO_MAC_ENDPOINT` | Full Mac LM Studio URL | `http://{MAC_IP}:1234` | `.env` |
 | `LM_STUDIO_WIN_ENDPOINTS` | Comma-list of Win LM Studio URLs | `http://{WIN_IP}:1234` | `.env` |
 | `MAC_LMS_HOST` / `MAC_LMS_PORT` | Mac LM Studio host + port parts | from `LM_STUDIO_MAC_ENDPOINT` | `.env` |

@@ -227,9 +227,10 @@ Search in this order — stop at the first satisfying result:
 
 **RULE: Every available Windows coder MUST be given work as soon as it is idle.**
 
-Endpoint pool: `$WIN_CODER_ENDPOINTS` (default: `192.168.254.103:1234`)
+Endpoint pool: `$WIN_CODER_ENDPOINTS` (example `{{WIN_IP}}:1234`; unset = skip)
 
 Dispatch protocol:
+
 1. Before routing any task to Mac-only paths, check if a Windows coder is free.
 2. If free AND task is compatible (Python, Go, TypeScript, general coding):
    → dispatch to Windows coder FIRST.

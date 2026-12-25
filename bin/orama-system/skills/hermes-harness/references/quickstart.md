@@ -96,7 +96,7 @@ trust check): [`workspace-path-resolution.md`](workspace-path-resolution.md).
 
 ## See Also
 
-- [`../hermes-spawn/SKILL.md`](../hermes-spawn/SKILL.md) — the skill card this
+- [`../hermes-spawn/SKILL.md`](../commands/hermes-spawn/SKILL.md) — the skill card this
   script backs (`start|stop|status`)
 - [`workspace-path-resolution.md`](workspace-path-resolution.md) — full PT-root
   resolution algorithm

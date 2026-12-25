@@ -36,7 +36,7 @@ No partner lane has veto authority or autonomous write access.
 | Partner | One-shot flag | Non-TTY flag | Notes |
 |---|---|---|---|
 | Hermes | `--max-turns 1` | `--safe-mode` | Always specify `--provider` + `--model` explicitly |
-| AGY | `--print` or `-p` | `--dangerously-skip-permissions` | Required to prevent silent hang in subagent context |
+| AGY | `--print` or `-p` | none | Operator or AGY's own session only |
 | Codex | `--print` | `--dangerously-skip-permissions` | Non-interactive; no TTY stall |
 | LM Studio | HTTP POST to `/v1/chat/completions` | `--no-stream` | Must verify `/v1/models` first |
 
@@ -143,10 +143,9 @@ agy --print "<prompt>"
 
 # With explicit workspace directory
 agy --dir /path/to/repo --print "<prompt>"
-
-# In non-TTY orchestrators (required when stdin is not a terminal)
-agy -p "<prompt>" --dangerously-skip-permissions
 ```
+
+Agents do not launch AGY: dispatch through Gossip (see [antigravity-agent](../../antigravity-agent/SKILL.md)).
 
 AGY output is advisory: read it in full before acting. Treat any file-write
 proposal as a `proposed_edit` requiring main-agent review.

@@ -112,6 +112,6 @@ When patching `openclaw.json` for an existing OpenClaw instance:
 
 ## See also
 
-- Canonical routing policy: `bin/orama-system/mcp-orchestration/SKILL.md` §2
+- Canonical routing policy: `bin/orama-system/skills/mcp-orchestration/SKILL.md` §2
 - Apply script: `orama-system/scripts/apply-openrouter-free-defaults.sh`
 - Verify script: `orama-system/scripts/verify-openrouter-models.sh`

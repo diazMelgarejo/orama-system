@@ -25,11 +25,12 @@ dependency** on Perpetua-Tools.
 Use only when an operator explicitly wants to graduate a durable insight from a
 session into a local semantic memory store they control.
 
-## When to use
+## When to Use
 
 - Insight is reusable (saves 5+ minutes next time), not a one-off error.
 - Operator has a memory graduation tool available (any harness-local `learn` CLI,
-  MCP memory server, or manual LESSONS.md edit).
+  MCP memory server; for Perpetua-Tools memory use only `.agent/tools/learn.py`,
+  never hand-edit LESSONS.md).
 - User opted in via `--include-optional` on the thin-skill installer.
 
 ## Invocation envelope (L3/L2)
@@ -50,9 +51,18 @@ session into a local semantic memory store they control.
 
 ## Boundaries
 
+### Always Do
+
+- If no graduation tool is configured, return `needs_input` with setup steps.
+
+### Ask First
+
+- Before writing a lesson the operator has not approved.
+
+### Never Do
+
 - Do not commit secrets or raw harness home exports.
 - Do not assume any specific memory product, graduation CLI, or repo layout exists.
-- If no graduation tool is configured, return `needs_input` with setup steps.
 
 ## Execution contract
 

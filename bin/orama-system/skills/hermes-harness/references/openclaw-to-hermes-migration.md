@@ -1,7 +1,7 @@
 # OpenClaw → Hermes migration (operator card)
 
-> **Review gate:** [`docs/plans/2026-07-26-hermes-openclaw-staging-review-gate.md`](../../../../docs/plans/2026-07-26-hermes-openclaw-staging-review-gate.md)  
-> **Full operator sequence:** [`docs/plans/2026-07-26-hermes-openclaw-migration-operator.md`](../../../../docs/plans/2026-07-26-hermes-openclaw-migration-operator.md)
+> **Review gate:** [`docs/plans/2026-07-26-hermes-openclaw-staging-review-gate.md`](../../../../../docs/plans/2026-07-26-hermes-openclaw-staging-review-gate.md)
+> **Full operator sequence:** [`docs/plans/2026-07-26-hermes-openclaw-migration-operator.md`](../../../../../docs/plans/2026-07-26-hermes-openclaw-migration-operator.md)
 
 ## When to use
 

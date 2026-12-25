@@ -54,7 +54,7 @@ PID file — not a foreground call, and not native Hermes `delegate_task`.
 ## Procedure
 
 1. Resolve the Perpetua-Tools root (see
-   [`../scripts/resolve_perp_harness.sh`](../scripts/resolve_perp_harness.sh))
+   [`../../scripts/resolve_perp_harness.sh`](../../scripts/resolve_perp_harness.sh))
    — fails closed with a clear error if not found.
 2. Resolve the PID/lock file paths under `$XDG_RUNTIME_DIR` (or
    `$HOME/.cache` as fallback), keyed by session id.
@@ -71,12 +71,12 @@ PID file — not a foreground call, and not native Hermes `delegate_task`.
 
 ```bash
 # Start a background session, then confirm it's running
-bin/orama-system/skills/hermes-harness/hermes-spawn/SKILL.md start "summarize open PRs"
-bin/orama-system/skills/hermes-harness/hermes-spawn/SKILL.md status
+bash bin/orama-system/skills/hermes-harness/scripts/hermes_spawn.sh start "summarize open PRs"
+bash bin/orama-system/skills/hermes-harness/scripts/hermes_spawn.sh status
 ```
 
 Full copy-paste walkthrough with expected output at every step:
-[`../references/quickstart.md`](../references/quickstart.md).
+[`../../references/quickstart.md`](../../references/quickstart.md).
 
 ## Output Contract
 
@@ -128,7 +128,7 @@ Human-readable (default):
 
 ## See Also
 
-- [`../references/quickstart.md`](../references/quickstart.md) — first-run walkthrough
+- [`../../references/quickstart.md`](../../references/quickstart.md) — first-run walkthrough
 - [`../hermes-delegate/SKILL.md`](../hermes-delegate/SKILL.md) — parallel-worker variant
 - [`../hermes-orama/SKILL.md`](../hermes-orama/SKILL.md) — 5-stage pipeline variant
-- [`../scripts/resolve_perp_harness.sh`](../scripts/resolve_perp_harness.sh) — PT-root resolution this depends on
+- [`../../scripts/resolve_perp_harness.sh`](../../scripts/resolve_perp_harness.sh) — PT-root resolution this depends on

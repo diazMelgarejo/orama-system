@@ -10,6 +10,11 @@ when_to_use: >-
   status, restart planning, task/status messages, OpenClaw notifications, or
   Portal/PT/orama control-plane checks from WhatsApp.
 version: 1.1.0
+compatibility: claude-code
+triggers:
+  - whatsapp qr gateway
+  - /whatsapp-qr-gateway
+  - whatsapp gateway health
 argument-hint: "[check|qr|health|restart|task|status]"
 arguments: [action]
 effort: high
@@ -50,7 +55,7 @@ below for full procedure details.
 3. Read [`references/troubleshooting-roadmap.md`](references/troubleshooting-roadmap.md)
    for limitations, troubleshooting, roadmap, lessons, and re-verification.
 
-## When To Use
+## When to Use
 
 - The user asks to open or verify the WhatsApp QR gateway.
 - The user asks how to send `health`, `restart`, `task`, or `status` commands via WhatsApp.
@@ -73,13 +78,19 @@ below for full procedure details.
 5. Route sensitive operations through WhatsApp/gateway contracts, not direct local `pkill`/`launchctl` shell actions.
 6. Re-check gateway health and report the observed result, uncertainty, and next safe action.
 
-## Safety Rules
+## Boundaries
 
+### Always Do
 - Treat this as a side-effect skill: it must be explicitly invoked by the operator.
-- Localhost endpoints are examples until verified in the current session.
-- Restart, task submission, scheduled commands, and notification delivery require operator approval.
-- Use `Authorization` headers or existing configured auth; never expose token values in chat or logs.
+- Treat localhost endpoints as examples until verified in the current session.
+- Use `Authorization` headers or existing configured auth.
 - Keep audit notes for sensitive operations: action, service, approver, timestamp, and result.
+
+### Ask First
+- Restart, task submission, scheduled commands, and notification delivery require operator approval.
+
+### Never Do
+- Expose token values in chat or logs.
 
 ## Done Condition
 

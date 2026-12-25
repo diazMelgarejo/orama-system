@@ -20,11 +20,11 @@ identity proof).
 **MVP (2026-08-02):** HMAC binds repo, PR, action, content digest, nonce, issued-at; replay
 state machine `reserve` → `mark-applied` → `consume`; `pr-body-grant-lib.py` is single verifier.
 **Residual risk:** same-user Keychain/ack readable by agent PTY shells — escalation control only.
-**v2.1:** security-sentinel passkey orbit ([`docs/v2/51-security-sentinel-orbit-passkey-mcp.md`](../../docs/v2/51-security-sentinel-orbit-passkey-mcp.md)).
+**v2.1:** security-sentinel passkey orbit ([`docs/v2/51-security-sentinel-orbit-passkey-mcp.md`](../../../docs/v2/51-security-sentinel-orbit-passkey-mcp.md)).
 
 Research + remediation:
 [`pr-body-human-grant-security-gap-research.md`](pr-body-human-grant-security-gap-research.md),
-[`docs/plans/2026-08-02-pr-body-grant-security-remediation.md`](../../docs/plans/2026-08-02-pr-body-grant-security-remediation.md)
+[`docs/plans/2026-08-02-pr-body-grant-security-remediation.md`](../../../docs/plans/2026-08-02-pr-body-grant-security-remediation.md)
 (CodeRabbit PR #255 review 4835288649).
 
 Cursor rule: `.cursor/rules/pr-body-comment-only.mdc` (alwaysApply, listed before append-only).

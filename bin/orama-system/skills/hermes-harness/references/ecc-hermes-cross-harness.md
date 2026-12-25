@@ -144,6 +144,6 @@ readiness.
 Identical operator instructions on both hosts:
 
 - [lan-peer-self-talk.md § Operator playbook](lan-peer-self-talk.md#operator-playbook)
-- [docs/guides/lan-peer-mac-win-operator.md](../../../../docs/guides/lan-peer-mac-win-operator.md)
+- [docs/guides/lan-peer-mac-win-operator.md](../../../../../docs/guides/lan-peer-mac-win-operator.md)
 
 Hermes slash: `/lan-peer-self-talk`. Launcher: `./start.sh --lan-peer` / `start.ps1 --lan-peer`.

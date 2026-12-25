@@ -244,9 +244,9 @@ OpenClaw routes tools into agent workflows, holds gateway/auth, registers outbou
 ### Add ai-cli-mcp + Gemini to OpenClaw outbound registry
 
 ```bash
-openclaw mcp set ai-cli-mcp '{"command":"npx","args":["-y","ai-cli-mcp@latest"],"env":{"MCP_CLAUDE_DEBUG":"false"}}'
-openclaw mcp set gemini-cli '{"command":"npx","args":["-y","gemini-mcp-tool"]}'
-openclaw mcp list
+openclaw mcp set ai-cli-mcp '{"command":"npx","args":["-y","ai-cli-mcp@2.22.0"],"env":{"MCP_CLAUDE_DEBUG":"false"}}'
+openclaw mcp set gemini-cli '{"command":"npx","args":["-y","gemini-mcp-tool@<PINNED_VERSION>"]}'
+openclaw mcp list  # pin both: fill <PINNED_VERSION>; 2.22.0 is the installer's AI_CLI_MCP_VERSION
 ```
 
 ### OpenClaw model policy (uses OpenRouter free-model stack per Rule 1)
@@ -271,12 +271,12 @@ Full config shape lives in `deployments/macbook-pro-head/openclaw/openclaw.model
     "servers": {
       "ai-cli-mcp": {
         "command": "npx",
-        "args": ["-y", "ai-cli-mcp@latest"],
+        "args": ["-y", "ai-cli-mcp@2.22.0"],
         "env": { "MCP_CLAUDE_DEBUG": "false" }
       },
       "gemini-cli": {
         "command": "npx",
-        "args": ["-y", "gemini-mcp-tool"]
+        "args": ["-y", "gemini-mcp-tool@<PINNED_VERSION>"]
       }
     }
   },
@@ -307,7 +307,7 @@ After workers finish, summarize by PID and cite each worker result.
 
 - Personal: `~/.claude/skills/<skill-name>/SKILL.md`
 - Project: `.claude/skills/<skill-name>/SKILL.md`
-- Repo-canonical (orama-system pattern): `bin/orama-system/<skill-name>/SKILL.md`
+- Repo-canonical (orama-system pattern): `bin/orama-system/skills/<skill-name>/SKILL.md`
 
 Minimal template:
 

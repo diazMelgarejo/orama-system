@@ -3,7 +3,7 @@ name: antigravity-agent
 description: >-
   Operate the Antigravity CLI (`agy`) for fanning out light/parallel tasks
   alongside the main orchestration session — same fan-out tier as `kimi` and
-  `cursor-agent`. Direct CLI invocation, NOT an OpenClaw agent config entry:
+  `cursor-agent`. Dispatched through Gossip, NOT an OpenClaw agent config entry:
   see "Why direct CLI, not OpenClaw" for the root-cause history behind that
   choice. Verified live on macOS 2026-07-11 (v1.1.1).
 version: 1.0.0
@@ -36,6 +36,13 @@ history.
 Not the tool for architecture decisions, CIDF write discipline, cross-repo
 synthesis, security/policy review, or final crystallisation. Those stay with
 the main session (see the division-of-labour table below).
+
+## Dispatch rule
+
+Agents never start Antigravity themselves. Post a job, send the dispatch through
+[GossipBus](../gossip-bus/SKILL.md) and let Antigravity claim it; if it stalls,
+dispatch again. The `agy` commands below are for the operator, or for Antigravity's
+own session.
 
 ## Disambiguation
 
@@ -323,6 +330,7 @@ slots into the same "mechanical fan-out" tier, not the orchestrator tier):**
 
 ### Never Do
 
+- Never launch `agy` from another agent; dispatch through Gossip.
 - Never present `agy` as a working OpenClaw provider, or resurrect a
   `google-antigravity` stanza or `agy-*` model aliases; that path had no code
   path that could authenticate or run inference and was deleted.
