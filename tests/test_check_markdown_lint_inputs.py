@@ -20,10 +20,18 @@ RULES = '{"default":true}\n'
 
 
 def materialize(repo: Path, staged: list[str], tmp_path: Path) -> subprocess.CompletedProcess[str]:
-    """Run ``materialize`` (no linter) in ``repo`` for the given staged Markdown paths."""
+    """Run ``materialize`` (no linter) in ``repo`` for the given staged Markdown paths.
+
+    Like the wrapper, this writes the staged documents into the snapshot first.
+    """
     snap, work = tmp_path / "snap", tmp_path / "work"
     snap.mkdir()
     work.mkdir()
+    for name in staged:
+        blob = subprocess.run(["git", "cat-file", "blob", ":" + name], cwd=repo, env=clean_git_env(),
+                              capture_output=True, timeout=120, check=True).stdout
+        (snap / name).parent.mkdir(parents=True, exist_ok=True)
+        (snap / name).write_bytes(blob)
     (work / "staged.z").write_bytes(b"".join(name.encode() + b"\0" for name in staged))
     return subprocess.run(
         [sys.executable, "-I", str(SNAPSHOT), "materialize", str(snap), str(work)],
