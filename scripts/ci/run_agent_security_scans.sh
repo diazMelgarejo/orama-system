@@ -196,7 +196,10 @@ scan_ramparts() {
   fi
   if (( install )) && command -v cargo >/dev/null 2>&1; then
     log "Installing ramparts@${RAMPARTS_VERSION} via cargo (requires Rust >= 1.91)"
-    export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:${PATH}"
+    local cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+    # Git Bash: a "C:/..." CARGO_HOME would split at its colon inside PATH and hide the new binary.
+    if command -v cygpath >/dev/null 2>&1; then cargo_bin="$(cygpath -u "$cargo_bin")"; fi
+    export PATH="${cargo_bin}:${PATH}"
     if ! cargo install "ramparts@${RAMPARTS_VERSION}" --locked --force; then
       log "WARN ramparts install failed"
     fi

@@ -291,7 +291,8 @@ bootstrap_agent_scripts() {
     warn "$link_path exists and is not a symlink — skipping so the existing checkout is left in place"
   else
     mkdir -p "$(dirname "$link_path")"
-    if ln -s "$clone_dir" "$link_path"; then
+    # Git Bash's default `ln -s` copies and reports success; make it link or fail (other shells ignore MSYS).
+    if MSYS=winsymlinks:nativestrict ln -s "$clone_dir" "$link_path"; then
       ok "symlinked $link_path -> $clone_dir"
     else
       warn "Could not create symlink $link_path -> $clone_dir — create manually"

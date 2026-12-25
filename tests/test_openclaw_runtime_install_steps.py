@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from installer_testlib import BASH
+
 ROOT = Path(__file__).resolve().parents[1]
 FIRST_RUN = ROOT / "bin/orama-system/scripts/first-run-install.sh"
 DOC = ROOT / "bin/orama-system/references/first-run-install.md"
@@ -19,9 +21,12 @@ def _text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+launchd_only = pytest.mark.skipif(os.name == "nt", reason="the watcher is a macOS launchd agent; it needs a POSIX shell")
+
+
 def test_both_scripts_parse_under_the_macos_system_bash() -> None:
     for script in (FIRST_RUN, WATCH):
-        assert subprocess.run(["/bin/bash", "-n", str(script)], capture_output=True).returncode == 0, script
+        assert subprocess.run(["/bin/bash" if os.name != "nt" else BASH, "-n", str(script)], capture_output=True).returncode == 0, script
 
 
 def test_first_run_has_step_0_9_in_both_check_and_install_modes() -> None:
@@ -54,6 +59,7 @@ def _stub_launchctl(bin_dir: Path) -> Path:
     return log
 
 
+@launchd_only
 def test_the_watcher_installs_an_alert_only_wrapper_and_a_timer_agent(tmp_path: Path) -> None:
     home, bin_dir = tmp_path / "home", tmp_path / "bin"
     home.mkdir()
@@ -70,6 +76,7 @@ def test_the_watcher_installs_an_alert_only_wrapper_and_a_timer_agent(tmp_path: 
     assert "load" in calls.read_text(encoding="utf-8")
 
 
+@launchd_only
 def test_the_watcher_uninstall_removes_only_its_own_agent(tmp_path: Path) -> None:
     home, bin_dir = tmp_path / "home", tmp_path / "bin"
     (home / "Library/LaunchAgents").mkdir(parents=True)
@@ -121,6 +128,7 @@ def test_the_recovery_card_is_portable_and_linked_from_step_0_9() -> None:
     assert "openclaw-staged-restore-and-recovery.md" in _text(DOC), "step 0.9 must link the card"
 
 
+@launchd_only
 def test_watcher_plist_with_special_characters_in_home(tmp_path: Path) -> None:
     import plistlib
     home = tmp_path / "user & co <special>"
@@ -159,9 +167,9 @@ def test_first_run_discovers_runtime_via_perpetua_tools_root(tmp_path: Path) -> 
     {funcs}
     _openclaw_runtime_script
     """
-    done = subprocess.run(["bash", "-c", harness], capture_output=True, text=True)
+    done = subprocess.run([BASH, "-c", harness], capture_output=True, text=True)
     assert done.returncode == 0
-    assert done.stdout.strip() == str(script)
+    assert Path(done.stdout.strip()) == script
 
 
 @pytest.mark.parametrize(
@@ -201,7 +209,7 @@ def test_first_run_behavioral_dry_run_and_skip(
     {funcs}
     run_openclaw_runtime
     """
-    done = subprocess.run(["bash", "-c", harness], capture_output=True, text=True)
+    done = subprocess.run([BASH, "-c", harness], capture_output=True, text=True)
     assert done.returncode == 0
     assert expected in done.stdout
     assert not marker.exists(), f"{expected!r} must not execute installer"

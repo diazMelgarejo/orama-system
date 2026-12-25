@@ -52,7 +52,14 @@ def run_bash_control(script: str, where: str | Path) -> subprocess.CompletedProc
         pytest.skip("Bash is unavailable")
     blocked = {"BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS"}
     env = {k: v for k, v in os.environ.items() if k not in blocked and not k.startswith("BASH_FUNC_")}
-    return subprocess.run(
-        [bash, "--noprofile", "--norc", "-c", script], cwd=where, env=env,
-        capture_output=True, check=False, text=True, timeout=30,
-    )
+    args = [bash, "--noprofile", "--norc", "-c", script]
+    with subprocess.Popen(args, cwd=where, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as shell:
+        try:
+            out, err = shell.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            # Windows kills only bash; a grandchild then holds the pipes open and the wait never ends.
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(shell.pid)], capture_output=True, check=False)
+            shell.kill()
+            raise
+    return subprocess.CompletedProcess(args, shell.returncode, out, err)

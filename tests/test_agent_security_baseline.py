@@ -87,20 +87,32 @@ def test_aguara_wrapper_enforces_agents_baseline_with_stub(tmp_path: Path) -> No
     scanner.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "$SCAN_LOG"\nprintf "END\\n" >> "$SCAN_LOG"\nexit "${SCAN_STATUS:-0}"\n')
     scanner.chmod(0o755)
     log = tmp_path / "scan.log"
-    env = {"PATH": str(bindir) + os.pathsep + os.defpath, "RUNNER_TEMP": str(tmp_path), "SCAN_LOG": str(log)}
+    bash, system_path, shell_path = "bash", os.defpath, str
+    if os.name == "nt":
+        # Git's own bash and tools (mkdir, ...), which os.defpath does not name on Windows.
+        git = shutil.which("git")
+        exec_path = subprocess.check_output([git, "--exec-path"], text=True).strip()
+        tools = Path(exec_path).parents[2] / "usr" / "bin"
+        bash, system_path = str(tools / "bash.exe"), str(tools)
+
+        def shell_path(path: Path) -> str:
+            """Spell ``path`` the way the script sees it under Git Bash."""
+            return subprocess.check_output([str(tools / "cygpath.exe"), "-u", str(path)], text=True).strip()
+
+    env = {"PATH": str(bindir) + os.pathsep + system_path, "RUNNER_TEMP": str(tmp_path), "SCAN_LOG": str(log)}
 
     def run(status: int = 0) -> subprocess.CompletedProcess[str]:
         """Run the isolated wrapper with a controlled scanner exit status."""
-        return subprocess.run(["bash", str(script), "aguara"], env={**env, "SCAN_STATUS": str(status)},
+        return subprocess.run([bash, str(script), "aguara"], env={**env, "SCAN_STATUS": str(status)},
                               capture_output=True, text=True, timeout=10)
 
     assert run().returncode == 0
     calls = log.read_text().split("END\n")
-    assert calls[0].splitlines() == ["scan", str(tmp_path / "bin/agents"), "--ci", "--baseline", str(agents)]
+    assert calls[0].splitlines() == ["scan", shell_path(tmp_path / "bin/agents"), "--ci", "--baseline", shell_path(agents)]
     assert run(7).returncode != 0
     log.unlink()
     agents.unlink()
     result = run()
     assert result.returncode != 0
     assert "missing baseline" in result.stdout
-    assert str(tmp_path / "bin/agents") not in log.read_text().splitlines()
+    assert shell_path(tmp_path / "bin/agents") not in log.read_text().splitlines()

@@ -1,11 +1,12 @@
 """The ramparts scan must run only the exactly pinned version, never a restored longer one such as 0.8.20."""
 
+import os
 import shutil
-import stat
 import subprocess
 from pathlib import Path
 
 import pytest
+from installer_testlib import BASH, assert_only_fake, host_tool, write_exec
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/run_agent_security_scans.sh"
@@ -25,25 +26,23 @@ chmod +x "$CARGO_HOME/bin/ramparts"
 """
 
 
-def _executable(path: Path, body: str) -> None:
-    """Write an executable helper script."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(body)
-    path.chmod(path.stat().st_mode | stat.S_IXUSR)
-
-
 def _utility_dir(tmp_path: Path) -> Path:
-    """Expose only the plain utilities the scripts need, never a system cargo or ramparts."""
+    """Expose only the plain utilities the scripts need, never a system cargo or ramparts.
+
+    Forwarding scripts rather than symlinks, which need a privilege Windows accounts may lack.
+    """
     utilities = tmp_path / "utilbin"
     utilities.mkdir()
-    for name in ("sh", "bash", "dirname", "mkdir", "chmod", "cat", "rm", "env", "uname", "tr", "sed", "grep", "head", "date"):
-        found = shutil.which(name, path="/usr/bin:/bin")
+    for name in ("sh", "bash", "dirname", "mkdir", "chmod", "cat", "rm", "env", "uname", "tr", "sed", "grep", "head", "date", "cygpath"):
+        found = host_tool(name)
         if found:
-            (utilities / name).symlink_to(found)
+            write_exec(utilities / name, f"#!/bin/sh\nexec \"{found}\" \"$@\"\n")
     return utilities
 
 
-def _run(tmp_path: Path, version_out: str, *, cargo: bool, ci: bool = True) -> tuple[subprocess.CompletedProcess[str], str, str]:
+def _run(
+    tmp_path: Path, version_out: str, *, cargo: bool, ci: bool = True, cargo_home: str | None = None
+) -> tuple[subprocess.CompletedProcess[str], str, str]:
     """Run only the ramparts scan in an isolated tree with fake binaries; return result, scan log, cargo log."""
     tree = tmp_path / "tree"
     script = tree / "scripts/ci/run_agent_security_scans.sh"
@@ -52,22 +51,26 @@ def _run(tmp_path: Path, version_out: str, *, cargo: bool, ci: bool = True) -> t
     for scan_root in ("bin/agents", "bin/orama-system/skills"):
         (tree / scan_root).mkdir(parents=True)
     fakebin = tmp_path / "fakebin"
-    _executable(fakebin / "ramparts", FAKE_RAMPARTS)
+    write_exec(fakebin / "ramparts", FAKE_RAMPARTS)
     if cargo:
-        _executable(fakebin / "cargo", FAKE_CARGO)
-    path = f"{fakebin}:{_utility_dir(tmp_path)}"
-    found_cargo = shutil.which("cargo", path=path)
-    assert (found_cargo is not None) == cargo, "only the fake cargo may ever be reachable from the test PATH"
+        write_exec(fakebin / "cargo", FAKE_CARGO)
+    path = os.pathsep.join([str(fakebin), str(_utility_dir(tmp_path))])
     env = {
         "PATH": path, "HOME": str(tmp_path / "home"), "RUNNER_TEMP": str(tmp_path),
-        "CARGO_HOME": str(tmp_path / "cargohome"), "FAKE_VERSION_OUT": version_out, "PINNED": PIN,
+        "CARGO_HOME": cargo_home or str(tmp_path / "cargohome"), "FAKE_VERSION_OUT": version_out, "PINNED": PIN,
         "RAMPARTS_LOG": str(tmp_path / "ramparts.log"), "CARGO_LOG": str(tmp_path / "cargo.log"),
     }
     if ci:
         env["GITHUB_ACTIONS"] = "true"
-    result = subprocess.run(["/bin/bash", str(script), "ramparts"], env=env, capture_output=True, text=True, timeout=60)
-    scan = (tmp_path / "ramparts.log").read_text() if (tmp_path / "ramparts.log").exists() else ""
-    installs = (tmp_path / "cargo.log").read_text() if (tmp_path / "cargo.log").exists() else ""
+    if os.name == "nt":
+        env.update(SYSTEMROOT=os.environ["SYSTEMROOT"], USERPROFILE=env["HOME"])
+    assert_only_fake("cargo", fakebin / "cargo" if cargo else None, env)
+    assert_only_fake("ramparts", fakebin / "ramparts", env)
+    result = subprocess.run(
+        [BASH, script.as_posix(), "ramparts"], env=env, capture_output=True, text=True, encoding="utf-8", timeout=60
+    )
+    scan = (tmp_path / "ramparts.log").read_text(encoding="utf-8") if (tmp_path / "ramparts.log").exists() else ""
+    installs = (tmp_path / "cargo.log").read_text(encoding="utf-8") if (tmp_path / "cargo.log").exists() else ""
     return result, scan, installs
 
 
@@ -88,9 +91,10 @@ def test_unpinned_or_unparseable_version_fails_closed_in_ci(tmp_path: Path, repo
     assert "FAIL ramparts" in result.stdout and scan == "" and installs == ""
 
 
-def test_longer_cached_version_is_replaced_by_the_pinned_install(tmp_path: Path) -> None:
+@pytest.mark.parametrize("spell", [str, Path.as_posix], ids=["native", "forward-slash"])
+def test_longer_cached_version_is_replaced_by_the_pinned_install(tmp_path: Path, spell) -> None:
     """With cargo available, a restored 0.8.20 is reinstalled as exactly 0.8.2 (forced) before any scan."""
-    result, scan, installs = _run(tmp_path, "ramparts 0.8.20", cargo=True)
+    result, scan, installs = _run(tmp_path, "ramparts 0.8.20", cargo=True, cargo_home=spell(tmp_path / "cargohome"))
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"install ramparts@{PIN} --locked --force" in installs
     assert "scan" in scan
@@ -105,4 +109,4 @@ def test_local_run_warns_but_continues_on_a_different_version(tmp_path: Path) ->
 
 def test_workflow_cache_key_still_ends_at_the_pin() -> None:
     """Keep the exact-key assertion next to the runtime guard so a key edit cannot loosen the pin silently."""
-    assert "key: ramparts-${{ runner.os }}-" + PIN + "\n" in (ROOT / ".github/workflows/agent-security.yml").read_text()
+    assert "key: ramparts-${{ runner.os }}-" + PIN + "\n" in (ROOT / ".github/workflows/agent-security.yml").read_text(encoding="utf-8")

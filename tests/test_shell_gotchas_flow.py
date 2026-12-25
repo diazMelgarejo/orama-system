@@ -129,7 +129,7 @@ def _needs_alias(command: str, root: Path) -> None:
 def test_edit_then_test_flow_table(command: str, expected: frozenset[str], bash_checked: bool, flow_cwd: Path) -> None:
     """Every row: the hook's verdict, and (where marked) the real-bash reachability it is derived from."""
     _needs_alias(command, flow_cwd)
-    command = command.replace("ABS", str(flow_cwd / "f.py"))
+    command = command.replace("ABS", (flow_cwd / "f.py").as_posix())
     found = {i for i in _ids(command, str(flow_cwd)) if i in (U, P)}
     assert found == set(expected), command
     if bash_checked and BASH:
