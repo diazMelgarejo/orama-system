@@ -88,12 +88,36 @@ def test_wandb_launcher_finds_the_desktop_app(desktop: Path, monkeypatch: pytest
     """The W&B launcher uses PATH, then the desktop app, then the bare name."""
     process = part("cline_process")
     monkeypatch.setattr(process.sys, "platform", "win32")
-    monkeypatch.setattr(process.shutil, "which", lambda name: "on-path")
+    monkeypatch.setattr(process.win_tree, "on_path", lambda name: "on-path")
     assert process.find_cline() == "on-path"
-    monkeypatch.setattr(process.shutil, "which", lambda name: None)
+    monkeypatch.setattr(process.win_tree, "on_path", lambda name: None)
     assert process.find_cline() == str(desktop)
     desktop.unlink()
     assert process.find_cline() == "cline"
+
+
+@windows_only
+def test_wandb_launcher_starts_the_desktop_app_it_found(
+    desktop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The found path is what starts, and a ``cline`` in the working directory is never used."""
+    process, win_tree = part("cline_process"), part("win_tree")
+    planted = tmp_path / "work"
+    planted.mkdir()
+    (planted / "cline.cmd").write_text("@echo ran> ran.txt\r\n")
+    monkeypatch.chdir(planted)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    desktop.unlink()
+    shutil.copy2(Path(os.environ["SystemRoot"]) / "System32" / "where.exe", desktop)  # exits by itself
+    found = process.find_cline()
+    assert found == str(desktop)
+    proc = win_tree.start([found, "/?"], dict(os.environ))
+    try:
+        assert proc.wait(timeout=10) == 0
+        assert Path(proc.args[0]).samefile(desktop)
+    finally:
+        win_tree.stop(proc, 1.0)
+    assert not (planted / "ran.txt").exists()
 
 
 @windows_only
@@ -111,6 +135,29 @@ def test_exec_wrapper_runs_the_desktop_app(desktop: Path) -> None:
     result = _bash(OPENCLAW / "exec_cline.sh", 'say "hi" & stop', "--plan")
     assert result.returncode == 0, result.stderr
     assert result.stdout.startswith('desktop [say "hi" & stop] [--json]') and "[--plan]" in result.stdout
+
+
+@pytest.mark.parametrize("script", ["exec_cline.sh", "lib/cline_probe.sh"])
+def test_openclaw_scripts_use_a_configured_cline_first(
+    desktop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str
+) -> None:
+    """CLINE_BIN wins over the desktop app, which never replaces an invalid CLINE_BIN."""
+    chosen = tmp_path / "chosen cline"
+    chosen.write_text(STUB.replace("desktop", "chosen").replace("9.9.9", "1.2.3"), encoding="utf-8", newline="\n")
+    chosen.chmod(0o755)
+    monkeypatch.setenv("CLINE_BIN", str(chosen))
+    result = _bash(OPENCLAW / script, *(["test prompt"] if script == "exec_cline.sh" else []))
+    assert result.returncode == 0, result.stderr
+    if script == "exec_cline.sh":
+        assert result.stdout.startswith("chosen [test prompt]")
+    else:
+        assert json.loads(result.stdout)["version"] == "1.2.3"
+    monkeypatch.setenv("CLINE_BIN", str(tmp_path / "missing"))
+    result = _bash(OPENCLAW / script, *(["test prompt"] if script == "exec_cline.sh" else []))
+    if script == "exec_cline.sh":
+        assert result.returncode == 1 and "CLINE_BIN" in result.stderr and not result.stdout
+    else:
+        assert json.loads(result.stdout) == {"present": False}
 
 
 def test_clinepass_wrapper_runs_the_desktop_app(desktop: Path, monkeypatch: pytest.MonkeyPatch) -> None:

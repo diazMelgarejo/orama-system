@@ -26,7 +26,7 @@ def permission_flags(implement: bool, allow_tool_approval: bool) -> list[str]:
 
 def find_cline() -> str:
     """Return the Cline CLI: from PATH, then the Windows desktop app, which is never on PATH."""
-    found = shutil.which("cline")
+    found = win_tree.on_path("cline") if sys.platform == "win32" else shutil.which("cline")
     if found:
         return found
     local_appdata = os.environ.get("LOCALAPPDATA")

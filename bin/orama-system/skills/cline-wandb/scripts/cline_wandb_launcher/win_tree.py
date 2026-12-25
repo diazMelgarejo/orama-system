@@ -35,15 +35,21 @@ def load() -> ModuleType:
     return module
 
 
-def command(args: Sequence[str]) -> list[str]:
-    """Return the argv that starts `cline` (looked up on PATH only) with `args`.
+def on_path(name: str) -> str | None:
+    """Find `name` on PATH only. `shutil.which` would also search the working directory."""
+    return load().find_bare_command(name)
+
+
+def command(cmd: Sequence[str]) -> list[str]:
+    """Return the argv that starts `cmd[0]`, an absolute path or a name looked up on PATH only.
 
     npm installs Cline as a `.cmd` shim, and cmd.exe would re-parse the task text. As in
     scripts/cline_autoresearcher.py, the node entry script beside the shim is started instead, so any
     text passes unchanged. A shim without that script gets only arguments cmd.exe cannot reinterpret.
     """
     win_exec = load()
-    found = win_exec.resolve_executable("cline")
+    args = cmd[1:]
+    found = win_exec.resolve_executable(cmd[0])
     if os.path.splitext(found)[1].lower() in (".cmd", ".bat"):
         base = os.path.dirname(found)
         entry = os.path.join(base, "node_modules", "cline", "bin", "cline")
@@ -56,16 +62,12 @@ def command(args: Sequence[str]) -> list[str]:
 
 
 def start(cmd: Sequence[str], env: dict[str, str]) -> subprocess.Popen:
-    """Start Cline inside its own job, with stdin closed; `command` replaces `cmd[0]`."""
+    """Start Cline inside its own job, with stdin closed. Without a job it never runs."""
     win_exec = load()
     try:
-        proc = win_exec.launch_tree(command(cmd[1:]), env=env, stdin=subprocess.DEVNULL)
+        return win_exec.launch_tree(command(cmd), require_job=True, env=env, stdin=subprocess.DEVNULL)
     except win_exec.WinExecError as exc:
         raise SystemExit(f"ERROR: cannot start Cline safely: {exc}") from exc
-    if not in_job(proc):
-        win_exec.terminate_tree(proc)
-        raise SystemExit("ERROR: could not place Cline in a job object; refusing to run it uncontained")
-    return proc
 
 
 def in_job(proc: object) -> bool:

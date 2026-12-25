@@ -28,8 +28,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -z "$PROMPT" ]] && { echo "Usage: exec_cline.sh \"<prompt>\" [--cwd <dir>] [--thinking <level>] [--provider <id>] [--model <id>] [--timeout <s>] [--plan]" >&2; exit 2; }
-cline_bin=cline
-if ! command -v cline >/dev/null 2>&1; then
+cline_bin="${CLINE_BIN:-cline}"  # a configured CLINE_BIN is never replaced by another Cline
+if ! command -v "$cline_bin" >/dev/null 2>&1; then
+  [[ -z "${CLINE_BIN:-}" ]] || { echo "CLINE_BIN does not name an executable" >&2; exit 1; }
   cline_bin="${LOCALAPPDATA:-}/Cline/cline-cli.exe"  # Windows desktop app, never on PATH
   [[ -n "${LOCALAPPDATA:-}" && -x "$cline_bin" ]] || { echo "cline CLI not found on PATH" >&2; exit 1; }
 fi
