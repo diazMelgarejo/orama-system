@@ -8,6 +8,15 @@ import pytest
 from repo_hygiene_testlib import find_bash
 
 
+@pytest.mark.skipif(os.name == "nt" or not Path("/bin/bash").is_file(), reason="needs /bin/bash")
+def test_bash_is_found_without_path_or_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A minimal PATH, as in a container or an agent harness, still finds the system Bash."""
+    for name in ("HERMES_GIT_BASH_PATH", "LOCALAPPDATA"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert find_bash() == "/bin/bash"
+
+
 @pytest.mark.parametrize("flag,expected", [("0", 0), ("false", 0), ("off", 0), ("invalid", 1)])
 def test_outbox_hold_never_calls_peer_helpers(flag: str, expected: int) -> None:
     """Disabled or malformed controls preserve all queued files before any helper runs."""

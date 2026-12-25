@@ -6,6 +6,7 @@ import http.server
 import importlib.util
 import json
 import os
+import shlex
 import sys
 import threading
 from pathlib import Path
@@ -29,16 +30,19 @@ def part(name: str) -> ModuleType:
 def install_fake_cline(bindir: Path, source: str) -> None:
     """Put a fake `cline` running the Python `source` in `bindir`, in the form this platform can start.
 
-    POSIX: an executable script. Windows: a `cline.cmd` shim around it, the shape npm installs.
+    POSIX: a shell script that becomes it (a `#!` line cannot name an interpreter whose path has a
+    space). Windows: a `cline.cmd` shim around it, the shape npm installs.
     """
     bindir.mkdir(parents=True, exist_ok=True)
+    fake = bindir / "cline_fake.py"
+    fake.write_text(source, encoding="utf-8")
     if os.name == "nt":
-        (bindir / "cline_fake.py").write_text(source, encoding="utf-8")
         (bindir / "cline.cmd").write_bytes(
             f'@echo off\r\n"{sys.executable}" "%~dp0cline_fake.py" %*\r\n'.encode())
         return
     script = bindir / "cline"
-    script.write_text(f"#!{sys.executable}\n{source}", encoding="utf-8")
+    script.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(fake))} "$@"\n',
+                      encoding="utf-8")
     script.chmod(0o755)
 
 

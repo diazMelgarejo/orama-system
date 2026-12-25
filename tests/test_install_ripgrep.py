@@ -30,11 +30,21 @@ HOST_DIGEST_TOOL = "sha256sum" if host_tool("sha256sum") else "shasum"
 
 
 def _isolated_env(tmp_path: Path, bin_dir: Path) -> dict[str, str]:
-    """PATH is only *bin_dir* (no host `rg`, `curl`, `apt-get` or `sudo`), with a throwaway home."""
+    """PATH is only *bin_dir* (no host `rg`, `curl`, `apt-get` or `sudo`), with a throwaway home.
+
+    Exported Bash functions are dropped too: one named `curl` would run instead of the stub on PATH.
+    """
     skip = {"PATH", "HOME", "USERPROFILE", "BASH_ENV", "ENV"}
-    env = {key: value for key, value in os.environ.items() if key.upper() not in skip}
+    env = {key: value for key, value in os.environ.items()
+           if key.upper() not in skip and not key.upper().startswith("BASH_FUNC_")}
     home = str(tmp_path / "home")
     return {**env, "PATH": str(bin_dir), "HOME": home, "USERPROFILE": home}
+
+
+def test_isolated_env_drops_exported_bash_functions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A function exported by the caller's shell cannot stand in for a stubbed tool."""
+    monkeypatch.setenv("BASH_FUNC_curl%%", "() { echo host; }")
+    assert not [key for key in _isolated_env(tmp_path, tmp_path) if key.upper().startswith("BASH_FUNC_")]
 
 
 AARCH64_SHA = "c827481c4ff4ea10c9dc7a4022c8de5db34a5737cb74484d62eb94a95841ab2f"
