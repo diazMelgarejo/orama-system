@@ -79,6 +79,11 @@ done
 [[ $# -gt 0 ]] || { echo "missing prompt" >&2; usage >&2; exit 2; }
 
 cline_bin="${CLINE_BIN:-cline}"
+# The Windows desktop app is not on PATH; a configured CLINE_BIN is never replaced by it.
+desktop_cline="${LOCALAPPDATA:-}/Cline/cline-cli.exe"
+if [[ -z "${CLINE_BIN:-}" && -n "${LOCALAPPDATA:-}" && -x "$desktop_cline" ]] && ! command -v cline >/dev/null 2>&1; then
+  cline_bin="$desktop_cline"
+fi
 if ! command -v "$cline_bin" >/dev/null 2>&1; then
   echo "cline CLI not found on PATH" >&2
   exit 127

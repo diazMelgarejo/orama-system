@@ -19,9 +19,12 @@ function clineCommand() {
   if (process.platform !== "win32") return [CLINE_BIN];
   const suffixes = extname(CLINE_BIN) ? [""] : [".exe", ".cmd", ".bat", ".ps1"];
   const dirs = /[\\/]/.test(CLINE_BIN) ? [""] : (process.env.PATH || "").split(delimiter).filter(Boolean);
-  const found = dirs
-    .flatMap((dir) => suffixes.map((suffix) => join(dir, CLINE_BIN + suffix)))
-    .find((candidate) => existsSync(candidate));
+  const candidates = dirs.flatMap((dir) => suffixes.map((suffix) => join(dir, CLINE_BIN + suffix)));
+  // The Cline desktop app is not on PATH. A configured CLINE_BIN is never replaced by it.
+  if (!process.env.CLINE_BIN && process.env.LOCALAPPDATA) {
+    candidates.push(join(process.env.LOCALAPPDATA, "Cline", "cline-cli.exe"));
+  }
+  const found = candidates.find((candidate) => existsSync(candidate));
   if (!found || ![".cmd", ".bat", ".ps1"].includes(extname(found).toLowerCase())) return [found || CLINE_BIN];
   const entry = join(dirname(found), "node_modules", "cline", "bin", "cline");
   if (!existsSync(entry)) return null;
@@ -125,7 +128,9 @@ async function handleToolCall(name, args) {
     }
     case "cline_version": {
       const r = await runCline(["version"], "10");
-      const p = spawnSync("command", ["-v", "cline"], { shell: true, encoding: "utf8" });
+      const p = process.platform === "win32"
+        ? { stdout: (clineCommand() || [CLINE_BIN]).at(-1) }
+        : spawnSync("command", ["-v", "cline"], { shell: true, encoding: "utf8" });
       return { content: [{ type: "text", text: JSON.stringify({ version: r.stdout.trim(), bin: process.env.CLINE_BIN || p.stdout.trim() || CLINE_BIN }, null, 2) }], isError: false };
     }
     default:

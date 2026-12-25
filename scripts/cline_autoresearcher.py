@@ -110,6 +110,7 @@ def _find_cline() -> Optional[str]:
     candidates = []
     local_appdata = os.getenv("LOCALAPPDATA")
     if local_appdata:
+        candidates.append(Path(local_appdata) / "Cline" / "cline-cli.exe")  # Cline desktop app, never on PATH
         candidates.append(Path(local_appdata) / "Programs" / "cline" / "cline.exe")
         candidates.append(Path(local_appdata) / "cline" / "bin" / "cline.exe")
     home = Path.home()

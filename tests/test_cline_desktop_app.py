@@ -1,0 +1,198 @@
+"""The Cline desktop app keeps its CLI in %LOCALAPPDATA%\\Cline, off PATH; every direct lookup must find it.
+
+Each test points LOCALAPPDATA at a temporary folder, so none can start a real Cline and spend credits.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import cline_autoresearcher as car
+from cline_wandb_fixtures import part
+
+from bin.agents import dispatcher
+
+SKILLS = ROOT / "bin" / "orama-system" / "skills"
+OPENCLAW = SKILLS / "cline-openclaw-agent" / "scripts"
+CLINEPASS = SKILLS / "clinepass-deepseek-flash" / "scripts" / "run_clinepass_deepseek_flash.sh"
+FALLBACK_SH = ROOT / "bin" / "orama-system" / "scripts" / "fallback-chain-verify.sh"
+FALLBACK_PS1 = ROOT / "platform" / "windows" / "fallback-chain-verify.ps1"
+UNREACHABLE = "192.0.2.1:9"  # TEST-NET-1
+STUB = """#!/bin/sh
+case "$1" in
+  --help) echo "--auto-approve --provider --thinking medium" ;;
+  version) echo "9.9.9" ;;
+  *) printf 'desktop'; printf ' [%s]' "$@" ;;
+esac
+"""
+windows_only = pytest.mark.skipif(os.name != "nt", reason="the desktop app location is Windows only")
+
+
+@pytest.fixture
+def desktop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Install a stand-in desktop CLI and hide any configured or real Cline."""
+    local = tmp_path / "Local App Data"
+    cli = local / "Cline" / "cline-cli.exe"
+    cli.parent.mkdir(parents=True)
+    cli.write_text(STUB, encoding="utf-8", newline="\n")
+    cli.chmod(0o755)
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+    monkeypatch.delenv("CLINE_BIN", raising=False)
+    return cli
+
+
+def _bash(script: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run a shell script with only the system tools on PATH, so no real ``cline`` can be found."""
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash is not available")
+    env = {**os.environ, "PATH": os.pathsep.join(["/usr/bin", "/bin"])}
+    if os.name == "nt":
+        usr_bin = Path(bash).resolve().parent
+        if not (usr_bin / "grep.exe").is_file():
+            usr_bin = usr_bin.parent / "usr" / "bin"
+        env["PATH"] = str(usr_bin)
+    if shutil.which("cline", path=env["PATH"]):
+        pytest.skip("a real cline is among the system tools")
+    return subprocess.run([bash, str(script), *args], env=env, encoding="utf-8", capture_output=True, timeout=60,
+                          check=False)
+
+
+def test_controller_finds_the_desktop_app(desktop: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The controller finds it and still runs it in plan mode with auto-approve off."""
+    monkeypatch.delenv("CLINE_ALLOW_ACT", raising=False)
+    monkeypatch.setattr(car.shutil, "which", lambda name: None)
+    monkeypatch.setattr(car, "_is_windows", lambda: True)
+    assert car.cline_available() == {"available": True, "bin": str(desktop), "reason": "cline CLI found"}
+    argv = car._cline_argv(str(desktop), "two words")
+    assert argv[0] == str(desktop) and "--plan" in argv
+    assert argv[argv.index("--auto-approve") + 1] == "false"
+
+
+def test_controller_prefers_path(desktop: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Cline on PATH still wins over the desktop app."""
+    monkeypatch.setattr(car.shutil, "which", lambda name: "on-path")
+    assert car._find_cline() == "on-path"
+
+
+def test_wandb_launcher_finds_the_desktop_app(desktop: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The W&B launcher uses PATH, then the desktop app, then the bare name."""
+    process = part("cline_process")
+    monkeypatch.setattr(process.sys, "platform", "win32")
+    monkeypatch.setattr(process.shutil, "which", lambda name: "on-path")
+    assert process.find_cline() == "on-path"
+    monkeypatch.setattr(process.shutil, "which", lambda name: None)
+    assert process.find_cline() == str(desktop)
+    desktop.unlink()
+    assert process.find_cline() == "cline"
+
+
+@windows_only
+def test_preflight_finds_the_desktop_app(desktop: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The preflight reports the desktop app, but never in place of an invalid override."""
+    monkeypatch.setenv("PATH", "")
+    assert Path(dispatcher.resolve_binary_path("cline")).samefile(desktop)
+    monkeypatch.setenv("CLINE_BIN", str(desktop.with_name("missing.exe")))
+    with pytest.raises(ValueError, match="CLINE_BIN"):
+        dispatcher.resolve_binary_path("cline")
+
+
+def test_exec_wrapper_runs_the_desktop_app(desktop: Path) -> None:
+    """exec_cline.sh starts the desktop CLI with the prompt intact."""
+    result = _bash(OPENCLAW / "exec_cline.sh", 'say "hi" & stop', "--plan")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith('desktop [say "hi" & stop] [--json]') and "[--plan]" in result.stdout
+
+
+def test_clinepass_wrapper_runs_the_desktop_app(desktop: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ClinePass wrapper finds the desktop CLI, but never in place of an invalid CLINE_BIN."""
+    result = _bash(CLINEPASS, "--plan", "test prompt")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("desktop [--json]") and result.stdout.endswith("[test prompt]")
+    monkeypatch.setenv("CLINE_BIN", str(desktop.with_name("missing.exe")))
+    assert _bash(CLINEPASS, "--plan", "test prompt").returncode == 127
+
+
+def test_probe_reports_the_desktop_app(desktop: Path) -> None:
+    """The probe prints valid JSON that names the desktop CLI and its version."""
+    result = _bash(OPENCLAW / "lib" / "cline_probe.sh")
+    record = json.loads(result.stdout)
+    assert record["present"] is True and record["version"] == "9.9.9"
+    assert Path(record["bin"]) == desktop
+
+
+def test_shell_scripts_still_report_a_missing_cline(desktop: Path) -> None:
+    """Without the desktop app and without PATH, nothing is started."""
+    desktop.unlink()
+    assert _bash(OPENCLAW / "exec_cline.sh", "test prompt").returncode == 1
+    assert _bash(CLINEPASS, "test prompt").returncode == 127
+    assert json.loads(_bash(OPENCLAW / "lib" / "cline_probe.sh").stdout) == {"present": False}
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_shell_fallback_report_sees_the_desktop_app(
+    desktop: Path, monkeypatch: pytest.MonkeyPatch, installed: bool
+) -> None:
+    """The shell fallback report counts the desktop app as an available Cline."""
+    monkeypatch.setenv("LM_STUDIO_WIN_ENDPOINTS", UNREACHABLE)
+    if not installed:
+        desktop.unlink()
+    result = _bash(FALLBACK_SH)
+    line = next(line for line in result.stdout.splitlines() if "ClinePass (local Claude)" in line)
+    assert ("AVAILABLE" in line) is installed, line
+
+
+@windows_only
+def test_mcp_server_runs_the_desktop_app(desktop: Path, tmp_path: Path) -> None:
+    """The MCP server starts the desktop CLI. Node stands in for it, with a script path as the prompt."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not available")
+    desktop.unlink()
+    try:
+        os.link(node, desktop)
+    except OSError:
+        shutil.copy2(node, desktop)
+    script = tmp_path / "print args.js"
+    script.write_text("console.log(process.execPath);\n", encoding="utf-8")
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "cline_exec", "arguments": {"prompt": str(script)}}}
+    process = subprocess.Popen([node, str(OPENCLAW / "cline_mcp_server.mjs")], encoding="utf-8",
+                               env={**os.environ, "PATH": str(tmp_path)},
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        process.stdin.write(json.dumps(request) + "\n")
+        process.stdin.flush()
+        result = json.loads(json.loads(process.stdout.readline())["result"]["content"][0]["text"])
+    finally:
+        process.terminate()
+        process.communicate(timeout=10)
+    assert result["ok"], result
+    assert Path(result["stdout"].strip()).samefile(desktop)
+
+
+@windows_only
+@pytest.mark.parametrize("installed", [True, False])
+def test_fallback_report_sees_the_desktop_app(desktop: Path, tmp_path: Path, installed: bool) -> None:
+    """The PowerShell fallback report counts the desktop app as an available Cline."""
+    powershell = shutil.which("powershell.exe")
+    if powershell is None:
+        pytest.skip("Windows PowerShell is not available")
+    if not installed:
+        desktop.unlink()
+    env = {**os.environ, "PATH": str(tmp_path), "LM_STUDIO_WIN_ENDPOINTS": UNREACHABLE,
+           "LM_STUDIO_MAC_ENDPOINT": UNREACHABLE, "OLLAMA_MAC_ENDPOINT": UNREACHABLE}
+    result = subprocess.run([powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(FALLBACK_PS1)],
+                            env=env, encoding="utf-8", errors="replace", capture_output=True, timeout=90,
+                            check=False)
+    line = next(line for line in result.stdout.splitlines() if "ClinePass (local Claude)" in line)
+    assert ("AVAILABLE" in line) is installed, line

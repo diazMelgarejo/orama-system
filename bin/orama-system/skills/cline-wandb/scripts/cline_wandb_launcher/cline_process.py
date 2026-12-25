@@ -24,11 +24,23 @@ def permission_flags(implement: bool, allow_tool_approval: bool) -> list[str]:
     return flags
 
 
+def find_cline() -> str:
+    """Return the Cline CLI: from PATH, then the Windows desktop app, which is never on PATH."""
+    found = shutil.which("cline")
+    if found:
+        return found
+    local_appdata = os.environ.get("LOCALAPPDATA")
+    if sys.platform == "win32" and local_appdata:
+        desktop = os.path.join(local_appdata, "Cline", "cline-cli.exe")
+        if os.path.isfile(desktop):
+            return desktop
+    return "cline"
+
+
 def cline_command(config_dir: str, args: argparse.Namespace) -> list[str]:
     """Return the argv of one Cline run against the throwaway config."""
-    cline_bin = shutil.which("cline") or "cline"
     cmd = [
-        cline_bin, "--config", config_dir, "-P", "openai-compatible", "-m", args.model,
+        find_cline(), "--config", config_dir, "-P", "openai-compatible", "-m", args.model,
         "--thinking", args.effort, *permission_flags(args.implement, args.allow_tool_approval),
     ]
     cmd.extend(args.rest)  # the bounds stay here: Cline has no such options, the proxy enforces them

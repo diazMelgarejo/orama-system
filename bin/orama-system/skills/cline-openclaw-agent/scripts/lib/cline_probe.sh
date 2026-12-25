@@ -7,6 +7,8 @@ set -euo pipefail
 cline_bin=""
 if command -v cline >/dev/null 2>&1; then
   cline_bin="$(command -v cline)"
+elif [[ -n "${LOCALAPPDATA:-}" && -x "$LOCALAPPDATA/Cline/cline-cli.exe" ]]; then
+  cline_bin="${LOCALAPPDATA//\\//}/Cline/cline-cli.exe"  # Windows desktop app; "/" keeps the JSON below valid
 fi
 
 if [[ -z "$cline_bin" ]]; then
@@ -14,7 +16,7 @@ if [[ -z "$cline_bin" ]]; then
   exit 0
 fi
 
-version="$(cline version 2>/dev/null || echo 'unknown')"
+version="$("$cline_bin" version 2>/dev/null || echo 'unknown')"
 providers_file="$HOME/.cline/data/settings/providers.json"
 last_provider=""
 if [[ -f "$providers_file" ]]; then

@@ -88,7 +88,7 @@ for the full contract and the reasoning behind each decision.
 | Tool profile | `coding` |
 | Delegation allowlist | `agents.defaults.subagents.allowAgents` contains `cline-agent` |
 | Channel routing | None; invoke explicitly or delegate through the allowlist |
-| Cline CLI | `cline` v3.x on PATH (resolved via `command -v cline`) |
+| Cline CLI | `cline` v3.x on PATH (resolved via `command -v cline`), or the Windows desktop app's `%LOCALAPPDATA%\Cline\cline-cli.exe`. The ACP bridge needs PATH |
 | Cline provider | `cline-pass` with model `cline-pass/glm-5.3-flash` (Cline Credits, `api.cline.bot`) |
 
 Use the current OpenClaw shape, not legacy fields:

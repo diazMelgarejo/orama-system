@@ -114,7 +114,12 @@ Log ""
 
 # Tier 1: ClinePass (local Claude)
 $Tier1 = Test-TierAvailable -Tier 1 -Name "ClinePass (local Claude)" -CheckCmd {
-    $null = Get-Command cline -ErrorAction Stop
+    # The Cline desktop app does not put its CLI on PATH.
+    $OnPath = Get-Command cline -ErrorAction SilentlyContinue
+    if (-not $OnPath -and -not ($env:LOCALAPPDATA -and
+            (Test-Path -LiteralPath "$env:LOCALAPPDATA\Cline\cline-cli.exe" -PathType Leaf))) {
+        throw 'cline CLI not found'
+    }
 }
 
 # Tier 2: LM Studio (Windows GPU) — on Windows, typically at localhost:1234

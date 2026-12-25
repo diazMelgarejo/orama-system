@@ -68,7 +68,7 @@ log "Model Fallback Chain Verification"
 log ""
 
 # Tier 1: ClinePass (local Claude)
-check_tier 1 "ClinePass (local Claude)" "command -v cline >/dev/null 2>&1"
+check_tier 1 "ClinePass (local Claude)" 'command -v cline >/dev/null 2>&1 || { [ -n "${LOCALAPPDATA:-}" ] && [ -x "$LOCALAPPDATA/Cline/cline-cli.exe" ]; }'
 TIER1=$?
 
 # Tier 2: LM Studio (Win GPU)
