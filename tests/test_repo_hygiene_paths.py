@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import importlib.util
 import os
-import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -84,6 +83,18 @@ def _write(repo: Path, name: str, text: str = "x\n") -> None:
     target.write_text(text, encoding="utf-8")
 
 
+def _index_only(repo: Path, name: str, text: str = "x\n") -> None:
+    """Add ``name`` to the index with no worktree file, so any OS can hold names like ``a -> b``."""
+    oid = subprocess.run(
+        ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+        input=text.encode("utf-8"),
+        check=True,
+        stdout=subprocess.PIPE,
+    ).stdout.decode("ascii").strip()
+    # protectNTFS (on by default in Git for Windows) refuses ``>`` in a new index entry.
+    _git(repo, "-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", f"100644,{oid},{name}")
+
+
 def _commit_all(repo: Path) -> None:
     """Stage and commit everything (test repos only)."""
     _git(repo, "add", "-A")
@@ -104,7 +115,33 @@ def test_unquote_git_path_decodes_escapes_and_octal(hygiene: ModuleType) -> None
     assert hygiene.decode_git_path(r'"a\tb\nc\\d\"e"') == 'a\tb\nc\\d"e'
     assert hygiene.decode_git_path(r'"\a\b\v\f\r"') == "\a\b\v\f\r"
     assert hygiene.decode_git_path("plain name.txt") == "plain name.txt"
-    assert hygiene.decode_git_path(r'"\377"') == os.fsdecode(b"\xff")
+    assert hygiene.decode_git_path(r'"\377"') == b"\xff".decode("utf-8", "surrogateescape")
+
+
+def test_non_utf8_names_decode_without_relying_on_the_filesystem_handler(
+    hygiene: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows' ``os.fsdecode`` rejects non-UTF-8 bytes; the path contract must not depend on it."""
+    monkeypatch.setattr(os, "fsdecode", lambda raw: raw.decode("utf-8", "surrogatepass"))
+    name = b"a\xff".decode("utf-8", "surrogateescape")
+
+    assert hygiene.decode_git_path(r'"a\377"') == name
+    assert hygiene.parse_status_z(b"R  a\xff\0a\xff\0") == [hygiene.StatusRecord("R ", name, name)]
+    listed = subprocess.CompletedProcess([], 0, stdout=b"a\xff\0", stderr=b"")
+    assert hygiene._nul_paths(listed, "git ls-files") == [name]
+
+
+def test_unopenable_non_utf8_name_is_reported_not_skipped(
+    hygiene: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where the filesystem cannot express the byte, the name is an error, escaped for printing."""
+    monkeypatch.setattr(hygiene.sys, "getfilesystemencodeerrors", lambda: "surrogatepass")
+    name = b"a\xff".decode("utf-8", "surrogateescape")
+
+    errors = hygiene.check_unscannable_names(["plain", name])
+
+    assert len(errors) == 1
+    assert errors[0].endswith(r"a\xff")
 
 
 @pytest.mark.parametrize("bad", ['"unterminated', r'"bad\q"', r'"\40"', '"x"y"', r'"tail\\'])
@@ -173,15 +210,15 @@ def test_status_ordinary_arrow_in_filename_is_not_split(
     """A registered value containing ``->`` is withheld whole; a plain arrow name stays intact."""
     _registry(tmp_path, monkeypatch, "forbidden_attribution=zzsample -> tail\n")
     repo = _repo(tmp_path)
-    _write(repo, "zzsample -> tail.txt")
-    _write(repo, "left -> right.txt")
+    _index_only(repo, "zzsample -> tail.txt")
+    _index_only(repo, "left -> right.txt")
 
     out = _status_text(hygiene, repo)
 
     assert "zzsample" not in out
     assert "tail" not in out
     assert "<withheld-path-1>" in out
-    assert "?? left -> right.txt" in out
+    assert "AD left -> right.txt" in out
 
 
 def test_status_quoted_unicode_is_decoded_before_matching(
@@ -348,11 +385,12 @@ def test_cli_never_prints_marker_filename_on_either_stream(
     _write(repo, "zzmachinestem-old.md", "seed\n")
     _commit_all(repo)
     _git(repo, "mv", "zzmachinestem-old.md", "renamed.md")
-    _write(repo, "left -> zzmachinestem.md", _ADDR_LINE)
     _write(repo, "zzmachinestem é.md", _ADDR_LINE)
     _write(repo, "dir/plain.md", _ADDR_LINE)
     _git(repo, "add", "-A")
     _git(repo, "mv", "renamed.md", "zzmachinestem-final.md")
+    # After ``add -A``, which would stage the deletion of an entry with no worktree file.
+    _index_only(repo, "left -> zzmachinestem.md", _ADDR_LINE)
 
     result = _run_cli(repo, dict(os.environ))
 
@@ -386,24 +424,39 @@ def test_cli_status_failure_is_not_clean(
     repo = _repo(tmp_path)
     _write(repo, "dir/plain.md", "ok\n")
     _git(repo, "add", "-A")
-    real_git = subprocess.check_output(["which", "git"], text=True).strip()
-    shim_dir = tmp_path / "shim"
-    shim_dir.mkdir()
-    shim = shim_dir / "git"
-    shim.write_text(
-        "#!/bin/sh\n"
-        'for a in "$@"; do\n'
-        '  if [ "$a" = status ]; then echo "fatal: simulated" >&2; exit 2; fi\n'
-        "done\n"
-        f'exec "{real_git}" "$@"\n',
-        encoding="utf-8",
-    )
-    shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
+    # Only ``git status`` reads this setting, so every other git call still works.
+    _git(repo, "config", "status.showUntrackedFiles", "zzbogus")
 
-    result = _run_cli(repo, {**os.environ, "PATH": f"{shim_dir}{os.pathsep}{os.environ['PATH']}"})
+    result = _run_cli(repo, dict(os.environ))
 
     assert result.returncode != 0
     assert "OK: repo hygiene" not in result.stdout
+    assert "git status failed" in result.stderr
+
+
+def test_cli_survives_names_the_output_encoding_or_filesystem_cannot_hold(
+    git_env: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Non-UTF-8 and non-cp1252 names are printed escaped, never a traceback."""
+    _registry(tmp_path, monkeypatch, "forbidden_attribution=zzsample\n")
+    repo = _repo(tmp_path)
+    _write(repo, "doc.md", "ok\n")
+    _git(repo, "add", "-A")
+    oid = subprocess.check_output(["git", "-C", str(repo), "rev-parse", ":doc.md"]).strip()
+    subprocess.run(
+        ["git", "-C", str(repo), "update-index", "--index-info"],
+        input=b"100644 " + oid + b"\tzz\xff.md\n100644 " + oid + b"\t\xe6\x97\xa5.md\n",
+        check=True,
+    )
+
+    result = _run_cli(repo, {**os.environ, "PYTHONIOENCODING": "cp1252"})
+
+    assert "Traceback" not in result.stderr
+    assert r"zz\xff.md" in result.stdout
+    assert r"\u65e5.md" in result.stdout
+    # The throwaway repo fails other checks (no submodule), so only this finding is asserted.
+    cannot_scan = sys.getfilesystemencodeerrors() != "surrogateescape"
+    assert ("content cannot be scanned" in result.stderr) == cannot_scan
 
 
 # --- invalid OPENCLAW_ROOT and the single registry snapshot --------------------------------
@@ -411,8 +464,32 @@ def test_cli_status_failure_is_not_clean(
 BAD_WORKSPACE = "~zzsamplenouser/w"  # a ``~user`` that cannot exist: expanduser() raises RuntimeError
 
 
+# Hides any ``orama-system`` directory above the temp folder (a developer's home may hold one),
+# which would otherwise win over OPENCLAW_ROOT.
+_NO_ANCESTOR_WORKSPACE = """
+import pathlib, runpy, sys
+is_dir = pathlib.Path.is_dir
+pathlib.Path.is_dir = lambda self, *a, **k: self.name != "orama-system" and is_dir(self, *a, **k)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def _run_cli_without_ancestor_workspace(
+    repo: Path, env: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
+    """``_run_cli`` for tests about OPENCLAW_ROOT, which only counts with no ancestor workspace."""
+    return subprocess.run(
+        [sys.executable, "-c", _NO_ANCESTOR_WORKSPACE, str(HYGIENE_PATH), str(repo)],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
 def _seeded_repo(tmp_path: Path) -> Path:
-    """A throwaway repo holding one tracked file and no ancestor OpenClaw workspace."""
+    """A throwaway repo holding one tracked file."""
     repo = _repo(tmp_path)
     _write(repo, "doc.md", "ok\n")
     _git(repo, "add", "-A")
@@ -427,7 +504,7 @@ def test_cli_invalid_workspace_reports_once_without_traceback(
     monkeypatch.setenv("CURSOR_AGENT", "1")  # forces the identity audit, which reads the registry
     repo = _seeded_repo(tmp_path)
 
-    result = _run_cli(repo, dict(os.environ))
+    result = _run_cli_without_ancestor_workspace(repo, dict(os.environ))
 
     message = "private literal registry location cannot be resolved (invalid workspace setting)"
     assert result.returncode == 1

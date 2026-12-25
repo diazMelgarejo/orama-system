@@ -215,6 +215,23 @@ def test_shared_redactor_reuses_one_label_across_scanners(
         assert "<withheld-path-1>" not in joined
 
 
+def _write_or_stand_in(monkeypatch: pytest.MonkeyPatch, target: Path, text: str) -> None:
+    """Write ``text`` to ``target``; where the OS refuses the name, serve those reads from a stand-in."""
+    try:
+        target.write_text(text, encoding="utf-8")
+        return
+    except OSError:
+        stand_in = target.parent / "stand-in"
+        stand_in.write_text(text, encoding="utf-8")
+    for method in ("is_file", "read_bytes", "read_text"):
+        real = getattr(Path, method)
+        monkeypatch.setattr(
+            Path,
+            method,
+            lambda path, *a, _real=real, **k: _real(stand_in if path == target else path, *a, **k),
+        )
+
+
 def test_non_private_literal_findings_escape_newline_in_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -223,7 +240,7 @@ def test_non_private_literal_findings_escape_newline_in_path(
     repo = tmp_path / "repo"
     name = "dir/line\nbreak.md"
     (repo / "dir").mkdir(parents=True)
-    (repo / name).write_text(_TRIGGER_CONTENT, encoding="utf-8")
+    _write_or_stand_in(monkeypatch, repo / name, _TRIGGER_CONTENT)
     repo_hygiene = load_repo_hygiene()
 
     results = _path_scanners(repo_hygiene, repo, [name])

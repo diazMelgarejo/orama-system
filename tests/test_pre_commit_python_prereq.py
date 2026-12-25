@@ -22,10 +22,17 @@ def test_missing_python3_names_the_bash32_gate(tmp_path: Path) -> None:
     assert git is not None
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "git").symlink_to(git)
+    bash = "/bin/bash"
+    if os.name == "nt":
+        # Git's own bash (not the WSL launcher); a script stands in for the git link.
+        exec_path = subprocess.run([git, "--exec-path"], capture_output=True, text=True, check=True).stdout.strip()
+        bash = str(Path(exec_path).parents[2] / "usr" / "bin" / "bash.exe")
+        (bin_dir / "git").write_text(f'#!/bin/sh\nexec "{Path(git).as_posix()}" "$@"\n', encoding="utf-8", newline="\n")
+    else:
+        (bin_dir / "git").symlink_to(git)
     env.update(PATH=str(bin_dir), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
     subprocess.run([git, "init", "-q", str(repo)], check=True, env=env)
-    done = subprocess.run(["/bin/bash", str(HOOK)], cwd=repo, capture_output=True, text=True, env=env, check=False)
+    done = subprocess.run([bash, str(HOOK)], cwd=repo, capture_output=True, text=True, env=env, check=False)
     assert done.returncode == 1
     assert "python3 required for the Bash 3.2 compatibility pre-commit gate" in done.stderr
     assert "command not found" not in done.stderr

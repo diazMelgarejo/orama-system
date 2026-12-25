@@ -1,6 +1,7 @@
 """Exercise the write hook against new paths and repository ignore rules."""
 
 import json
+import os
 import runpy
 from pathlib import Path
 import subprocess
@@ -41,7 +42,14 @@ def test_hook_normalizes_git_root_symlink(tmp_path: Path, monkeypatch: pytest.Mo
     repo = tmp_path / "repo"
     repo.mkdir()
     alias = tmp_path / "repo-alias"
-    alias.symlink_to(repo, target_is_directory=True)
+    try:
+        alias.symlink_to(repo, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        import _winapi  # a junction aliases a directory without the symlink privilege
+
+        _winapi.CreateJunction(str(repo), str(alias))
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     hook = runpy.run_path(str(HOOK))
     original_run = subprocess.run

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from test_private_literal_gate import (  # noqa: F401  (``_clean_env`` is the shared autouse fixture)
+    BASE_REGISTRY,
     MALFORMED_REGISTRY,
     STEM,
     WORD,
@@ -26,6 +27,15 @@ from test_private_literal_gate import (  # noqa: F401  (``_clean_env`` is the sh
 # --- registry discovery failures (invalid workspace setting vs genuinely absent registry) ----
 
 BAD_WORKSPACE = "~zzsamplenouser/workspace"  # a ``~user`` that cannot exist: expanduser() raises
+
+
+@pytest.fixture(autouse=True)
+def _no_ancestor_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hide any ``orama-system`` directory above the temp folder (``_cli`` does the same)."""
+    is_dir = Path.is_dir
+    monkeypatch.setattr(
+        Path, "is_dir", lambda path, *a, **k: path.name != "orama-system" and is_dir(path, *a, **k)
+    )
 
 
 def _discovery_failure(error: Exception) -> Callable[..., Path]:
@@ -59,8 +69,6 @@ def test_guessed_home_of_an_unknown_user_is_refused(tmp_path: Path, monkeypatch:
         parts = path.parts
         return guessed.joinpath(*parts[1:]) if parts and parts[0].startswith("~") else path
 
-    is_dir = Path.is_dir
-    monkeypatch.setattr(Path, "is_dir", lambda path: path.name != "orama-system" and is_dir(path))
     monkeypatch.setattr(Path, "expanduser", guess)
     monkeypatch.setenv("OPENCLAW_ROOT", BAD_WORKSPACE)
     with pytest.raises(gate.WorkspaceSettingError):
@@ -316,7 +324,23 @@ def test_load_registry_read_failure_is_unreadable_and_path_free(tmp_path: Path, 
 
 def test_load_registry_non_regular_file_is_unreadable_without_blocking(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A FIFO registry keeps the non-regular-path policy (unreadable) and never blocks on open."""
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("this OS has no FIFOs")
     fifo = tmp_path / "registry.fifo"
     os.mkfifo(fifo)
     monkeypatch.setenv("OPENCLAW_VERBOTEN_LITERALS", str(fifo))
     assert gate.load_registry(tmp_path).state == gate.STATE_UNREADABLE
+
+
+def test_registry_beyond_the_windows_path_limit_is_never_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A registry that exists at a very long path loads or is unreadable, never "missing"."""
+    deep = tmp_path.joinpath(*["d" * 60] * 5)
+    long_form = "\\\\?\\" + str(deep) if os.name == "nt" else str(deep)
+    os.makedirs(long_form)
+    with open(os.path.join(long_form, "registry.local"), "w", encoding="utf-8") as handle:
+        handle.write(BASE_REGISTRY)
+    monkeypatch.setenv("OPENCLAW_VERBOTEN_LITERALS", str(deep / "registry.local"))
+    # Unreadable unless long paths are enabled on this machine.
+    assert gate.load_registry(tmp_path).state in (gate.STATE_CONFIGURED, gate.STATE_UNREADABLE)

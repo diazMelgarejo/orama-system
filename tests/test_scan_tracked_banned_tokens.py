@@ -65,6 +65,7 @@ def _run_scan(
         cwd=repo,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=env,
     )
 
@@ -130,6 +131,24 @@ def test_internal_bootstrap_files_still_fail_on_other_banned_values(tmp_path: Pa
         f"rc={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}"
     )
     assert "scripts/cursor/seed-banned-attribution-patterns.sh" in result.stderr
+
+
+def test_scans_names_git_quotes_and_names_no_clean_file(tmp_path: Path) -> None:
+    """A non-ASCII or dash-led name is scanned; only files holding the token are reported."""
+    repo, patterns, home = _init_fixture_repo(tmp_path)
+    patterns.write_text("real-banned-value\n", encoding="utf-8")
+    hits = ["café notes.md", "-dash.md", "binary.bin"]
+    for name in hits:
+        (repo / name).write_bytes(b"\0real-banned-value\n" if name.endswith(".bin") else b"real-banned-value\n")
+    for number in range(40):
+        (repo / f"clean-{number}.md").write_text("nothing here\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A", "--", *hits, "clean-*.md"], cwd=repo, check=True)
+
+    result = _run_scan(repo, patterns, home)
+
+    assert result.returncode == 1, result.stderr
+    reported = [line.rsplit(": ", 1)[1] for line in result.stderr.splitlines() if "banned token" in line]
+    assert sorted(reported) == sorted(hits)
 
 
 def test_fails_loudly_when_ripgrep_is_missing(tmp_path: Path) -> None:

@@ -4,7 +4,9 @@
 import argparse
 import fnmatch
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -22,6 +24,21 @@ def ignored(path: str, patterns: list[str]) -> bool:
     )
 
 
+def linter_command(package: Path, binary: Path) -> list[str]:
+    """Return the command that starts the installed linter.
+
+    npm's ``.bin`` entry is a shell script on Windows, and its ``.cmd`` twin would let
+    ``cmd.exe`` interpret characters in a filename. So Node runs the package's own entry there.
+    """
+    if os.name != "nt":
+        return [str(binary)]
+    node = shutil.which("node")
+    if not node:
+        raise FileNotFoundError("node is not on PATH")
+    entry = json.loads(package.read_text(encoding="utf-8"))["bin"]["markdownlint-cli2"]
+    return [node, str(package.parent / entry)]
+
+
 def main() -> int:
     """Select eligible files, run the pinned linter, and verify its count."""
     parser = argparse.ArgumentParser()
@@ -32,7 +49,7 @@ def main() -> int:
     if args.mode == "changed" and not args.base:
         parser.error("changed mode requires --base")
 
-    config = (ROOT / ".markdownlint-cli2.jsonc").read_text()
+    config = (ROOT / ".markdownlint-cli2.jsonc").read_text(encoding="utf-8")
     config = re.sub(r"(?m)^\s*//.*$", "", config)
     patterns = json.loads(config)["ignores"]
     command = ["git", "ls-files", "-z", "--", "*.md"]
@@ -50,12 +67,17 @@ def main() -> int:
 
     package = ROOT / "node_modules/markdownlint-cli2/package.json"
     binary = ROOT / "node_modules/.bin/markdownlint-cli2"
-    if not package.exists() or json.loads(package.read_text())["version"] != VERSION or not binary.exists():
+    if not package.exists() or json.loads(package.read_text(encoding="utf-8"))["version"] != VERSION or not binary.exists():
         print(f"ERROR: install markdownlint-cli2@{VERSION} locally", file=sys.stderr)
+        return 1
+    try:
+        command = linter_command(package, binary)
+    except (KeyError, TypeError, FileNotFoundError) as exc:
+        print(f"ERROR: cannot start markdownlint-cli2: {exc}", file=sys.stderr)
         return 1
     # A tracked filename must not be interpreted as a glob or an option.
     globs = ["./" + re.sub(r"([*?\[\]{}!()\\])", r"\\\1", name) for name in files]
-    result = subprocess.run([str(binary), *globs], cwd=ROOT, text=True,
+    result = subprocess.run([*command, *globs], cwd=ROOT, text=True, encoding="utf-8",
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     print(result.stdout, end="")
     count = re.search(r"(?m)^Linting: (\d+) file\(s\)\s*$", result.stdout)
