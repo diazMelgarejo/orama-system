@@ -342,7 +342,7 @@ the drop process just those settings plus basic process variables), masks addres
 count equal to the file size. Exit 0 means delivered with that evidence; exit 2 means not delivered. Export the settings
 first, in a subshell, from the operator's env file (set -a, source it, set +a); the helper then forwards only its allowlist.
 
-- A bare `drop --peer` now defaults to the pinned-TLS port (`PEER_PORTAL_TLS_PORT`, default 8443) when peer TLS is enabled
+- A bare `drop --peer` or `probe_lan_peer.py` now defaults to the pinned-TLS port (`PEER_PORTAL_TLS_PORT`, default 8443) when peer TLS is enabled
   and a CA or pins are configured. Before that, it defaulted to the plain portal port and timed out when only the HTTPS front
   end was reachable. An explicit `--portal-port` still wins.
 - A failed send leaves a queued outbox record. Reconcile only that record with `lan_peer_assign.py outbox-resolve --only <file>`;

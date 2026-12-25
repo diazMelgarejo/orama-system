@@ -5,6 +5,7 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -268,3 +269,62 @@ def test_main_json_exit_zero_when_lmstudio_ok(peer_mod, monkeypatch, capsys, tmp
     assert out["status"] == "success"
     assert out["result_path"] == str(result_file)
     assert result_file.is_file()
+
+
+_PORT_CASES: list[tuple[dict[str, str], int]] = [
+    ({}, 8002),
+    ({"PORTAL_PORT": "9000"}, 9000),
+    ({"PEER_PORTAL_TLS_ENABLED": "1"}, 8002),  # no CA or pins: the TLS port would not be trusted
+    ({"PEER_CA_FILE": "ca.pem"}, 8002),
+    ({"PEER_PORTAL_TLS_ENABLED": "1", "PEER_CA_FILE": "ca.pem"}, 8443),
+    ({"PEER_PORTAL_TLS_ENABLED": "1", "PEER_PINNED_FINGERPRINTS": "aa", "PEER_PORTAL_TLS_PORT": "9443"}, 9443),
+]
+
+
+def _set_port_environment(monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
+    """Leave only ``env`` of the settings that choose the peer portal port."""
+    for name in ("PORTAL_PORT", "PEER_PORTAL_TLS_ENABLED", "PEER_PORTAL_TLS_PORT", "PEER_CA_FILE",
+                 "PEER_PINNED_FINGERPRINTS"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+
+@pytest.mark.parametrize("env,port", _PORT_CASES)
+def test_a_bare_probe_dials_the_port_that_a_bare_drop_uses(
+    peer_mod: ModuleType, monkeypatch: pytest.MonkeyPatch, env: dict[str, str], port: int
+) -> None:
+    """The probe used to dial the plain port even when only the TLS front end was reachable."""
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    spec = importlib.util.spec_from_file_location("lan_peer_assign_ports", SCRIPT.with_name("lan_peer_assign.py"))
+    assert spec and spec.loader
+    assign = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, assign)
+    spec.loader.exec_module(assign)
+    _set_port_environment(monkeypatch, env)
+    dialled: list[int] = []
+
+    def relay(peer_ip: str, portal_port: int, *args: object, **kwargs: object) -> tuple[int, dict[str, str]]:
+        """Record the port instead of contacting a peer."""
+        dialled.append(portal_port)
+        return 0, {}
+
+    monkeypatch.setattr(peer_mod, "relay_probe", relay)
+    monkeypatch.setattr(peer_mod, "load_discovery", dict)
+    monkeypatch.setattr(peer_mod, "outbound_control_plane_tokens", list)
+    for extra in ([], ["--portal-port", "8010"]):
+        assert peer_mod.main(["--peer-ip", _MAC_FIXTURE_IP, "--relay", _MAC_FIXTURE_IP, *extra]) == 0
+    assert dialled == [port, 8010]
+    assert assign._default_portal_port() == port
+
+
+@pytest.mark.parametrize("value", ["0", "65536", "tls"])
+def test_an_invalid_tls_port_stops_the_probe(
+    peer_mod: ModuleType, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """A mistyped port is reported instead of falling back to the plain port."""
+    _set_port_environment(monkeypatch, {
+        "PEER_PORTAL_TLS_ENABLED": "1", "PEER_CA_FILE": "ca.pem", "PEER_PORTAL_TLS_PORT": value,
+    })
+    with pytest.raises(SystemExit, match="PEER_PORTAL_TLS_PORT"):
+        peer_mod.main(["--peer-ip", _MAC_FIXTURE_IP])
