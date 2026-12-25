@@ -81,7 +81,7 @@ When credits are exhausted, `cline`/`cline-pass` calls return:
 
 ## OpenClaw-side auth (for the `cline-agent` model)
 
-The `cline-agent` uses `openrouter/z-ai/glm-5.3-flash` in OpenClaw, which authenticates
+The `cline-agent` uses `openrouter/free` in OpenClaw, which authenticates
 via the `OPENROUTER_API_KEY` environment variable. Verify with:
 
 ```bash

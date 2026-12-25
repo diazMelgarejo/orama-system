@@ -5,8 +5,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../../scripts/lib/openclaw-env.sh
-source "$SCRIPT_DIR/../../scripts/lib/openclaw-env.sh"
+# shellcheck source=../../../scripts/lib/openclaw-env.sh
+source "$SCRIPT_DIR/../../../scripts/lib/openclaw-env.sh"
 
 ensure_openclaw_mcp_json echo || {
   echo "ERROR: could not resolve or create OpenClaw .mcp.json (set OPENCLAW_ROOT)" >&2
@@ -27,7 +27,7 @@ command -v jq &>/dev/null || { echo "ERROR: jq not on PATH. Install: brew instal
 [ "$fail" -eq 0 ] || exit 1
 
 # --- 2. Verify Ollama + bge-m3 ---
-if curl -s http://localhost:11434/api/tags 2>/dev/null | grep -q "bge-m3"; then
+if curl -s --max-time 5 http://localhost:11434/api/tags 2>/dev/null | grep -q "bge-m3"; then
   echo "[OK] Ollama bge-m3 available"
   OLLAMA_OK=1
 else
@@ -45,7 +45,7 @@ if [ "$CURRENT_MODEL" = "bge-m3" ]; then
 else
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   # crg-embed-mode now lives in the code-review skill subtree (2026-05-19 migration)
-  CRG_EMBED_MODE="$SCRIPT_DIR/../../skills/code-review/scripts/crg-embed-mode"
+  CRG_EMBED_MODE="$SCRIPT_DIR/../../code-review/scripts/crg-embed-mode"
   "$CRG_EMBED_MODE" gbrain
   echo "[SET] .mcp.json updated → bge-m3 mode"
 fi
@@ -68,7 +68,7 @@ done
 # --- 5. Quick embed smoke test ---
 if [ "$OLLAMA_OK" -eq 1 ]; then
   echo "[TEST] OpenAI-compat embed round-trip..."
-  DIM=$(curl -s -X POST http://localhost:11434/v1/embeddings \
+  DIM=$(curl -s --max-time 30 -X POST http://localhost:11434/v1/embeddings \
     -H "Content-Type: application/json" \
     -d '{"model":"bge-m3","input":"smoke test"}' 2>/dev/null \
     | python3 -c "import sys,json; d=json.load(sys.stdin); print(len(d['data'][0]['embedding']))" 2>/dev/null || echo "0")

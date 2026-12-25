@@ -116,7 +116,7 @@ async function handleToolCall(name, args) {
       return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }], isError: !r.ok };
     }
     case "cline_plan": {
-      const cliArgs = [a.prompt, "--plan", "--json", "--auto-approve", "true",
+      const cliArgs = [a.prompt, "--plan", "--json", "--auto-approve", "false",
         "--thinking", a.thinking || "medium", "--timeout", a.timeout || DEFAULT_TIMEOUT_S];
       if (a.cwd) cliArgs.push("-c", a.cwd);
       const r = await runCline(cliArgs, a.timeout || DEFAULT_TIMEOUT_S);

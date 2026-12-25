@@ -18,7 +18,8 @@ Shell-source the operator W&B env file before reading
 > **Update 2026-11-10 (verified on CLI 3.0.74 by the Windows and Mac hosts; Cline benchmark finding).** The CLI is now
 > 3.0.74. There is no `task` subcommand: the prompt is a bare positional argument. Cline's own default is act mode with
 > tool auto-approval ON, so review or unattended runs should pass `--plan --auto-approve false` unless the operator
-> authorises act mode. An npm install on Windows ships `cline.cmd`: never pass a prompt through a cmd shim; launch node
+> authorises act mode. The `cline_plan` MCP tool passes them; a headless plan run with auto-approval off was not run.
+> An npm install on Windows ships `cline.cmd`: never pass a prompt through a cmd shim; launch node
 > with the package entry script. The text below is the 3.0.34 record and is kept as history.
 >
 > **Live working code:** `scripts/cline_autoresearcher.py` (`_cline_argv`, `_cline_launcher`, `dispatch_cline`,

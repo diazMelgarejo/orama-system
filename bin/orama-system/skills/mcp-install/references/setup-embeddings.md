@@ -22,7 +22,7 @@ Idempotent wire-up of the **unified gbrain + code-review-graph embedding stack**
 
 ```bash
 # Top-level entry — safe to run on a fresh clone, safe to re-run anytime
-bash bin/orama-system/mcp-install/scripts/setup-embeddings
+bash bin/orama-system/skills/mcp-install/scripts/setup-embeddings
 
 # Or via the install chain (preferred):
 bash install.sh             # calls setup-embeddings as one step
@@ -36,7 +36,7 @@ On a freshly-cloned machine:
 git clone https://github.com/diazMelgarejo/orama-system
 cd orama-system
 ./install.sh                # runs check-stack.sh, network_autoconfig.py,
-                            # then bin/orama-system/mcp-install/scripts/setup-embeddings,
+                            # then bin/orama-system/skills/mcp-install/scripts/setup-embeddings,
                             # then bin/orama-system/skills/code-review/scripts/crg-embed-mode gbrain
 ```
 
@@ -46,7 +46,7 @@ Result: unified bge-m3 embeddings across gbrain (PostgreSQL+pgvector) and code-r
 
 - Ollama running with `bge-m3` model — script will warn but continue if absent
 - `gbrain` CLI installed and configured (`~/.gbrain/config.json` exists)
-- `uvx` (uv tool launcher) — install uv from https://docs.astral.sh/uv/getting-started/installation/
+- `uvx` (uv tool launcher) — install uv from <https://docs.astral.sh/uv/getting-started/installation/>
 - `jq` — `brew install jq`
 
 ## Idempotency guarantees
@@ -69,5 +69,5 @@ Result: unified bge-m3 embeddings across gbrain (PostgreSQL+pgvector) and code-r
 ## See also
 
 - `../../skills/code-review/references/crg-embed-mode.md` — underlying CRG embedding toggle
-- [`../../references/first-run-install.md`](../../references/first-run-install.md) § 0.5 — gbrain install
+- [`../../references/first-run-install.md`](../../../references/first-run-install.md) § 0.5 — gbrain install
 - `docs/plans/2026-05-19-gbrain-crg-embedding-integration.md` — full integration plan

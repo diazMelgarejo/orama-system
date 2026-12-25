@@ -10,7 +10,7 @@ Dispatch Cline non-interactively with:
   model:     cline-pass/deepseek-v4.1-flash-1017
   reasoning: medium (--thinking medium)
   output:    JSON lines
-  approvals: --auto-approve true (CLI 3.0.74 default; still passed explicitly)
+  approvals: --auto-approve true; with --plan, --auto-approve false
 
 Required capabilities are read from `cline --help` instead of being assumed, and
 each one fails closed: a CLI that cannot pin the provider, the reasoning level,
@@ -107,9 +107,12 @@ if ! grep -qw -- 'medium' <<<"$help_text"; then
 fi
 
 if grep -q -- '--auto-approve-all' <<<"$help_text"; then
-  auto_args=(--auto-approve-all)
+  auto_args=()  # an opt-in flag: a --plan run leaves it out
+  [[ -n "$mode" ]] || auto_args=(--auto-approve-all)
 elif grep -q -- '--auto-approve' <<<"$help_text"; then
-  auto_args=(--auto-approve true)
+  approve=true
+  [[ -z "$mode" ]] || approve=false
+  auto_args=(--auto-approve "$approve")
 else
   # A non-TTY run cannot answer approval prompts, so an unflagged dispatch hangs.
   echo "cline CLI lacks an auto-approve flag; refusing to dispatch non-interactively" >&2
@@ -118,7 +121,7 @@ fi
 
 cmd=("$cline_bin" --json)
 [[ -z "$mode" ]] || cmd+=("$mode")
-cmd+=("${auto_args[@]}")
+cmd+=(${auto_args[@]+"${auto_args[@]}"})  # Bash 3.2: an empty array is unset
 cmd+=(-P cline-pass -m cline-pass/deepseek-v4.1-flash-1017 --thinking medium -c "$cwd" -t "$timeout")
 cmd+=("$*")
 

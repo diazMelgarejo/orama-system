@@ -384,13 +384,13 @@ check_embeddings() {
       return 0
     fi
   fi
-  _warn "0.5.1 embeddings: CRG not on bge-m3 — run: bash bin/orama-system/mcp-install/scripts/setup-embeddings"
+  _warn "0.5.1 embeddings: CRG not on bge-m3 — run: bash bin/orama-system/skills/mcp-install/scripts/setup-embeddings"
   _json_set_component "embeddings" "warn" "not bge-m3"
   return 0
 }
 
 run_embeddings() {
-  local setup="$BIN_ROOT/mcp-install/scripts/setup-embeddings"
+  local setup="$BIN_ROOT/skills/mcp-install/scripts/setup-embeddings"
   if [ ! -x "$setup" ] && [ ! -f "$setup" ]; then
     _warn "0.5.1 embeddings: setup-embeddings script missing"
     _json_set_component "embeddings" "warn" "no script"

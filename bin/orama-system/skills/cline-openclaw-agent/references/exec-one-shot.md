@@ -133,5 +133,5 @@ that handles provider selection, JSON parsing, timeout, and error reporting.
 `cline-pass` calls bill against **Cline Credits**
 (`https://app.cline.bot/credits`). `cline` (base) also bills Cline Credits.
 `openrouter`/`anthropic`/`gemini` providers bill their own accounts. Check
-balance before long runs. The OpenClaw agent's own model (`openrouter/z-ai/glm-5.3-flash`)
+balance before long runs. The OpenClaw agent's own model (`openrouter/free`)
 bills OpenRouter, not Cline Credits.
