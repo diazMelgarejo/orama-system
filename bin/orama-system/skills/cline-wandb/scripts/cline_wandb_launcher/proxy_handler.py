@@ -5,6 +5,7 @@ import hmac
 import http.server
 import json
 import socket
+import time
 import urllib.parse
 import urllib.request
 from typing import Any
@@ -15,6 +16,7 @@ from .proxy_server import PHASE_CLOSED, AccountingProxyServer
 from .upstream import fetch, hop_by_hop_names, is_identity_encoded, resolve_upstream_url
 
 MAX_DISCARDED_BODY = 1024 * 1024  # bytes of a refused request that are read and thrown away
+DISCARD_SECONDS = 2.0  # for all of them; below the accounting drain, so a refused client cannot fail a run
 
 
 class AccountingProxyHandler(http.server.BaseHTTPRequestHandler):
@@ -55,9 +57,14 @@ class AccountingProxyHandler(http.server.BaseHTTPRequestHandler):
         self._reject(status, err_bytes)
         try:
             self.connection.shutdown(socket.SHUT_WR)
-            self.connection.settimeout(1)
-            declared = int(self.headers.get("Content-Length", 0))
-            self.rfile.read(max(0, min(declared, MAX_DISCARDED_BODY)))
+            unread = min(int(self.headers.get("Content-Length", 0)), MAX_DISCARDED_BODY)
+            deadline = time.monotonic() + DISCARD_SECONDS
+            while unread > 0 and (left := deadline - time.monotonic()) > 0:
+                self.connection.settimeout(left)
+                chunk = self.rfile.read1(unread)  # one receive: read() would wait for every byte
+                if not chunk:
+                    break
+                unread -= len(chunk)
         except (OSError, ValueError):
             pass  # the client went away, stalled or sent a bad length: the refusal was already written
 

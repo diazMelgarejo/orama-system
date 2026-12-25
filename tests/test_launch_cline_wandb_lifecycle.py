@@ -109,23 +109,55 @@ def test_unauthenticated_chat_is_refused_before_any_counter_changes(rig: RigFact
 @pytest.mark.parametrize("path,token,status", [
     ("/v1/chat/completions", "wrong", b"401"), ("/v1/responses", None, b"403")])
 def test_a_refusal_reaches_a_client_that_is_still_sending(
-    rig: RigFactory, path: str, token: str | None, status: bytes
+    rig: RigFactory, monkeypatch: pytest.MonkeyPatch, path: str, token: str | None, status: bytes
 ) -> None:
-    """The refusal is readable after a late body; a client that never sends its body cannot hold the proxy."""
+    """The refusal comes before the body is read, and stays readable after a late body."""
+    monkeypatch.setattr(part("proxy_handler"), "DISCARD_SECONDS", 60.0)  # so reading the body first would time out
     r = rig()
     token = token or r.proxy.session_token
     head = f"POST {path} HTTP/1.0\r\nAuthorization: Bearer {token}\r\nContent-Length: 200000\r\n\r\n".encode()
-    for sends_body in (True, False):
-        with socket.create_connection(r.proxy.server_address[:2], timeout=10) as client:
-            client.sendall(head)
-            time.sleep(0.2)
-            if sends_body:
-                client.sendall(b"x" * 200000)
-            answer = b""
-            while chunk := client.recv(65536):
-                answer += chunk
-            assert status in answer.split(b"\r\n", 1)[0]
+    with socket.create_connection(r.proxy.server_address[:2], timeout=WAIT_S) as client:
+        client.sendall(head)
+        answer = b""
+        while b"\r\n\r\n" not in answer:
+            chunk = client.recv(65536)
+            assert chunk, "the connection closed before the refusal arrived"
+            answer += chunk
+        client.sendall(b"x" * 200000)
+        while chunk := client.recv(65536):
+            answer += chunk
+    assert status in answer.split(b"\r\n", 1)[0]
     assert r.proxy.request_count == 0 and not r.up.hits
+
+
+@pytest.mark.parametrize("trickles", [False, True], ids=["silent", "trickling"])
+def test_a_refused_client_cannot_hold_the_proxy(
+    rig: RigFactory, monkeypatch: pytest.MonkeyPatch, trickles: bool
+) -> None:
+    """The time for discarding a body is a total: sending a byte now and then does not extend it."""
+    monkeypatch.setattr(part("proxy_handler"), "DISCARD_SECONDS", 0.5)
+    r = rig()
+    stop = threading.Event()
+
+    def trickle(client: socket.socket) -> None:
+        while not stop.wait(0.1):
+            try:
+                client.sendall(b"x")
+            except OSError:
+                return
+
+    with socket.create_connection(r.proxy.server_address[:2], timeout=WAIT_S) as client:
+        client.sendall(b"POST /v1/chat/completions HTTP/1.0\r\nContent-Length: 200000\r\n\r\n")
+        sender = threading.Thread(target=trickle, args=(client,), daemon=True)
+        if trickles:
+            sender.start()
+        try:
+            assert client.recv(65536).startswith(b"HTTP/1.0 401")
+            assert r.proxy.stop_and_drain(timeout_s=3.0), "the refused client still held the proxy"
+        finally:
+            stop.set()
+            if trickles:
+                sender.join(WAIT_S)
 
 
 def test_chat_is_clamped_counted_and_uses_the_provider_key_upstream(rig: RigFactory) -> None:
