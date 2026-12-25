@@ -12,7 +12,7 @@ Added 2026-07-19 (LLM-Council Task 3). Reconciles two legitimate tier vocabulari
 ## The operational chain (mandatory order)
 
 ```text
-Tier 1: Local (Ollama qwen3.5:9b-nvfp4, localhost:11434)
+Tier 1: Local (Ollama qwen3.5:9b-mlx, localhost:11434)
         10s timeout, always try first.
 Tier 2: Windows GPU (LM Studio)
         Endpoint from discovery (last_discovery.json → endpoints.win),

@@ -6,6 +6,14 @@ description: >
   → Local Index (gbrain/CRG) → Remote Free → Proprietary → Paid → Last Resort.
   Invoke when: "model selection", "routing decision", "fallback strategy",
   "cost budget exceeded", "endpoint timeout", "tier unavailable", or "escalation".
+version: 1.1.0
+compatibility: claude-code, codex, cursor; needs a Perpetua-Tools checkout
+allowed-tools: Read, Bash
+triggers:
+  - model selection
+  - routing decision
+  - fallback strategy
+  - endpoint timeout
 ---
 
 # Fable-5 Tier-Based Routing: Frugal Model Selection with Hard Timeouts
@@ -22,11 +30,12 @@ routing as implemented in [`orchestrator/frugality_router.py`](https://github.co
 Tier identifiers (0–6), backend names, and cost semantics match real code, not
 a 4-tier aspirational model. Test all examples before deployment.
 
-**⚠️ WIRING GAP (found 2026-07-22, see `references/deployment-validation.md`
-bottom):** `resolve_route()` has zero real callers in `orchestrator/` today —
-`ModelRegistry.route_task()` and `src/perpetua_tools/orchestrator.py` both do
-their own separate routing. Documentation of a built-but-unwired system, not
-enforced production behavior, until that gap closes.
+`resolve_route()` is reached through `orchestrator/gate.py`; which dispatch
+paths it enforces depends on the gate (check before relying on it).
+
+## Purpose
+
+Pick the cheapest permitted tier for a model call, with a hard time limit and a cost gate.
 
 ## Load First (reference detail — read on demand, not every invocation)
 
@@ -59,7 +68,7 @@ Use this skill to:
 | Tier | Backend | Cost | Use Case | Policy |
 |------|---------|------|----------|--------|
 | 0 | in_context | $0.00 | Task spec already in model context | Context-only (task_type="in_context") |
-| 1 | local_oss | $0.00 | Mac Ollama (qwen3.5:9b-nvfp4) | Probe-first; no escalation_tier param |
+| 1 | local_oss | $0.00 | Mac Ollama (qwen3.5:9b-mlx) | Probe-first; no escalation_tier param |
 | 2 | local_index | $0.00 | gbrain/CRG semantic search | Probe for search/index/gbrain tasks only |
 | 3 | free_remote | $0.001/token (flat) | HuggingFace free tier | Escalation only; requires escalation_reason |
 | 4 | free_proprietary | $0.001/token (flat) | Free proprietary (e.g., Claude free tier) | Escalation only; cost-gated |
@@ -97,7 +106,7 @@ route = resolve_route(spec)
 ### Tier 1: Local OSS (Mac Ollama)
 
 **Endpoint:** `localhost:11434/v1`
-**Model:** qwen3.5:9b-nvfp4 (70B MoE)
+**Model:** qwen3.5:9b-mlx
 **Cost:** $0.00
 **Status:** REQUIRED (system fails to start if missing)
 **Probe trigger:** Any task_type when registry has local backend
@@ -133,12 +142,12 @@ registry = asyncio.run(get_registry())
 
 spec = ToolCallSpec(
     task_type="reasoning",
-    model_hint="qwen3.5:9b-nvfp4",
+    model_hint="qwen3.5:9b-mlx",
     est_tokens=100,
 )
 route = resolve_route(spec, registry=registry)  # ← registry required; no escalation_tier param
-# Returns: ResolvedRoute(tier=1, backend="ollama-local", model="qwen3.5:9b-nvfp4", est_cost_usd=0.0)
-# Live-tested 2026-07-04: tier=1, backend=ollama-local, model=qwen3.5:9b-nvfp4, cost=$0.0000
+# Returns: ResolvedRoute(tier=1, backend="ollama-local", model="qwen3.5:9b-mlx", est_cost_usd=0.0)
+# Live-tested 2026-07-04 with the since-retired 9b-nvfp4 tag: tier=1, backend=ollama-local, cost=$0.0000
 # If registry has no online local backend, PolicyUnavailable is caught internally
 # and the probe falls through to tier 2/3.
 ```
@@ -192,7 +201,7 @@ route = resolve_route(spec)  # ← probe will match this
 
 **Policy constraints:**
 - ORAMASYS_OFFLINE=1 blocks this tier (cloud egress denied)
-- privacy_critical=True blocks this tier (data leaves device)
+- privacy_critical=True allows tier 3 and refuses tier 4 and above
 - Cost gate checks: CostGuard.can_spend(estimated_cost)
 
 **Example invocation (working):**
@@ -217,7 +226,7 @@ route = resolve_route(spec, escalation_tier=3)
 **Example:** Claude free tier, Anthropic free research access
 **Escalation requirement:** `escalation_reason` MUST be set
 
-**Policy constraints:** Same as Tier 3
+**Policy constraints:** ORAMASYS_OFFLINE=1 and privacy_critical=True both block this tier
 
 **Example invocation:**
 ```python
@@ -308,29 +317,20 @@ except TimeoutError:
 **CRITICAL INVARIANT:** Each tier call MUST have a 10-second timeout via killable
 background job. NEVER use `timeout 10 && cmd` (breaks SIGTERM delivery).
 
-### Correct Pattern: Killable Background Job
+### Correct Pattern: curl's own time limit
 
 ```bash
-# Launch inference on Tier 1 with 10s timeout
-# Using run_in_background with Monitor for cancellation
-(
-  sleep 10 && kill -9 $$ 2>/dev/null  # safety net (shouldn't need this)
-) &
-BG_KILLER=$!
-
-# Call inference endpoint
+# Call Tier 1 with a 10s total limit; curl exits 28 when it runs out
 curl -s -X POST http://localhost:11434/v1/chat/completions \
-  --data '{"model": "qwen3.5:9b-nvfp4", "messages": [...], "timeout": 10}' \
-  --max-time 10
-RESULT=$?
+  -H 'Content-Type: application/json' \
+  --data '{"model": "qwen3.5:9b-mlx", "messages": [...]}' \
+  --connect-timeout 3 --max-time 10
+rc=$?
 
-# Clean up background killer
-kill $BG_KILLER 2>/dev/null || true
-
-# Check result
-if [ $RESULT -eq 124 ] || [ $RESULT -eq 137 ]; then
-  echo "Tier 1 timeout (10s exceeded); escalate to Tier 2"
-  return escalate
+if [ "$rc" -eq 28 ]; then
+  echo "Tier 1 timeout (10s exceeded); escalate to the next tier"
+elif [ "$rc" -ne 0 ]; then
+  echo "Tier 1 unavailable (curl exit $rc); escalate to the next tier"
 fi
 ```
 
@@ -353,97 +353,8 @@ sleep 10 && kill -9 $PID &
 
 ## Cost Guard Behavior (Raise on Deny, Never Silent)
 
-**Non-negotiable:** Cost gates NEVER silently reroute. When budget is insufficient,
-raise an exception and let the caller decide whether to proceed.
-
-**Foundation:** [`orchestrator/cost_guard.py`](https://github.com/diazMelgarejo/Perpetua-Tools/blob/main/orchestrator/cost_guard.py) (CostGuard class, lines 16–90)
-
-### Real CostGuard API
-
-```python
-from orchestrator.cost_guard import CostGuard
-
-guard = CostGuard(state_dir=".state", budget_file="budget.json")
-
-# Check if a request fits in remaining budget (daily)
-if not guard.can_spend(estimated_cost=0.003):
-    raise FrugalityPolicyError(
-        f"cost_gate_denied: daily budget exceeded; "
-        f"snapshot: {guard.snapshot()}"
-    )
-
-# Record actual spend after successful inference
-guard.record_spend(amount=0.002)
-
-# Check alert threshold (80% of daily budget)
-if guard.alert_approaching():
-    log_warning(f"Cost alert: {guard.snapshot()}")
-
-# Inspect current state (daily_spend, remaining, alert flag)
-state = guard.snapshot()
-# Returns: {
-#     "daily_budget": 25.0,
-#     "daily_spend": 12.345,
-#     "remaining": 12.655,
-#     "alert": False,
-#     "last_reset": 1719926400.0
-# }
-```
-
-**Key constants:**
-- `daily_budget = $25.00` (default, settable via `set_budget()`)
-- `ALERT_RATIO = 0.80` (80% triggers warning)
-- Auto-resets every 24h (based on `last_reset` timestamp)
-
-### Cost Escalation Workflow
-
-1. **Tier 0–2 attempts:** $0 (all local/in-context)
-   - No cost gate check needed
-2. **Escalate to Tier 3+ (first paid tier):**
-   - Estimate cost: `tier >= 3: est_cost = 0.001 * max(est_tokens, 1)`
-   - Call `guard.can_spend(est_cost)`
-   - If **False:** raise `FrugalityPolicyError` (fail-closed, no escalation)
-   - If **True:** proceed to tier, record spend when done
-3. **Track high-spend conditions:**
-   - Check `guard.alert_approaching()` before Tier 5+ escalation
-   - Log audit event with escalation_reason for compliance
-
-### Integration Example
-
-```python
-from orchestrator.frugality_router import ToolCallSpec, resolve_route
-from orchestrator.cost_guard import CostGuard
-
-def escalate_with_cost_guard(spec: ToolCallSpec, target_tier: int):
-    """Escalate to target_tier only if CostGuard approves."""
-    guard = CostGuard()
-    
-    # Estimate cost for this tier
-    est_cost = 0.0 if target_tier <= 2 else 0.001 * max(spec.est_tokens, 1)
-    
-    # Check budget
-    if not guard.can_spend(est_cost):
-        raise FrugalityPolicyError(
-            f"cost_gate_denied: tier {target_tier} costs ${est_cost}; "
-            f"remaining ${guard.snapshot()['remaining']}; "
-            f"escalation_reason={spec.escalation_reason}"
-        )
-    
-    # Budget approved; resolve route
-    route = resolve_route(spec, escalation_tier=target_tier)
-    
-    # After inference succeeds, record actual spend
-    actual_cost = 0.0 if route.tier <= 2 else route.est_cost_usd
-    guard.record_spend(actual_cost)
-    
-    return route
-```
-
-**Policy enforcement (frugality_router.py line 94–102):**
-- `_enforce_tier_policy()` checks ORAMASYS_OFFLINE and privacy_critical flags
-  (NOT cost gates — that's CostGuard's job)
-- Raises FrugalityPolicyError if policy violated
-- Cost guard is a separate layer called by the orchestrator
+Cost gates never silently reroute: on an insufficient budget, raise and let the caller decide.
+API, workflow and examples: [`references/cost-guard.md`](references/cost-guard.md).
 
 ## Escalation Reason Tracking
 
@@ -504,3 +415,17 @@ print(f"Escalation audit: {audit_log}")
 
 Golden-path example, deployment validation, CI/CD, failure modes, and FAQ
 moved to `references/`/`examples/` (2026-07-22 trim) — see "Load First" above.
+
+## Boundaries
+
+### Always Do
+
+- Start at the lowest tier and give every call a hard time limit.
+
+### Ask First
+
+- Any paid escalation that the operator has not already approved.
+
+### Never Do
+
+- Reroute silently past a cost or privacy refusal.

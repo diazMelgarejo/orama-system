@@ -34,8 +34,7 @@ fi
 if [ "${1:-}" = "--status" ]; then
   log "OpenRouter configuration status:"
   if [ -f "$SECRETS_DIR/openrouter-api-key" ]; then
-    key=$(cat "$SECRETS_DIR/openrouter-api-key" 2>/dev/null | cut -c1-20)...
-    log "  API key: STORED (${key})"
+    log "  API key: STORED"
   else
     log "  API key: NOT STORED"
   fi
@@ -61,8 +60,7 @@ log ""
 
 # Prompt for API key
 if [ -f "$SECRETS_DIR/openrouter-api-key" ]; then
-  existing=$(cat "$SECRETS_DIR/openrouter-api-key" | cut -c1-20)...
-  log "Existing API key found: $existing"
+  log "Existing API key found"
   read -p "Replace it? (y/n) [n]: " -r replace
   if [ "${replace:-n}" != "y" ]; then
     log "Keeping existing key"
@@ -148,26 +146,57 @@ else
 fi
 
 # Test connectivity
+# Succeeds only when stdin is a completion reply with non-blank text content.
+# Git for Windows ships no jq, so Python checks the reply where jq is absent.
+reply_has_text() {
+  if have jq; then
+    jq -e '.choices[0].message.content | select(type == "string" and test("\\S"))' >/dev/null
+    return
+  fi
+  local candidate
+  for candidate in python3 python; do
+    if "$candidate" -I -c 'import json' >/dev/null 2>&1; then
+      "$candidate" -I -c '
+import json, sys
+try:
+    content = json.loads(sys.stdin.buffer.read())["choices"][0]["message"]["content"]
+except (ValueError, LookupError, TypeError):
+    sys.exit(1)
+sys.exit(0 if isinstance(content, str) and content.strip() else 1)
+'
+      return
+    fi
+  done
+  log "ERROR: jq or Python is required to check the endpoint reply."
+  return 1
+}
+
 log ""
 log "Testing OpenRouter connectivity..."
-if ! command -v curl >/dev/null 2>&1; then
-  log "WARNING: curl not found; skipping connection test"
-else
-  # Use curl with timeout and retry logic (same as glm-5.3-flash)
-  RESPONSE=$(timeout 10 curl -s -X POST \
-    -H "Authorization: Bearer $API_KEY" \
-    -H "Content-Type: application/json" \
-    "$OPENROUTER_ENDPOINT" \
-    -d '{"model":"'"${OPENROUTER_MODEL:-openai/gpt-4o}"'","messages":[{"role":"user","content":"ping"}],"max_tokens":10}' 2>/dev/null || echo "TIMEOUT")
+# The model id goes into a JSON string below, so refuse anything that could leave it.
+case "$OPENROUTER_MODEL" in
+  *[!A-Za-z0-9._/:-]*)
+    log "ERROR: OPENROUTER_MODEL holds a character a model id cannot have"
+    exit 1
+    ;;
+esac
+if ! have curl; then
+  log "ERROR: curl not found; the endpoint was not checked"
+  exit 1
+fi
+RESPONSE=$(curl -s --connect-timeout 5 --max-time 10 -X POST \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  "$OPENROUTER_ENDPOINT" \
+  -d '{"model":"'"$OPENROUTER_MODEL"'","messages":[{"role":"user","content":"ping"}],"max_tokens":10}') || RESPONSE=""
 
-  if echo "$RESPONSE" | grep -q "choices\|error" 2>/dev/null; then
-    log "✓ Connection test PASSED"
-    log "  $(echo "$RESPONSE" | head -c 100)..."
-  else
-    log "⚠️  Connection test FAILED or timed out"
-    log "  Response: $RESPONSE"
-    log "  Verify your API key is correct (Settings → API Keys on openrouter.ai)"
-  fi
+if printf '%s' "$RESPONSE" | reply_has_text; then
+  log "✓ Connection test PASSED"
+else
+  log "⚠️  Connection test FAILED or timed out"
+  log "  Response: $(printf '%s' "$RESPONSE" | head -c 200)"
+  log "  Verify your API key is correct (Settings → API Keys on openrouter.ai)"
+  exit 1
 fi
 
 # Log setup completion

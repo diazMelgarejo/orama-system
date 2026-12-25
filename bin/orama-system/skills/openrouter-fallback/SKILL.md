@@ -44,7 +44,7 @@ Shell-source the operator W&B env file before reading
 ## Purpose
 
 OpenRouter is the **5th and final fallback** in the OpenClaw model chain:
-1. ClinePass (local Claude)
+1. ClinePass (cloud, Cline Credits)
 2. LM Studio (Windows GPU)
 3. Ollama (Mac local)
 4. glm-5.3-flash (BigModel)
@@ -55,7 +55,7 @@ When all local/regional models fail, agents queue tasks for OpenRouter (GPT-4o, 
 ## Setup (One-Time)
 
 ```bash
-bash $ORAMA_ROOT/bin/orama-system/skills/openrouter-fallback/setup-openrouter.sh
+bash $ORAMA_SYSTEM_PATH/bin/orama-system/skills/openrouter-fallback/setup-openrouter.sh
 ```
 
 This:
@@ -63,11 +63,11 @@ This:
 2. Stores it securely in `~/.openclaw/secrets/openrouter-api-key` (mode 600)
 3. Writes the OpenRouter shell env file under `~/.openclaw/` (setup script sets the path; migrates legacy `openclaw-openrouter-env` if present)
 4. Tests connectivity
-5. Wires into shell profiles (~/.zshrc, ~/.bashrc)
+5. With `OPENROUTER_PERSIST_SHELL_PROFILE=1`, wires into shell profiles (~/.zshrc, ~/.bashrc)
 
 **Status check:**
 ```bash
-bash $ORAMA_ROOT/bin/orama-system/skills/openrouter-fallback/setup-openrouter.sh --status
+bash $ORAMA_SYSTEM_PATH/bin/orama-system/skills/openrouter-fallback/setup-openrouter.sh --status
 ```
 
 ## How It Works
@@ -75,7 +75,7 @@ bash $ORAMA_ROOT/bin/orama-system/skills/openrouter-fallback/setup-openrouter.sh
 ### Environment Variables (Runtime, NOT Tracked)
 
 ```bash
-# Auto-exported by ~/.zshrc / ~/.bashrc after setup-openrouter.sh
+# Exported by ~/.zshrc / ~/.bashrc when setup ran with OPENROUTER_PERSIST_SHELL_PROFILE=1
 # OPENROUTER_API_KEY, OPENROUTER_ENDPOINT, OPENROUTER_MODEL, OPENROUTER_TIMEOUT
 export OPENROUTER_API_KEY=sk-or-v1-...
 export OPENROUTER_ENDPOINT=https://openrouter.ai/api/v1/chat/completions
@@ -129,6 +129,8 @@ const response = await fetch(env.OPENROUTER_ENDPOINT ||
   - Not tracked in git
   - Only readable by owner
   - Sourced at runtime by shells
+  - On native Windows `chmod` does not restrict access; prefer the user environment
+    ([doc 78 section 2](../../../../docs/v2/78-engineering-baseline-from-v1.md))
 
 ### What's Tracked
 - **Setup script:** `setup-openrouter.sh` (tracked, no secrets)
@@ -138,7 +140,7 @@ const response = await fetch(env.OPENROUTER_ENDPOINT ||
 ### Rotation
 ```bash
 # To rotate the key:
-bash $ORAMA_ROOT/bin/orama-system/skills/openrouter-fallback/setup-openrouter.sh
+bash $ORAMA_SYSTEM_PATH/bin/orama-system/skills/openrouter-fallback/setup-openrouter.sh
 # Prompts to replace or keep existing key
 ```
 
@@ -146,9 +148,9 @@ bash $ORAMA_ROOT/bin/orama-system/skills/openrouter-fallback/setup-openrouter.sh
 
 After startup, all fallback tiers are printed:
 
-```
+```text
 ✅ Model Fallback Chain Ready:
-  1. ClinePass (local Claude) ............ [status]
+  1. ClinePass (cloud, Cline Credits) ............ [status]
   2. LM Studio (Win GPU) ................ [status]
   3. Ollama (Mac local) ................. [status]
   4. glm-5.3-flash (BigModel) ................. [status]
@@ -186,7 +188,7 @@ curl -s -X POST https://openrouter.ai/api/v1/chat/completions \
   -d '{"model":"openai/gpt-4o","messages":[{"role":"user","content":"ping"}],"max_tokens":5}' | jq .
 
 # Or use status command
-bash $ORAMA_ROOT/bin/orama-system/skills/openrouter-fallback/setup-openrouter.sh --status
+bash $ORAMA_SYSTEM_PATH/bin/orama-system/skills/openrouter-fallback/setup-openrouter.sh --status
 ```
 
 ## Cost & Rate Limits

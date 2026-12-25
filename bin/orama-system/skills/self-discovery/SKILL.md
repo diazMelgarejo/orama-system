@@ -1,4 +1,3 @@
-<!-- lint-ignore LINT-013 -->
 ---
 name: self-discovery
 version: 1.1.1.0
@@ -17,6 +16,8 @@ triggers:
   - three repo status
 user-invocable: true
 ---
+
+<!-- lint-ignore LINT-013 -->
 
 # Self-Discovery
 
@@ -42,7 +43,7 @@ Query live state across the three-repo stack (AlphaClaw, Perpetua-Tools, orama-s
 import subprocess, json, base64
 
 repos = [
-    ("AlphaClaw",      "feature%2FMacOS-post-install", "package.json"),
+    ("AlphaClaw",      "clean%2Fmacos-26", "package.json"),
     ("Perpetua-Tools", "main",                         "pyproject.toml"),
     ("orama-system",   "main",                         "pyproject.toml"),
 ]
@@ -62,13 +63,7 @@ for repo, branch, f in repos:
                     print(f"{repo}: {line.strip()} ({f})"); break
 ```
 
-Expected (current baseline):
-
-| Repo | Branch | Version |
-| ------ | -------- | --------- |
-| AlphaClaw | `feature/MacOS-post-install` | `0.9.9.6` |
-| Perpetua-Tools | `main` | `1.1.0.0` |
-| orama-system | `main` | `1.1.0.0` |
+orama-system declares its version as dynamic, so the loop prints no line for it.
 
 ---
 
@@ -99,11 +94,11 @@ Verify all automation files across the stack:
 import subprocess, json
 
 checks = [
-    ("AlphaClaw",      "feature%2FMacOS-post-install", ".claude/settings.json"),
-    ("AlphaClaw",      "feature%2FMacOS-post-install", ".claude/skills/macos-port-status"),
-    ("AlphaClaw",      "feature%2FMacOS-post-install", ".claude/skills/cherry-pick-down"),
-    ("AlphaClaw",      "feature%2FMacOS-post-install", ".claude/agents/upstream-compat-reviewer.md"),
-    ("AlphaClaw",      "feature%2FMacOS-post-install", "scripts/discover-lm-studio.sh"),
+    ("AlphaClaw",      "clean%2Fmacos-26", ".claude/settings.json"),
+    ("AlphaClaw",      "clean%2Fmacos-26", ".claude/skills/macos-port-status"),
+    ("AlphaClaw",      "clean%2Fmacos-26", ".claude/skills/cherry-pick-down"),
+    ("AlphaClaw",      "clean%2Fmacos-26", ".claude/agents/upstream-compat-reviewer.md"),
+    ("AlphaClaw",      "clean%2Fmacos-26", "scripts/discover-lm-studio.sh"),
     ("Perpetua-Tools", "main", ".claude/settings.json"),
     ("Perpetua-Tools", "main", ".claude/skills/agent-run"),
     ("Perpetua-Tools", "main", ".claude/skills/model-routing-check"),
@@ -119,7 +114,7 @@ checks = [
     ("orama-system",   "main", "scripts/discover-lm-studio.sh"),
     ("orama-system",   "main", "scripts/discover.py"),
     ("orama-system",   "main", "scripts/tests/test_discover.py"),
-    ("orama-system",   "main", "setup_macos.py"),
+    ("orama-system",   "main", "scripts/setup_macos.py"),
 ]
 
 for repo, branch, path in checks:
@@ -182,35 +177,10 @@ python3 ~/.openclaw/scripts/discover.py --restore profile:mac-only
 
 ```bash
 cd ~/.openclaw/scripts && python3 -m pytest tests/test_discover.py -v
-# Expected: 12 passed
+# Expected: all pass
 ```
 
 ---
-
-## Skill Version Guard (for scripts/agents updating this file)
-
-```python
-import re
-from pathlib import Path
-from packaging.version import Version  # or manual tuple compare
-
-def _skill_ver(path: Path) -> tuple:
-    try:
-        for line in path.read_text().splitlines():
-            if line.strip().startswith("version:"):
-                return tuple(int(x) for x in line.split(":",1)[1].strip().strip('"\' ').split("."))
-    except Exception:
-        pass
-    return (0, 0, 0)
-
-BUNDLED = '0.9.9.7'
-installed = _skill_ver(Path("bin/orama-system/skills/self-discovery/SKILL.md"))
-if installed >= tuple(int(x) for x in BUNDLED.split(".")):
-    print(f"  [·] skip  self-discovery skill (installed={'.'.join(map(str,installed))} >= {BUNDLED})")
-else:
-    # write new version
-    ...
-```
 
 ## Boundaries
 

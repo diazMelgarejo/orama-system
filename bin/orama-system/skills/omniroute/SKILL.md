@@ -6,6 +6,13 @@ description: >
   and the full verified disable/re-enable runbook. Activates ONLY when OmniRoute is
   installed/running (~/.omniroute or /Applications/OmniRoute.app present); skip entirely
   if absent. Neither required by nor a dependency of any other skill — pure sidecar.
+version: 1.0.0
+compatibility: claude-code on macOS
+allowed-tools: Read, Bash
+triggers:
+  - omniroute
+  - omniroute mcp
+  - disable omniroute
 metadata:
   type: reference
   optional: true
@@ -15,6 +22,10 @@ metadata:
 ---
 
 # OmniRoute — lazy sidecar (optional, machine-specific)
+
+## Purpose
+
+Runbook for the optional OmniRoute sidecar: configure, disable, re-enable.
 
 ## Current Status
 
@@ -80,12 +91,13 @@ metadata:
 
   ```bash
   DB="$HOME/.omniroute/storage.sqlite"
-  NEWPASS='bd0735'                                            # your desired password
+  read -rsp 'New password: ' NEWPASS; echo
   HASH=$(htpasswd -nbBC 12 x "$NEWPASS" | cut -d: -f2- | sed 's/\$2y\$/\$2b\$/')   # $2y→$2b for compat
   cp "$DB" "$DB.bak-$(date +%Y%m%d-%H%M%S)"                   # always back up first
   printf "PRAGMA busy_timeout=8000;\nUPDATE key_value SET value='\"%s\"' WHERE key='password';\n" "$HASH" | sqlite3 "$DB"
-  curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:20128/api/auth/login \
-       -H 'Content-Type: application/json' -d "{\"password\":\"$NEWPASS\"}"        # expect 200
+  jq -n --arg p "$NEWPASS" '{password:$p}' |
+    curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:20128/api/auth/login \
+         -H 'Content-Type: application/json' --data-binary @-                      # expect 200
   ```
 
   - **bcrypt source order (use the first available):** `htpasswd -B` (Apache; macOS `/usr/sbin/htpasswd`)
@@ -113,17 +125,25 @@ OpenRouter/AgentRouter models in parallel. Its tools surface in Claude Code as M
 **Token from env — never hardcode** (a literal token in a tracked file is a committed secret).
 Export `OMNIROUTE_TOKEN` in a gitignored environment file.
 
+While Current Status is DISABLED, skip this probe.
+
 ### Probe (run once at session start, silent on any failure)
 
 ```bash
 _OR_URL="http://127.0.0.1:20128/api/mcp/stream"
 _OR_TOK="${OMNIROUTE_TOKEN:-}"        # injected from environment file; never hardcode a token here
 _OMNIROUTE="unavailable"
-if [ -n "$_OR_TOK" ] && curl -sf --max-time 2 "$_OR_URL" -H "Authorization: Bearer $_OR_TOK" >/dev/null 2>&1; then
+# A plain GET answers 400, and a held-open stream ends curl with 28: both mean the server is up.
+_or_up() {
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "$_OR_URL" -H "Authorization: Bearer $_OR_TOK" 2>/dev/null)
+  rc=$?
+  [ "$code" = 200 ] || [ "$code" = 400 ] || [ "$rc:$code" = 28:000 ]
+}
+if [ -n "$_OR_TOK" ] && _or_up; then
   _OMNIROUTE="running"
 elif command -v omniroute >/dev/null 2>&1; then
   omniroute serve --daemon --no-open >/dev/null 2>&1; sleep 1
-  [ -n "$_OR_TOK" ] && curl -sf --max-time 2 "$_OR_URL" -H "Authorization: Bearer $_OR_TOK" >/dev/null 2>&1 && _OMNIROUTE="started"
+  [ -n "$_OR_TOK" ] && _or_up && _OMNIROUTE="started"
 fi
 echo "OMNIROUTE: $_OMNIROUTE"
 ```
@@ -209,24 +229,29 @@ Verify: `claude mcp list | grep -i omni` → should print nothing.
 This is the step that actually unblocks the terminal `claude` CLI. The MCP entry (§ 1) is unrelated
 to API routing — the routing override lives in `~/.claude/settings.json`'s `env` block.
 
+Ask the operator before editing `~/.claude/settings.json`.
+
 ```bash
-# Back up first, then drop the whole OmniRoute env block (base URL + auth token + cc/ model overrides)
+# Back up first, then remove only the OmniRoute keys from the env block
 cp ~/.claude/settings.json "$HOME/.claude/settings.json.bak-omniroute-$(date +%Y%m%d-%H%M%S)"
 python3 - <<'EOF'
 import json, os
 path = os.path.expanduser('~/.claude/settings.json')
-with open(path) as f: d = json.load(f)
-removed = d.pop('env', None)   # entire block is OmniRoute wiring; remove all of it
-with open(path, 'w') as f: json.dump(d, f, indent=2); f.write('\n')
-print("Removed env keys:", list(removed.keys()) if removed else None)
+with open(path, encoding='utf-8') as f: d = json.load(f)
+env = d.get('env', {})
+removed = [k for k, v in env.items() if str(v).startswith('cc/')]
+if ':20128' in str(env.get('ANTHROPIC_BASE_URL', '')):
+    removed += [k for k in ('ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN') if k in env]
+for key in removed:
+    del env[key]
+with open(path, 'w', encoding='utf-8') as f: json.dump(d, f, indent=2); f.write('\n')
+print("Removed env keys:", removed)
 EOF
 ```
 
-**Why remove the whole block, not just the URL:** the `ANTHROPIC_AUTH_TOKEN` is an OmniRoute key — if
-you only fix `ANTHROPIC_BASE_URL` back to `https://api.anthropic.com` but leave that token, the CLI
-then 401s against real Anthropic. The `cc/`-prefixed model overrides are also OmniRoute/relay format.
-Dropping the whole `env` block restores vanilla OAuth + default endpoint for the terminal CLI; the
-Desktop app is unaffected (it injects its own env at launch).
+**Remove the token with the URL:** the `ANTHROPIC_AUTH_TOKEN` is an OmniRoute key, so with the URL
+fixed and the token left, the CLI gets 401 from Anthropic. The `cc/`-prefixed model overrides are
+also OmniRoute format. Other keys in the block stay.
 
 Verify (avoid leaving any dead-port reference):
 
@@ -321,14 +346,16 @@ Skip this unless you specifically want the terminal `claude` CLI's API traffic t
 ```bash
 # List backups; pick the newest:
 ls -t ~/.claude/settings.json.bak-omniroute-* 2>/dev/null | head -1
-# Then merge its env block back, OR re-add manually with the CURRENT OmniRoute token:
+# Then restore the OmniRoute keys from it, OR re-add manually with the CURRENT OmniRoute token:
 python3 - <<'EOF'
 import json, os, glob
 path = os.path.expanduser('~/.claude/settings.json')
 baks = sorted(glob.glob(os.path.expanduser('~/.claude/settings.json.bak-omniroute-*')), reverse=True)
 with open(path) as f: d = json.load(f)
 with open(baks[0]) as f: old = json.load(f)
-if 'env' in old: d['env'] = old['env']    # confirm ANTHROPIC_AUTH_TOKEN still valid in storage.sqlite
+for key, value in old.get('env', {}).items():    # confirm ANTHROPIC_AUTH_TOKEN still valid in storage.sqlite
+    if key in ('ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN') or str(value).startswith('cc/'):
+        d.setdefault('env', {})[key] = value
 with open(path, 'w') as f: json.dump(d, f, indent=2); f.write('\n')
 print("Restored env from", baks[0])
 EOF
@@ -367,3 +394,17 @@ curl -s --max-time 3 -o /dev/null -w "HTTP %{http_code}\n" https://api.anthropic
 ```
 
 **Full off-repo ops reference:** `$OPENCLAW_ROOT/OmniRoute-config.md`
+
+## Boundaries
+
+### Always Do
+
+- Check Current Status first, and back up a file or database before writing it.
+
+### Ask First
+
+- Editing `~/.claude/settings.json` or `~/.claude.json`, resetting the password, or starting the service.
+
+### Never Do
+
+- Commit a password or token, or make another skill depend on OmniRoute.

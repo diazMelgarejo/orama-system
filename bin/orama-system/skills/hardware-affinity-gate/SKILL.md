@@ -53,6 +53,9 @@ never re-declares those rules independently.
 | **Windows** (x86-64 / CUDA) | GGUF only | `Qwen3.5-27B-Claude-4.6-Opus-Reasoning-Distilled-v2` (LM Studio, `gpu_offload=40`) | Any MLX model, Metal path, or Mac-only quantization |
 | **Shared / fallback** | GGUF CPU-capable | `qwen3-coder:14b`, `gemma-4-26b-a4b-it`, Ollama `qwen3.5:35b-a3b-q4_K_M` | Models that require GPU offload unavailable on the target tier |
 
+A host holds one local model at a time, whatever the engine; a load needs a person's approval
+(PT `src/perpetua_tools/local-model-gate.json`; its code gate enforces this on macOS only).
+
 **Affinity verdicts:**
 
 | Verdict | Meaning | Enforcement |
@@ -126,153 +129,11 @@ curl -s http://<host>:11434/api/tags | jq -r '.models[].name'
 
 ## Implementation
 
-> **v1 note:** This skill contains a reference Python implementation because
-> `perpetua-core` (v2) does not exist yet. In v2, `oramasys` will import
-> `HardwarePolicyResolver` and `HardwareAffinityError` from
-> `perpetua_core.policy`. The SKILL.md becomes a lightweight pointer + policy
-> document; the code lives in `perpetua-core`.
-
-### Python Gate Function (reference implementation)
-
-```python
-from __future__ import annotations
-import os
-from dataclasses import dataclass
-from typing import Literal, Optional
-
-@dataclass(frozen=True)
-class AffinityPolicy:
-    mac_prefer: tuple[str, ...] = ("Qwen3.5-9B-MLX-4bit",)
-    win_prefer: tuple[str, ...] = ("Qwen3.5-27B-Claude-4.6-Opus-Reasoning-Distilled-v2",)
-    mac_never: tuple[str, ...] = ()
-    win_never: tuple[str, ...] = ()
-    shared_never: tuple[str, ...] = ()
-
-    @classmethod
-    def from_env(cls) -> "AffinityPolicy":
-        return cls(
-            mac_prefer=tuple(
-                os.getenv("MAC_PREFER_MODELS", "Qwen3.5-9B-MLX-4bit").split(",")
-            ),
-            win_prefer=tuple(
-                os.getenv(
-                    "WIN_PREFER_MODELS",
-                    "Qwen3.5-27B-Claude-4.6-Opus-Reasoning-Distilled-v2",
-                ).split(",")
-            ),
-            mac_never=tuple(os.getenv("MAC_NEVER_MODELS", "").split(",")),
-            win_never=tuple(os.getenv("WIN_NEVER_MODELS", "").split(",")),
-            shared_never=tuple(os.getenv("SHARED_NEVER_MODELS", "").split(",")),
-        )
-
-
-@dataclass(frozen=True)
-class AffinityDecision:
-    verdict: Literal["PREFER", "ALLOW", "NEVER"]
-    tier: Literal["mac", "windows", "shared"]
-    resolved_model: Optional[str] = None
-    reason: str = ""
-
-
-class HardwareAffinityError(Exception):
-    """Raised when a NEVER verdict fires. Never silent."""
-
-
-def check_affinity(
-    model_id: str,
-    tier: Literal["mac", "windows", "shared"],
-    policy: AffinityPolicy | None = None,
-) -> AffinityDecision:
-    """
-    Return a verdict for `model_id` on `tier`.
-    Raises HardwareAffinityError on NEVER.
-
-    v2 design note: this signature (model_id, tier, policy) is the target
-    interface for perpetua-core v2. The current v1 implementation in
-    api_server.py uses check_affinity(model_id, platform) → None and raises
-    inline on NEVER. This reference implementation is aspirational v2 code.
-    """
-    policy = policy or AffinityPolicy.from_env()
-
-    m = model_id.lower().strip()
-    norm = lambda seq: tuple(x.lower().strip() for x in seq if x.strip())
-
-    if tier == "mac":
-        if m in norm(policy.mac_never):
-            raise HardwareAffinityError(
-                f"HARDWARE_MISMATCH: {model_id} is NEVER on mac. "
-                f"Reason: MLX / Apple-Silicon-only model."
-            )
-        if m in norm(policy.mac_prefer):
-            return AffinityDecision("PREFER", "mac", model_id, "Canonical Mac model")
-        return AffinityDecision("ALLOW", "mac", model_id, "Mac fallback")
-
-    if tier == "windows":
-        if m in norm(policy.win_never):
-            raise HardwareAffinityError(
-                f"HARDWARE_MISMATCH: {model_id} is NEVER on windows. "
-                f"Reason: MLX / Apple-Silicon-only model."
-            )
-        if m in norm(policy.win_prefer):
-            return AffinityDecision("PREFER", "windows", model_id, "Canonical Windows model")
-        return AffinityDecision("ALLOW", "windows", model_id, "Windows fallback")
-
-    # shared
-    if m in norm(policy.shared_never):
-        raise HardwareAffinityError(
-            f"HARDWARE_MISMATCH: {model_id} is NEVER on shared. "
-            f"Reason: requires GPU offload unavailable on shared tier."
-        )
-    return AffinityDecision("ALLOW", "shared", model_id, "Shared fallback")
-
-
-def resolve_model(
-    task_type: str,
-    optimize_for: str,
-    tier: Literal["mac", "windows", "shared"] | None = None,
-    policy: AffinityPolicy | None = None,
-) -> str:
-    """
-    Pick a model for `task_type` on `tier` using policy defaults.
-    Coding and heavy reasoning prefer the Windows tier primary;
-    everything else defaults to Mac primary.
-
-    `task_type` drives tier selection when `tier` is not given explicitly:
-      - "code" / "reasoning" → "windows" tier (CUDA, heavy compute)
-      - anything else         → "mac" tier (MLX, light-weight)
-    `optimize_for` is reserved for future routing hints (e.g. "speed", "quality").
-    """
-    policy = policy or AffinityPolicy.from_env()
-    if tier is None:
-        tier = "windows" if task_type in ("code", "reasoning") else "mac"
-    decision = check_affinity(
-        policy.win_prefer[0] if tier == "windows" else policy.mac_prefer[0],
-        tier,
-        policy,
-    )
-    return decision.resolved_model
-```
-
-### Shell Gate Wrapper
+The gate is Perpetua-Tools code. Check one model on one platform (`mac` or `win`) with its CLI;
+exit 0 is allowed and exit 1 is `NEVER`:
 
 ```bash
-# bin/orama-system/scripts/check_affinity.sh
-# Usage: check_affinity.sh <tier> <model_id>
-# Exit 0 = allowed, exit 1 = NEVER, prints reason to stderr.
-#
-# v2 note: imports from `hardware_affinity_gate` — the standalone module
-# produced when perpetua-core v2 ships. In v1, the equivalent logic lives
-# in api_server.py (check_affinity(model_id, platform) → None, raises inline).
-python3 -c "
-import sys
-from hardware_affinity_gate import check_affinity, HardwareAffinityError
-try:
-    d = check_affinity(sys.argv[2], sys.argv[1])
-    print(d.verdict)
-except HardwareAffinityError as e:
-    print(str(e), file=sys.stderr)
-    sys.exit(1)
-" "$@"
+python "$PERPETUA_TOOLS_PATH/scripts/hardware_policy_cli.py" --validate <model_id> <mac|win>
 ```
 
 ## Readiness Gates (LM Studio Canary)
@@ -312,9 +173,8 @@ symlinks to this skill — do not add procedure to those paths.
 
 ### What This Skill Gets from Perpetua-Tools
 
-- `AffinityPolicy.from_env()` — single source of truth for NEVER lists
-- `check_affinity()` — pre-dispatch gate called before any agent spawn
-- `resolve_model()` — default model selection per tier + task type
+- `config/model_hardware_policy.yml` — single source of truth for the NEVER lists
+- `check_affinity(model_id, platform)` — the pre-dispatch check
 - `HardwareAffinityError` — explicit exception, never silent
 
 ### What This Skill Must NOT Do
@@ -331,9 +191,8 @@ specification. The schema and verdict semantics (`PREFER` / `ALLOW` / `NEVER`)
 match the draft spec in `ultrathink-system/docs/v2/07-agate-vision.md` and
 the target repo `github.com/oramasys/agate`.
 
-When `agate` publishes as a standalone package (v2.1+), this skill's
-`AffinityPolicy` and `check_affinity()` will import from `agate` instead of
-self-hosting the rules.
+When `agate` publishes as a standalone package (v2.1+),
+the rules will come from `agate` instead of Perpetua-Tools.
 
 ## Common Pitfalls
 
@@ -375,8 +234,7 @@ Keep changes additive. Do not erase prior entries or rewrite history.
 
 ## Verification Checklist
 
-- [ ] `check_affinity()` raises `HardwareAffinityError` on every `NEVER` rule
-- [ ] `resolve_model()` returns a string, never `None`
+- [ ] The PT CLI exits 1 on every `NEVER` rule
 - [ ] LM Studio canary passes for all active tiers with `max_tokens >= 4096`
 - [ ] No hardcoded LAN IPs in this skill's scripts
 - [ ] PT root `SKILL.md` references this skill, not the reverse
@@ -395,11 +253,8 @@ ollama ps
 # or: curl -sf http://127.0.0.1:11434/api/ps | jq '.models[] | {name, size_vram}'
 # If non-empty with size_vram > 0 → Ollama owns the GPU; LM Studio Mac is mirror-only (D14)
 
-# 3. Run gate check
-python3 -c "from hardware_affinity_gate import check_affinity; \
-print(check_affinity('Qwen3.5-9B-MLX-4bit', 'mac'))"
-
-# 4. Confirm verdict is PREFER
+# 3. Run gate check (exit 0 = allowed)
+python "$PERPETUA_TOOLS_PATH/scripts/hardware_policy_cli.py" --validate qwen3.5-9b-mlx mac
 ```
 
 ### Bootstrap a new Windows host
@@ -408,19 +263,18 @@ print(check_affinity('Qwen3.5-9B-MLX-4bit', 'mac'))"
 # 1. Verify LM Studio inventory contains the Windows primary
 curl -sf http://127.0.0.1:1234/v1/models | jq -r '.data[].id' | grep -i "Qwen3.5-27B"
 
-# 2. Run gate check (NEVER test first)
-python3 -c "from hardware_affinity_gate import check_affinity, HardwareAffinityError; \
-try: check_affinity('Qwen3.5-9B-MLX-4bit', 'windows') \
-except HardwareAffinityError as e: print('NEVER caught:', e)"
+# 2. Run gate check (NEVER test first: this one must exit 1)
+python "$PERPETUA_TOOLS_PATH/scripts/hardware_policy_cli.py" --validate qwen3.5:9b-mlx win
 
-# 3. Confirm 27B is PREFER and MLX is NEVER
+# 3. The Windows primary must exit 0
+python "$PERPETUA_TOOLS_PATH/scripts/hardware_policy_cli.py" --validate qwen3.5-27b-claude-4.6-opus-reasoning-distilled-v2 win
 ```
 
 ### Emergency fallback when primary tier is down
 
 ```bash
 # 1. Flip tier in PT config (mac → windows or vice versa)
-# 2. Re-run resolve_model() — it returns an ALLOW fallback automatically
+# 2. Re-run the gate check for the fallback model and platform
 # 3. Do NOT bypass the gate under pressure; the fallback is explicit
 ```
 
