@@ -53,6 +53,13 @@ Do not use the full graph-first review for a self-contained formatting edit.
 
 Never skip step 1 on multi-file tasks. Never whole-repo `Read` before graph.
 
+## Scope rule
+
+State the scope: plan, commit, or whole PR. Say "PR reviewed" only after reading the
+whole base...head diff, walking every new branch's failure path, and running every
+fallback with its precondition removed. Mark each finding confirmed, disproved,
+inconclusive or already fixed.
+
 ## Mode router
 
 | Choose | When |
