@@ -50,6 +50,25 @@ def test_nonexistent_tilde_user_workspace_is_classified_not_raised(tmp_path: Pat
     assert "zzsamplenouser" not in gate.registry_status(reg) and str(tmp_path) not in gate.WORKSPACE_MESSAGE
 
 
+def test_guessed_home_of_an_unknown_user_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows expands an unknown ``~user`` to a sibling path instead of failing; refuse it."""
+    guessed = tmp_path / "no-such-profile"
+
+    def guess(path: Path) -> Path:
+        """Expand ``~name`` the way Windows does: no lookup, no error."""
+        parts = path.parts
+        return guessed.joinpath(*parts[1:]) if parts and parts[0].startswith("~") else path
+
+    is_dir = Path.is_dir
+    monkeypatch.setattr(Path, "is_dir", lambda path: path.name != "orama-system" and is_dir(path))
+    monkeypatch.setattr(Path, "expanduser", guess)
+    monkeypatch.setenv("OPENCLAW_ROOT", BAD_WORKSPACE)
+    with pytest.raises(gate.WorkspaceSettingError):
+        gate.openclaw_workspace_root(tmp_path)
+    guessed.mkdir()  # a home that exists is a real user, whatever the workspace below it holds
+    assert gate.openclaw_workspace_root(tmp_path)
+
+
 def test_absent_registry_and_invalid_workspace_are_distinguished(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A real workspace with no registry stays optional; an unresolvable one fails in both modes."""
     workspace = tmp_path / "workspace"
