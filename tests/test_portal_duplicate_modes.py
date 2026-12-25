@@ -92,6 +92,9 @@ def test_duplicate_dispatch_is_conflict_in_each_discovery_mode(
 
     monkeypatch.setattr(spawn, "_dispatch_codex", effect)
     monkeypatch.setitem(sys.modules, "spawn_agents", spawn)
+    # The portal's optional affinity check would import a Perpetua-Tools installed on this machine,
+    # and its policy modules would then clash with the synthetic authority.
+    monkeypatch.setitem(sys.modules, "orchestrator.alphaclaw_manager", None)
     monkeypatch.setenv("ORAMA_INSECURE_DEV", "1")
     body = {"agent": "codex", "task": "duplicate mode test"}
     with TestClient(app, raise_server_exceptions=False) as client:
