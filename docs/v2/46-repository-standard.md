@@ -64,8 +64,16 @@ inferred per-plan.
 
 ## See also
 
-- [`23-security-preconditions.md`](23-security-preconditions.md) — LAN/auth preconditions, read first alongside this standard
-- [`24-security-first-platform.md`](24-security-first-platform.md) — security as a first-class product feature
-- [`27-git-governance-zero-fragmentation.md`](27-git-governance-zero-fragmentation.md) — companion git-workflow standard
-- [`47-portable-memory-local-topology-invariant.md`](47-portable-memory-local-topology-invariant.md) — companion portable-memory and local-topology standard
-- `orama-system` [`references/post-review-micro-remediation.md`](../../bin/orama-system/references/post-review-micro-remediation.md) — companion review-remediation standard
+- [`23-security-preconditions.md`](23-security-preconditions.md) — LAN/auth preconditions, read
+  first alongside this standard
+- [`24-security-first-platform.md`](24-security-first-platform.md) — security as a first-class
+  product feature
+- [`27-git-governance-zero-fragmentation.md`](27-git-governance-zero-fragmentation.md) — companion
+  git-workflow standard
+- [`47-portable-memory-local-topology-invariant.md`](47-portable-memory-local-topology-invariant.md)
+  — companion portable-memory and local-topology standard
+- [`78-engineering-baseline-from-v1.md`](78-engineering-baseline-from-v1.md) — what a new v2
+  repository has from its first commit (proposal)
+- `orama-system`
+  [`references/post-review-micro-remediation.md`](../../bin/orama-system/references/post-review-micro-remediation.md)
+  — companion review-remediation standard

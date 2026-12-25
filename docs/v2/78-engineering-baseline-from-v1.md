@@ -35,6 +35,9 @@ PR 550 is merged.
 | Change a schema or stored state as one full slice: storage, contract, callers, transport, lifecycle, tests. | A leaf caller passing was read as a finished migration. | Person, with the `contract-migration.md` method. | PR 311; lesson `c5a27e219768`. |
 | Bound every wait. Kill the whole process tree, then check that pipes close. | Orphaned children and hung pipes. | Tests; `scripts/ci/run_with_subreaper.py` in CI. | PRs 481 and 550; lesson `79ba3f2791c0`. |
 | Report `passed`, `failed`, `skipped`, `missing` or `blocked`. A skip is not a pass. | Skips that spent a CI budget or hid a path. | Person; skip allowances in oramasys manifests. | Lesson `48fe0b72eceb`. |
+| Test that a dry run changes nothing: stub tools log their calls; nothing is installed, written or started. | A dry run installed a tool. | Tests per script; no repository-wide gate. | Lesson `b7fee57ca013`. |
+| A check or retry loop exits non-zero when it gives up, gets an error reply or cannot look at its input. | An error reply was reported as a passed check. | Tests per script; no repository-wide gate. | Lesson `9734ae552fd8`. |
+| A hook that reads JSON from stdin reads bytes and decodes UTF-8; a crash must not let a denied command through. | A locale decode crashed a guard, and the command passed. | Tests per hook; no repository-wide gate. | Lesson `ced7319d9ac6`. |
 
 The method file is
 [`contract-migration.md`](../../bin/orama-system/skills/oramasys-method/references/contract-migration.md).
@@ -56,6 +59,7 @@ instructions explain, hooks check some calls, tests show behaviour, CI checks th
 | At stop, show evidence or report blocked. | Claude `Stop` only reminds about lessons. Not enforced yet. |
 | Before context compaction, save a checkpoint: ref, worktree, file owners, done checks, blockers. | Not enforced yet (no `PreCompact` hook). |
 | Parallel work: one writer per shared file; subagents edit, one committer integrates. | Person. |
+| Merge a stacked PR only when its base is `main`; a branch below it may require no checks. | Person. |
 | Record lessons with Perpetua-Tools `.agent/tools/learn.py` and `graduate.py`; regenerate with `.agent/memory/render_lessons.py`. Never edit generated files. | Person. |
 | A receipt names repository, base and head or staged tree, platform, check, result, open items. A proposed fix is not a receipt. | Person. |
 | An exception names who approved it, its exact scope and when it ends. | Person. |
@@ -106,17 +110,20 @@ The `code-review` skill carries the short form of this rule.
 
 1. Lay out the tree by [doc 46](46-repository-standard.md): code under `src/`.
 2. Copy the guards with `scripts/git/sync-attribution-guard-scripts.sh <repo>`; do not edit the
-   copies (doc 27).
+   copies (doc 27). Open operator decision: the sync writes root-level `scripts/` and `tests/`,
+   which doc 46 forbids without a documented exception. Which layout wins is not decided.
 3. Run `scripts/git/install-local-hooks.sh`, then `scripts/git/verify-git-guards.sh`.
 4. Copy `.gitattributes` and `.markdownlint-cli2.jsonc`.
 5. Add a CI hygiene job from the `git-hygiene` job in `.github/workflows/ci.yml`. Give it the PR
    head commit, not the synthetic merge commit.
 6. Copy `scripts/review/repo_hygiene.py` and `check_added_code.py` with what they import, and
    adapt the path lists. They are not all in the guard sync.
-7. Add native Windows and macOS jobs before the first platform-dependent line.
-8. Pin every partner repository to a full commit id.
-9. Turn on code scanning for Actions, Python and JavaScript/TypeScript where present.
-10. Add `AGENTS.md` with the scope rule, the evidence words and the operator-only actions.
+7. Add the minimal Ruff settings used by the v2 repositories (`E4`, `E7`, `E9`, `F`, `B`; no
+   formatter). Lint new and edited code only.
+8. Add native Windows and macOS jobs before the first platform-dependent line.
+9. Pin every partner repository to a full commit id.
+10. Turn on code scanning for Actions, Python and JavaScript/TypeScript where present.
+11. Add `AGENTS.md` with the scope rule, the evidence words and the operator-only actions.
 
 ## 6. Not enforced yet
 

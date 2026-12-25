@@ -270,6 +270,9 @@ paths: ["bin/orama-system/skills/**"]
   SecOps-sensitive material, raw workstation paths, LAN IPs, hidden side
   effects (doc 46; use abstract wording or synthetic registry fixtures per
   doc 47).
+- (Added 2026-12-25) Skill scripts follow [doc 78](../78-engineering-baseline-from-v1.md)
+  section 2 (encoder for structured output, bounded waits, platform tests); a review of a skill
+  states its scope (section 4). Proposal until doc 78 is merged.
 
 ## 8. Eval + acceptance (doc 44 acceptance criteria)
 

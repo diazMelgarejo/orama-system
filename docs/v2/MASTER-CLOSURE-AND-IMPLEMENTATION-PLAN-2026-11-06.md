@@ -48,6 +48,8 @@ Read together:
   `docs/serving-activation-runbook.md` and loaded-deployment-identity ADR.
 - Original architecture review dated November 6: findings are claims to verify
   against current sources; its own coverage limits remain applicable.
+- [Engineering baseline from v1](78-engineering-baseline-from-v1.md) (proposal; adds no closure item
+  and ratifies nothing).
 
 Ownership: Core structures; Oramasys composes; Telos owns endpoint authority;
 Phylax owns principal/capability authority; Agate owns hardware placement.
