@@ -284,7 +284,9 @@ def _kwargs(tmp_path: Path, **over):
     return base
 
 
-def test_a_refusing_guard_stops_the_cycle_before_any_launch_or_marker(cycle, tmp_path, monkeypatch) -> None:
+def test_a_refusing_guard_stops_the_cycle_before_any_launch_or_marker(
+    cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Check that a refusing guard stops the cycle before any launch or marker."""
     _arm(monkeypatch, cycle)
     calls: list = []
@@ -295,7 +297,9 @@ def test_a_refusing_guard_stops_the_cycle_before_any_launch_or_marker(cycle, tmp
     assert calls == [] and not list((tmp_path / "log").glob("*.once")) and guard.settled == []
 
 
-def test_a_request_is_settled_with_sizes_and_the_estimate_is_returned(cycle, tmp_path, monkeypatch) -> None:
+def test_a_request_is_settled_with_sizes_and_the_estimate_is_returned(
+    cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Check that a request is settled with sizes and the estimate is returned."""
     _arm(monkeypatch, cycle)
     monkeypatch.setattr(cycle, "_start_launcher", _fake_run(stdout="x" * 5000, stderr="y" * 100))
@@ -306,7 +310,9 @@ def test_a_request_is_settled_with_sizes_and_the_estimate_is_returned(cycle, tmp
     assert guard.settled == [("r1", len("Improve X."), 5100, "ok", "inner", "inner")]
 
 
-def test_a_failed_launch_is_still_settled_as_spent(cycle, tmp_path, monkeypatch) -> None:
+def test_a_failed_launch_is_still_settled_as_spent(
+    cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Check that a failed launch is still settled as spent."""
     _arm(monkeypatch, cycle)
     monkeypatch.setattr(cycle, "_start_launcher", _fake_run(stdout="partial", returncode=2))
@@ -316,7 +322,9 @@ def test_a_failed_launch_is_still_settled_as_spent(cycle, tmp_path, monkeypatch)
     assert guard.settled[0][3] == "failed"
 
 
-def test_the_shared_classifier_decides_a_provider_stop(cycle, tmp_path, monkeypatch) -> None:
+def test_the_shared_classifier_decides_a_provider_stop(
+    cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Check that the shared classifier decides a provider stop."""
     _arm(monkeypatch, cycle)
     monkeypatch.setattr(cycle, "_start_launcher", _fake_run(stderr="weird provider text", returncode=1))
@@ -325,7 +333,9 @@ def test_the_shared_classifier_decides_a_provider_stop(cycle, tmp_path, monkeypa
     assert r["reason"] == "provider-payment-required" and r["stop"] is True and r["retries"] == 0
 
 
-def test_an_already_spent_attempt_releases_its_reservation(cycle, tmp_path, monkeypatch) -> None:
+def test_an_already_spent_attempt_releases_its_reservation(
+    cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Check that an already spent attempt releases its reservation."""
     _arm(monkeypatch, cycle)
     monkeypatch.setattr(cycle, "_start_launcher", _fake_run())
@@ -336,7 +346,9 @@ def test_an_already_spent_attempt_releases_its_reservation(cycle, tmp_path, monk
     assert again["reason"] == "already-ran" and guard.released == ["r1"] and guard.settled == []
 
 
-def test_a_timeout_settles_as_unknown_output_never_as_zero(cycle, tmp_path, monkeypatch) -> None:
+def test_a_timeout_settles_as_unknown_output_never_as_zero(
+    cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Check that a timeout settles as unknown output never as zero."""
     _arm(monkeypatch, cycle)
 
@@ -372,7 +384,9 @@ def _fake_pt(root: Path) -> Path:
     return root
 
 
-def test_the_root_resolves_argument_then_environment_then_the_symlink(sg_isolated, tmp_path, monkeypatch) -> None:
+def test_the_root_resolves_argument_then_environment_then_the_symlink(
+    sg_isolated: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Check that the root resolves argument then environment then the symlink."""
     arg, env, link = _fake_pt(tmp_path / "arg"), _fake_pt(tmp_path / "env"), _fake_pt(tmp_path / "link")
     monkeypatch.setattr(sg_isolated, "LOCAL_LINK", tmp_path / "linkname")
@@ -404,7 +418,9 @@ def test_the_ci_checkout_is_the_last_resort(sg_isolated, tmp_path, monkeypatch) 
     assert sg_isolated.resolve_pt_root(None) == env.resolve()
 
 
-def test_a_dangling_or_wrong_symlink_is_refused(sg_isolated, tmp_path, monkeypatch) -> None:
+def test_a_dangling_or_wrong_symlink_is_refused(
+    sg_isolated: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Check that a dangling or wrong symlink is refused."""
     monkeypatch.delenv("PERPETUA_TOOLS_ROOT", raising=False)
     monkeypatch.setattr(sg_isolated, "LOCAL_LINK", tmp_path / "link")
@@ -418,7 +434,9 @@ def test_a_dangling_or_wrong_symlink_is_refused(sg_isolated, tmp_path, monkeypat
         sg_isolated.resolve_pt_root(None)
 
 
-def test_an_environment_checkout_without_the_guard_falls_through_to_the_symlink(sg, tmp_path, monkeypatch) -> None:
+def test_an_environment_checkout_without_the_guard_falls_through_to_the_symlink(
+    sg: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Check that an environment checkout without the guard falls through to the symlink."""
     stale = tmp_path / "stale"
     (stale / "orchestrator").mkdir(parents=True)          # an older checkout: no shared guard in it yet
@@ -429,7 +447,9 @@ def test_an_environment_checkout_without_the_guard_falls_through_to_the_symlink(
     assert sg.resolve_pt_root(None) == link.resolve()
 
 
-def test_symlink_loop_falls_through_only_for_optional_roots(sg_isolated, tmp_path, monkeypatch) -> None:
+def test_symlink_loop_falls_through_only_for_optional_roots(
+    sg_isolated: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A broken optional candidate cannot hide a valid one; explicit roots must refuse."""
     loop = tmp_path / "loop"
     _symlink_or_skip(loop, loop)
@@ -622,7 +642,9 @@ def test_failed_producer_import_restores_module_and_refuses(sg, tmp_path, monkey
 # --- review finding 3: the reservation outlives the whole allowed launch -------------------------------
 
 
-def test_live_cycle_declares_a_hold_longer_than_the_launcher_timeout(cycle, tmp_path, monkeypatch) -> None:
+def test_live_cycle_declares_a_hold_longer_than_the_launcher_timeout(
+    cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Check that live cycle declares a hold longer than the launcher timeout."""
     _arm(monkeypatch, cycle)
     monkeypatch.setattr(cycle, "_start_launcher", _fake_run())
@@ -632,7 +654,9 @@ def test_live_cycle_declares_a_hold_longer_than_the_launcher_timeout(cycle, tmp_
 
 
 @needs_pt
-def test_a_running_launch_cannot_be_swept_by_another_reservation(sg, cycle, tmp_path, monkeypatch) -> None:
+def test_a_running_launch_cannot_be_swept_by_another_reservation(
+    sg: ModuleType, cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Finding 3 on the real gate: a second reservation just past the timeout must not free the first."""
     import time as real_time
 
@@ -697,7 +721,9 @@ def test_a_launcher_that_cannot_start_still_releases_the_reservation(cycle, tmp_
     assert guard.released == ["r1"] and guard.settled == [] and guard.unknown == []
 
 
-def test_an_interrupt_settles_unknown_and_reraises(cycle, tmp_path, monkeypatch) -> None:
+def test_an_interrupt_settles_unknown_and_reraises(
+    cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Check that an interrupt settles unknown and reraises."""
     _arm(monkeypatch, cycle)
 
@@ -733,7 +759,9 @@ def test_a_timeout_commits_the_full_reservation_on_the_real_gate(sg, cycle, tmp_
 # --- the wait is explicit: only a failed start means nothing was sent -----------------------------------
 
 
-def test_an_oserror_while_waiting_settles_as_unknown_and_counts_as_a_launch(cycle, tmp_path, monkeypatch) -> None:
+def test_an_oserror_while_waiting_settles_as_unknown_and_counts_as_a_launch(
+    cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Check that an oserror raised while waiting settles unknown, kills the child and reports a launch."""
     _arm(monkeypatch, cycle)
     monkeypatch.setattr(cycle, "launcher_argv", lambda seat, prompt=None, effort=None, model=None, **kwargs: _child("pass"))
@@ -753,7 +781,9 @@ def test_an_oserror_while_waiting_settles_as_unknown_and_counts_as_a_launch(cycl
     assert procs[0].killed is True and procs[0].communicate_calls == 2  # killed, then reaped
 
 
-def test_a_timeout_kills_and_reaps_the_child_before_settling(cycle, tmp_path, monkeypatch) -> None:
+def test_a_timeout_kills_and_reaps_the_child_before_settling(
+    cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Check that a timeout kills and reaps the process and then settles unknown."""
     _arm(monkeypatch, cycle)
     monkeypatch.setattr(cycle, "launcher_argv", lambda seat, prompt=None, effort=None, model=None, **kwargs: _child("pass"))
@@ -771,7 +801,9 @@ def test_a_timeout_kills_and_reaps_the_child_before_settling(cycle, tmp_path, mo
     assert len(guard.unknown) == 1 and guard.settled == [] and guard.released == []
 
 
-def test_an_interrupt_kills_and_reaps_the_child_and_still_reraises(cycle, tmp_path, monkeypatch) -> None:
+def test_an_interrupt_kills_and_reaps_the_child_and_still_reraises(
+    cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Check that an interrupt kills and reaps the process, settles unknown and is re-raised."""
     _arm(monkeypatch, cycle)
     monkeypatch.setattr(cycle, "launcher_argv", lambda seat, prompt=None, effort=None, model=None, **kwargs: _child("pass"))
@@ -789,7 +821,9 @@ def test_an_interrupt_kills_and_reaps_the_child_and_still_reraises(cycle, tmp_pa
     assert guard.unknown[0][2] == "interrupted" and guard.settled == [] and guard.released == []
 
 
-def test_a_failure_to_start_the_process_releases_and_reports_no_launch(cycle, tmp_path, monkeypatch) -> None:
+def test_a_failure_to_start_the_process_releases_and_reports_no_launch(
+    cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Check that an exception raised by Popen itself releases the reservation."""
     _arm(monkeypatch, cycle)
     monkeypatch.setattr(cycle, "launcher_argv", lambda seat, prompt=None, effort=None, model=None, **kwargs: _child("pass"))
@@ -827,7 +861,9 @@ def test_a_grandchild_holding_the_pipes_cannot_hang_the_cycle_past_the_timeout(c
 
 
 @pytest.mark.parametrize("leader", ["exits", "waits"])
-def test_a_timeout_ends_the_launchers_descendants(cycle, tmp_path, monkeypatch, leader) -> None:
+def test_a_timeout_ends_the_launchers_descendants(
+    cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leader: str,
+) -> None:
     """A process the launcher started must not run on after the cycle settles, whether or not the launcher has
     already exited. It reports by writing a file, so no process is probed or signalled by id."""
     _arm(monkeypatch, cycle)
@@ -945,7 +981,9 @@ class _SettleBoom(FakeGuard):
 
 
 @pytest.mark.parametrize("returncode", [0, 1])
-def test_a_settle_failure_after_a_successful_launch_never_releases(cycle, tmp_path, monkeypatch, returncode) -> None:
+def test_a_settle_failure_after_a_successful_launch_never_releases(
+    cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, returncode: int,
+) -> None:
     """Check that a sent request whose settle raises keeps its reservation and surfaces the error."""
     _arm(monkeypatch, cycle)
     monkeypatch.setattr(cycle, "_start_launcher", _fake_run(returncode=returncode))
@@ -970,7 +1008,7 @@ def test_adapter_forwards_declared_output_limit(sg: ModuleType) -> None:
 
 
 def test_bounded_cycle_forwards_output_limit_and_keeps_parent_settlement(
-    cycle, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The parent reserves the declared output bound and still settles the sent request itself."""
     _arm(monkeypatch, cycle)
@@ -989,7 +1027,9 @@ def test_bounded_cycle_forwards_output_limit_and_keeps_parent_settlement(
     assert guard.released == [] and guard.unknown == []
 
 
-def test_unverified_cline_refuses_before_reservation_or_marker(cycle, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_unverified_cline_refuses_before_reservation_or_marker(
+    cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A fully eligible governed attempt cannot launch Cline without a verified boundary."""
     launcher_mod = cycle._launcher_contract()
     launcher_mod.BOUND_CONTRACT = {"max_requests": False, "max_total_output": False}
@@ -1025,7 +1065,9 @@ def test_adapter_reserves_declared_limit_with_new_pt(
     guard.release(bounded["reservation"])
 
 
-def test_a_settle_failure_after_a_timeout_never_releases(cycle, tmp_path, monkeypatch) -> None:
+def test_a_settle_failure_after_a_timeout_never_releases(
+    cycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Check that a failing settle_unknown after a timeout leaves the reservation to its hold."""
     _arm(monkeypatch, cycle)
 

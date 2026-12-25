@@ -520,7 +520,7 @@ class TestSetupCompletion:
         assert (result.home / ".openclaw" / ".env.glm52").is_file()
         assert (result.home / ".openclaw" / "glm52-activate.sh").is_file()
 
-    def test_null_completion_is_reported_unreachable_not_healthy(self, tmp_path):
+    def test_null_completion_is_reported_unreachable_not_healthy(self, tmp_path: Path) -> None:
         """A 2xx reply whose completion is null fails the health check."""
         body = '{"choices":[{"message":{"content":null}}]}'
         result = _run_setup(tmp_path, env={"GLM52_API_KEY": "k"}, curl_body=body)
@@ -558,7 +558,7 @@ class TestSetupCompletion:
         ("null", False),
         ("42", False),
     ])
-    def test_reply_is_checked_with_python_when_jq_is_absent(self, tmp_path, content, healthy):
+    def test_reply_is_checked_with_python_when_jq_is_absent(self, tmp_path: Path, content: str, healthy: bool) -> None:
         """Without jq (Git for Windows has none) Python applies the same reply rule."""
         body = '{"choices":[{"message":{"content":' + content + "}}]}"
         fakebin = _make_fake_bin(tmp_path, tmp_path / "curl_calls.txt", body)
@@ -567,7 +567,7 @@ class TestSetupCompletion:
         assert (result.returncode == 0) is healthy, result.stdout + result.stderr
         assert ("glm-5.3-flash healthy" in result.stdout) is healthy
 
-    def test_missing_jq_and_python_is_reported_and_sends_nothing(self, tmp_path):
+    def test_missing_jq_and_python_is_reported_and_sends_nothing(self, tmp_path: Path) -> None:
         """With no way to check a reply, say so instead of blaming the endpoint."""
         sentinel = tmp_path / "curl_calls.txt"
         fakebin = _make_fake_bin(tmp_path, sentinel, _HEALTHY_BODY)

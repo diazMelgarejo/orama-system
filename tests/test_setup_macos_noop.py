@@ -9,6 +9,7 @@ import json
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -87,7 +88,7 @@ def test_the_skill_version_is_read_as_utf8_whatever_the_locale(
     skill.write_text("# self \u2192 discovery\nversion: 1.2.3\n", encoding="utf-8")
     read_text = Path.read_text
 
-    def with_a_narrow_locale(path: Path, encoding: str | None = None, *args, **kwargs) -> str:
+    def with_a_narrow_locale(path: Path, encoding: str | None = None, *args: Any, **kwargs: Any) -> str:
         return read_text(path, encoding or "ascii", *args, **kwargs)
 
     monkeypatch.setattr(Path, "read_text", with_a_narrow_locale)

@@ -15,6 +15,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from collections.abc import Callable, Mapping
+from types import ModuleType
 from typing import Any
 from pathlib import Path
 
@@ -294,7 +295,7 @@ def _settle_unknown(spend_guard, reservation, input_chars, outcome, seat, mode) 
 REAP_WAIT_S = 5.0
 
 
-def _win_exec():
+def _win_exec() -> ModuleType:
     """Load the repository's Windows process-tree helper (src/utils/win_exec.py) once."""
     name = "biafra_win_exec"
     module = sys.modules.get(name)
@@ -308,7 +309,7 @@ def _win_exec():
     return module
 
 
-def _start_launcher(argv: list[str], **kwargs: Any):
+def _start_launcher(argv: list[str], **kwargs: Any) -> subprocess.Popen[Any]:
     """Start the launcher so that _reap can end everything it starts.
 
     POSIX: its own session (the caller passes start_new_session). Windows has no process groups, so the
@@ -319,7 +320,7 @@ def _start_launcher(argv: list[str], **kwargs: Any):
     return subprocess.Popen(argv, **kwargs)
 
 
-def _reap(proc) -> None:
+def _reap(proc: subprocess.Popen[Any]) -> None:
     """Kill a launcher and everything it started, then wait for it a bounded time.
 
     On Windows the job holding the launcher is terminated. On POSIX the launcher runs in its own session, so the

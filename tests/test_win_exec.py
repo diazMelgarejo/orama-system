@@ -470,12 +470,14 @@ def test_job_unavailable_still_runs_and_reports_unknown(monkeypatch):
 
 @windows_only
 @pytest.mark.parametrize("failure", ["create", "assign"])
-def test_a_required_job_that_is_unavailable_never_lets_the_child_run(monkeypatch, tmp_path, failure):
+def test_a_required_job_that_is_unavailable_never_lets_the_child_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: str,
+) -> None:
     """With ``require_job`` the suspended child is killed before its first instruction."""
     started = []
     real_popen = subprocess.Popen
 
-    def spy(*a, **kw):
+    def spy(*a: Any, **kw: Any) -> subprocess.Popen[Any]:
         """Popen wrapper that records every started process."""
         started.append(real_popen(*a, **kw))
         return started[-1]

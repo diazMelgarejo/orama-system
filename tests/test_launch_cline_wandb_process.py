@@ -253,7 +253,9 @@ def test_fail_closed_stop_ends_the_whole_cline_process_group(
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows Job Object lifetime")
-def test_killing_the_launcher_ends_everything_cline_started(tmp_path: Path, fake_cline: Path, upstream) -> None:
+def test_killing_the_launcher_ends_everything_cline_started(
+    tmp_path: Path, fake_cline: Path, upstream: _FakeUpstream,
+) -> None:
     _install(fake_cline, _wrapper_with_grandchild(tmp_path, f"""
     import time
     open({str(tmp_path / "ready.txt")!r}, "w").write("ready")

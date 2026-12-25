@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Callable
 
 import pytest
 from installer_testlib import BASH, assert_only_fake, host_tool, write_exec
@@ -92,7 +93,7 @@ def test_unpinned_or_unparseable_version_fails_closed_in_ci(tmp_path: Path, repo
 
 
 @pytest.mark.parametrize("spell", [str, Path.as_posix], ids=["native", "forward-slash"])
-def test_longer_cached_version_is_replaced_by_the_pinned_install(tmp_path: Path, spell) -> None:
+def test_longer_cached_version_is_replaced_by_the_pinned_install(tmp_path: Path, spell: Callable[[Path], str]) -> None:
     """With cargo available, a restored 0.8.20 is reinstalled as exactly 0.8.2 (forced) before any scan."""
     result, scan, installs = _run(tmp_path, "ramparts 0.8.20", cargo=True, cargo_home=spell(tmp_path / "cargohome"))
     assert result.returncode == 0, result.stdout + result.stderr
