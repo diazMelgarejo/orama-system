@@ -312,10 +312,10 @@ def _start_launcher(argv: list[str], **kwargs: Any):
     """Start the launcher so that _reap can end everything it starts.
 
     POSIX: its own session (the caller passes start_new_session). Windows has no process groups, so the
-    launcher starts inside a kill-on-close job object.
+    launcher starts inside a kill-on-close job object; without a job it never runs and this raises.
     """
     if sys.platform == "win32":
-        return _win_exec().launch_tree(argv, **kwargs)
+        return _win_exec().launch_tree(argv, require_job=True, **kwargs)
     return subprocess.Popen(argv, **kwargs)
 
 
