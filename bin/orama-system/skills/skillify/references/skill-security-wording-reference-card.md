@@ -168,6 +168,6 @@ curl -sS -X POST "${OPENROUTER_ENDPOINT}" \
 
 - [`modular-skill-authoring.md`](modular-skill-authoring.md) — workflow and validation
 - [`../examples/bad/security-wording-anti-patterns.md`](../examples/bad/security-wording-anti-patterns.md) — literal bad/good curriculum
-- [`../../references/skill-architecture-guide.md`](../../references/skill-architecture-guide.md) — LINT-013/014/015/016
+- [`../../references/skill-architecture-guide.md`](../../../references/skill-architecture-guide.md) — LINT-013/014/015/016
 - `config/agent-security/aguara-skills.baseline.json` — baselined legacy findings
 - `scripts/ci/run_agent_security_scans.sh` — full CI bundle

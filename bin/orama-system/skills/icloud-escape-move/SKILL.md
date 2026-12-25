@@ -9,6 +9,12 @@ description: >
   evicted / dataless", "iCloud sync is breaking git", "mv the tree and repair the
   worktrees", "leave a compatibility symlink after a repo move", or "repos keep
   re-duplicating in ~/Documents".
+version: 1.0.0
+compatibility: claude-code, cursor, codex (macOS only)
+allowed-tools: Bash, file-operations
+triggers:
+  - move repos out of iCloud
+  - escape iCloud eviction
 ---
 
 # iCloud-Escape Move
@@ -26,7 +32,7 @@ refs if a move ever leaves a repo looking orphaned.
 The worked example throughout is `~/Documents/oramasys` → `~/code/oramasys`
 (`SRC=~/Documents/oramasys`, `DST=~/code/oramasys`).
 
-## When to use this skill
+## When to Use
 
 Use it when a git repo (or a directory of repos/worktrees/venvs) lives under an
 iCloud-managed path (`~/Documents`, `~/Desktop`, or any CloudDocs subtree) and
@@ -89,8 +95,10 @@ copies via `cp`, which strips xattrs, ACLs, and the quarantine flag. Prefer a
 metadata-preserving copy, verify parity, then remove the source:
 ```bash
 ditto "$SRC" "$DST"                       # preserves xattrs/ACLs/resource forks
-# or: rsync -aHAX --remove-source-files "$SRC"/ "$DST"/
-diff -qr "$SRC" "$DST"                     # MUST be empty before removing source
+# or: rsync -aHAX "$SRC"/ "$DST"/         # never --remove-source-files: removal waits for the diff
+# Removes SRC only when both directories exist, differ in identity and compare empty.
+[ -n "$SRC" ] && [ -d "$SRC" ] && [ -d "$DST" ] && [ ! "$SRC" -ef "$DST" ] &&
+  diff -qr "$SRC" "$DST" && rm -rf -- "$SRC"
 ```
 Strip Gatekeeper quarantine afterward if scripts/binaries moved:
 `xattr -r -d com.apple.quarantine "$DST" 2>/dev/null || true`.
@@ -98,7 +106,8 @@ Strip Gatekeeper quarantine afterward if scripts/binaries moved:
 **3 — Repair worktrees.** For every moved worktree, fix the parent repository's
 stored gitdir back-pointer (the parent may live OUTSIDE this tree):
 ```bash
-git -C "$DST/worktrees/<name>" worktree repair
+# Run from the moved main repo and name every moved linked worktree at its new path.
+git -C "$DST/<main-repo>" worktree repair "$DST/worktrees/<name>"
 ```
 Nested worktrees are not fixed recursively — run `worktree repair` for each, then
 confirm with `git -C <repo> worktree list --porcelain`.
@@ -107,7 +116,7 @@ confirm with `git -C <repo> worktree list --porcelain`.
 resolving during the transition. iCloud stores the symlink itself and does not
 re-upload the now-external target (mirrors the OpenClaw precedent):
 ```bash
-ln -s "$DST" "$SRC"
+[ ! -e "$SRC" ] && [ ! -L "$SRC" ] && ln -s "$DST" "$SRC"   # an existing SRC would get a nested link
 ```
 Validate the direction: the OLD path must point to the NEW path
 (`readlink "$SRC"` == `$DST`), never the reverse, and `$SRC` must not already be
@@ -124,7 +133,7 @@ done
 - Recreate venvs deterministically (from a committed `requirements.txt` /
   lockfile, not a fresh resolve).
 - Update tracked path references to the new path using **portable forms**
-  (`~`, `$VAR`, relative) — never a literal `/Users/<name>/…` (doxing; LINT-006).
+  (`~`, `$VAR`, relative) — never a literal home-directory path (doxing; LINT-006).
 - Re-pin any `gbrain` sources registered with `--path` to the old location;
   rebuild the `code-review-graph` cache if it stored absolute paths.
 - Audit submodules: `git submodule absorbgitdirs` before moving, then
@@ -166,3 +175,17 @@ This skill is cross-linked with every git skill in orama-system:
 - [[oramasys-method]] / `references/tdd-gate.md` — after a move, re-run `bash scripts/git/install-local-hooks.sh`; hook scripts must avoid bash 4+ features (`mapfile`). See [`git-history-surgery/references/bash-32-git-script-portability.md`](../git-history-surgery/references/bash-32-git-script-portability.md).
 - [[cidf]] — LINT-006 portable-path rule (`scripts/review/repo_hygiene.py` + `no-workstation-paths.py` hook) that step 6 must satisfy.
 - [[openclaw-skills]] — the OpenClaw tree was moved out of iCloud the same way (prior art).
+
+## Boundaries
+
+### Always Do
+
+- Prove parity before removing a source and repair every moved worktree.
+
+### Ask First
+
+- Before moving a tree or removing its old copy.
+
+### Never Do
+
+- Remove a source while the comparison is non-empty or was not run.

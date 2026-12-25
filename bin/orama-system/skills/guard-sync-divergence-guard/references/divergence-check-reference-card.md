@@ -24,24 +24,13 @@ else: BLOCK (forked / sibling innovations absent from canonical)
 | Surface | When |
 | ------- | ---- |
 | `sync-attribution-guard-scripts.sh` | Runs checker `--workspace` before sync (unless `GUARD_SYNC_SKIP_DIVERGENCE_CHECK=1`) |
-| `.githooks/pre-push` | When outgoing commits touch `scripts/git/` manifest paths |
+| `.githooks/pre-push` | Outgoing commits touch manifest paths: orama checks parity only; a mirror repo runs this check on itself |
 | Agent manual | Before any harmonization wave |
 
-## One-PR-per-repo consolidation
+## Order of a guard change
 
-| Repo | Open PR | Role |
-| ---- | ------- | ---- |
-| Perpetua-Tools | #319 | Canonical staging until merged |
-| orama-system | #255 | Absorb + doctrine + checker |
-| AlphaClaw | #26 | Downstream mirror |
-
-Do not open PR #320, #27-sync, etc. Stack commits on these branches until merge.
-
-## Merge order after wave
-
-1. PT #319 → `main`
-2. orama #255 → `main` (checker + promoted guards)
-3. AlphaClaw #26 → `feature/MacOS-post-install`
+Fix in orama-system first, copy byte for byte, compare blob ids. Two draft PRs; the orama one
+merges first; the operator merges.
 
 ## Emergency bypass
 

@@ -21,8 +21,8 @@ memory files were truly unique vs `origin/main`).
 | Integrity check after merges landed while worktree stayed on a feature branch | ✅ |
 | Stale PR / branch with noisy merge history — extract true unique files | ✅ |
 | Normal single-commit PR on fresh branch | Optional — `git diff origin/main...HEAD` from canonical checkout is enough |
-| History rewrite / expunge | ❌ use [`expunge-contaminated-history.md`](expunge-contaminated-history.md) |
-| Mac ↔ Win dirty sync only | ❌ use [`safe-cross-host-sync-reference-card.md`](safe-cross-host-sync-reference-card.md) |
+| History rewrite / expunge | ❌ use [`expunge-contaminated-history.md`](../../git-history-surgery/references/expunge-contaminated-history.md) |
+| Mac ↔ Win dirty sync only | ❌ use [`safe-cross-host-sync-reference-card.md`](../../git-history-surgery/references/safe-cross-host-sync-reference-card.md) |
 
 **Repos:** run per repo (`orama-system`, `Perpetua-Tools`).
 
@@ -134,7 +134,7 @@ python3 scripts/review/repo_hygiene.py .    # both repos as applicable
 Never merge the stale branch wholesale "to catch up."
 
 For integration-base repos (periscope → `merged`, AlphaClaw →
-`feature/MacOS-post-install`), replace `origin/main` with the correct base and see
+`clean/macos-26`), replace `origin/main` with the correct base and see
 [`../../git-history-surgery/references/path-scoped-pr-replay-reference-card.md`](../../git-history-surgery/references/path-scoped-pr-replay-reference-card.md).
 
 ---

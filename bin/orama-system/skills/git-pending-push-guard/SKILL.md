@@ -2,7 +2,7 @@
 name: git-pending-push-guard
 description: >-
   Block git push while MERGE_HEAD, CHERRY_PICK_HEAD, or REVERT_HEAD is set after a
-  --no-commit merge/cherry-pick/revert. KB exit codes 1–4, conflict vs clean merge
+  --no-commit merge/cherry-pick/revert, or during MERGE_MSG, squash, rebase or am. KB exit codes 1–8, conflict vs clean merge
   detection, periscope PR #39 remediation. Triggers on: MERGE_HEAD, pre-push blocked,
   empty PR after merge, no-commit merge, CHERRY_PICK_HEAD, REVERT_HEAD, pending git
   operation before push, GIT_PUSH_E_PENDING.
@@ -37,7 +37,7 @@ allowed-tools: Bash(scripts/git/check_no_pending_merge.sh *), file-operations
 
 ```text
 scripts/git/check_no_pending_merge.sh
-# exit 0 = OK; 1–4 = see reference card KB table
+# exit 0 = OK; 1–8 = see reference card KB table
 ```
 
 Pre-push hook runs this automatically (`.githooks/pre-push`).
@@ -50,7 +50,7 @@ do not rely on pre-push to block or validate. Hooks are preventive for normal
 commits; during surgery they false-block and stall multi-branch publishes.
 
 ```bash
-git -c core.hooksPath=/dev/null push --force-with-lease origin <branch>
+git -c core.hooksPath=/dev/null push --force-with-lease=refs/heads/<branch>:<recorded-sha> origin <branch>
 bash scripts/git/install-local-hooks.sh   # before the next ordinary commit
 ```
 
@@ -69,6 +69,10 @@ every normal push.
 | 2 | `GIT_PUSH_E_PENDING_MERGE_CONFLICT` |
 | 3 | `GIT_PUSH_E_PENDING_CHERRY_PICK` |
 | 4 | `GIT_PUSH_E_PENDING_REVERT` |
+| 5 | `GIT_PUSH_E_PENDING_MERGE_MSG` |
+| 6 | `GIT_PUSH_E_PENDING_SQUASH` |
+| 7 | `GIT_PUSH_E_PENDING_REBASE` |
+| 8 | `GIT_PUSH_E_PENDING_AM` |
 
 ## Boundaries
 

@@ -48,7 +48,7 @@ bash scripts/git/install-local-hooks.sh
 See [`stash-hooks-safeguard-reference-card.md`](../../git-history-surgery/references/stash-hooks-safeguard-reference-card.md) — **always** hooks-off → pop → hooks-on.
 
 When syncing **both** repos, run the overlay stash in PT **inside** the broader
-[safe-cross-host-sync](safe-cross-host-sync-reference-card.md) stash → pull → pop flow
+[safe-cross-host-sync](../../git-history-surgery/references/safe-cross-host-sync-reference-card.md) stash → pull → pop flow
 (stash overlay paths explicitly if the broad stash message is not enough for agents to remember).
 
 ---

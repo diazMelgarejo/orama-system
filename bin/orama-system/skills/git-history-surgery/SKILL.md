@@ -294,7 +294,7 @@ After any history surgery:
 ```bash
 python scripts/review/repo_hygiene.py .
 bash scripts/git/reanchor_scan.sh <repo> origin/main [heads|remotes|all]
-git log --all --format="%B" | grep -i "<token>"   # must print nothing
+git log --all --format=%B | grep -icFf "$LOCAL_PATTERN_FILE"   # count only, must be 0
 git reflog --all | wc -l                          # should be near-zero after scrub
 ```
 
@@ -324,8 +324,8 @@ git merge --abort
 # 2. Present every conflict to human; wait for direction
 # 3. Resolve all in one pass (union/superset/additive/correct strategy)
 # 4. Verify: pytest + hygiene + no remaining conflict markers
-# 5. Push → CI → GitHub API merge
-# 6. Wait 10 minutes; confirm mergeable_state: clean; proceed to next merge
+# 5. Push once to the draft PR → CI; the operator merges
+# 6. After a merge wait 10 minutes; confirm mergeable_state: clean
 ```
 
 **Conflict resolution strategies:** `additive` (empty+content→take content),
@@ -384,7 +384,7 @@ upstream version can win without ever showing a conflict marker.
 Always verify: `git diff origin/main...origin/<branch>` after any merge.
 
 See full decision tree and verification commands:
-[`references/multi-agent-collaboration-protocol.md` § Nested-Branch Merge Protocol](references/multi-agent-collaboration-protocol.md)
+[`references/multi-agent-collaboration-protocol.md` § Nested-Branch Merge Protocol](../../references/multi-agent-collaboration-protocol.md)
 
 When a commit includes a version bump, always use the centralized sync script —
 **never** `sed -i` or manual multi-file edits:
@@ -436,7 +436,7 @@ See: [`docs/wiki/06-multi-agent-collab.md`](../../../../docs/wiki/06-multi-agent
   §9–10 — CIDF good/bad curriculum for path-scoped replay and upstream purification
 - [`../../afrp/failure-modes.md`](../../afrp/failure-modes.md)
   §6–8 — AFRP premature-confidence / handwaving / synthetic SHA replay examples
-- [`references/multi-agent-collaboration-protocol.md`](references/multi-agent-collaboration-protocol.md)
+- [`references/multi-agent-collaboration-protocol.md`](../../references/multi-agent-collaboration-protocol.md)
   — full nested-branch merge protocol (7 steps, 6 strategies, invariants, GitHub API commands)
 - [`skills/using-git-worktrees/SKILL.md`](../using-git-worktrees/SKILL.md)
   — parallel agent worktree lifecycle; Step 3 embeds the merge trigger

@@ -7,7 +7,7 @@
 Documents own content. This file navigates.
 When in doubt: read the doc. Don't restate it here.
 Skills operationalize docs — they don't copy them.
-Full instructions if folder is not inside a repo → [`../../../references/first-run-install.md`](../../../references/first-run-install.md)
+Full instructions if folder is not inside a repo → [`../../../references/first-run-install.md`](../../../../references/first-run-install.md)
 
 ## Profile structure
 

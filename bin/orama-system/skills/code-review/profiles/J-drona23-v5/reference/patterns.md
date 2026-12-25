@@ -23,4 +23,4 @@
 
 - Always check `.gbrain-source` to know which corpus is indexed
 - Cross-repo: use `--source gstack-brain-lawrencecyremelgarejo` for LESSONS/decisions
-- Hard requirements live in [`../../../references/first-run-install.md`](../../../references/first-run-install.md) § 0.3 and orama-system `CLAUDE.md`
+- Hard requirements live in [`../../../references/first-run-install.md`](../../../../../references/first-run-install.md) § 0.3 and orama-system `CLAUDE.md`

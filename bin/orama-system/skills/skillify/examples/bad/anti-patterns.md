@@ -16,7 +16,7 @@ first checking whether that directory already exists, silently overwriting
 someone else's work-in-progress skill.
 
 Fix: always run the clobber guard from
-[`../modular-skill-authoring.md`](../modular-skill-authoring.md) first, and
+[`../modular-skill-authoring.md`](../../references/modular-skill-authoring.md) first, and
 ask before overwriting.
 
 ## Forking Instead of Reusing
@@ -25,7 +25,7 @@ Problem: creating `key-rotation-v2/` next to an existing, slightly-thin
 `key-rotation/` skill instead of upgrading it in place.
 
 Fix: check the reuse-before-create matrix in
-[`../retiring-fellow-skill-library.md`](../retiring-fellow-skill-library.md)
+[`../retiring-fellow-skill-library.md`](../../references/retiring-fellow-skill-library.md)
 first. Upgrade existing skills; only create a sibling when the gap is real.
 
 ## Copying Canonical Bodies Into Wrapper Directories
@@ -35,7 +35,7 @@ skill body instead of a thin pointer, so the two copies drift the next time
 the canonical skill changes.
 
 Fix: follow
-[`../codex-thin-wrapper-installs.md`](../codex-thin-wrapper-installs.md) —
+[`../codex-thin-wrapper-installs.md`](../../references/codex-thin-wrapper-installs.md) —
 wrappers carry only `name`, `description`, and a pointer back to the
 canonical `SKILL.md`, never the body.
 

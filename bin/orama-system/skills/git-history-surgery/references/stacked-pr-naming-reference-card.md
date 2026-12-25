@@ -22,7 +22,7 @@ format**; those docs remain the **priority order** for security work.
 |------|--------------------------------------|----------------------|
 | `orama-system`, `Perpetua-Tools` | `main` | — |
 | `diazMelgarejo/periscope` | `merged` | `main` (upstream mirror), `agentsview` (grandmother lineage) |
-| AlphaClaw fork | `feature/MacOS-post-install` | `main` (upstream mirror), `pr-4-macos` |
+| AlphaClaw fork | `clean/macos-26` | `main` (upstream mirror), `pr-4-macos` |
 
 Periscope lineage (do not invert):
 
@@ -59,7 +59,7 @@ stack/NN-short-topic
 - `NN` is this PR’s index (same as the branch).
 - `TT` is the stack width (total PRs in this stack).
 - `<integration-base>` is the **repo integration branch** (`main` / `merged` /
-  `feature/MacOS-post-install`), even when GitHub `base` for `NN>00` is the
+  `clean/macos-26`), even when GitHub `base` for `NN>00` is the
   previous stack branch.
 
 ### PR body (first lines)

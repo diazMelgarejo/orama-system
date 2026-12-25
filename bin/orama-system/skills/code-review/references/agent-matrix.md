@@ -53,4 +53,4 @@ Full parameter reference: [`mcp-tools-crg.md`](mcp-tools-crg.md).
 ## Open TODOs
 
 - [x] **Naming:** footer mapping added (2026-05-25)
-- [ ] Host surface map: [`docs/reference/agent-first-open-visibility.md`](../../../../docs/reference/agent-first-open-visibility.md)
+- [ ] Host surface map: [`docs/reference/agent-first-open-visibility.md`](../../../../../docs/reference/agent-first-open-visibility.md)

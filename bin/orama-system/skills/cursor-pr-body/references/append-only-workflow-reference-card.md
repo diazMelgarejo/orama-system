@@ -72,7 +72,7 @@ Installed by `bash scripts/cursor/install-user-git-environment.sh` into `~/.curs
 | Event | Script | Blocks |
 | ----- | ------ | ------ |
 | `beforeMCPExecution` | `before-mcp-pr-body-guard.sh` | `ManagePullRequest update_pr` with `body=` |
-| `beforeShellExecution` | `before-shell-pr-body-guard.sh` | `gh pr edit --body` (inline; `--body-file` OK) |
+| `beforeShellExecution` | `before-shell-pr-body-guard.sh` | `gh pr edit --body`, `-b`, `--body-file` |
 
 Both hooks use `pr_body_run_guard()` → verify grant + emit `BACKUP|repo|pr` on valid append segment.
 
@@ -101,13 +101,7 @@ bash scripts/cursor/append-pr-body.sh diazMelgarejo/orama-system 245 \
 
 ## ManagePullRequest update_pr (agent-managed PRs)
 
-Pass the **full merged body** as raw markdown:
-
-- Include original Summary
-- Include all `## Follow-up:` blocks
-- Include CodeRabbit release notes section unchanged
-- **Exclude** `CURSOR_AGENT_PR_BODY_BEGIN/END` — the tool adds agent zone wrappers
-- **Exclude** Open-in-Web / Open-in-Cursor footer HTML — tool rejects managed images
+Agents never call `update_pr` with `body=`; use `post_comment` or the granted append script.
 
 ## Manual merge (when script unavailable)
 

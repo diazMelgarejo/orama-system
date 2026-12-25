@@ -11,6 +11,13 @@ description: >
   forbidden identity/attribution/path fragments", or before writing any
   memory row, doc, skill, test fixture, or guard that touches sensitive
   categories.
+version: 1.0.0
+compatibility: claude-code, cursor, codex, openclaw, hermes-harness, orama-system
+allowed-tools: Bash(python scripts/review/*), file-operations
+triggers:
+  - security review before commit
+  - private literal check
+  - OpSec review
 ---
 
 # Security
@@ -23,6 +30,10 @@ and orama's `git-history-surgery` skill after the 2026-07-18 PT PR
 #256/#258/#260 arc — where the first attempted fix for a leaked private
 identity literal was itself wrong: it kept spelling the literal in the ban
 rule, allowlist, tests, and docs while trying to forbid it.
+
+## When to Use
+
+Before writing anything that could carry a secret, identity or private path, and before claiming a tree or history is clean.
 
 ## Prime invariant
 
@@ -92,6 +103,8 @@ verified, not an inferred "complete":
 | PR-unique blob scan (`origin/main..HEAD`) | This branch's own contribution is clean | Inherited history from `main` |
 | All-ref blob scan (`--all`) | Every reachable blob across every ref is clean | Nothing — this is the only scope that supports a repo-wide "clean" claim |
 
+No registry on this host means private literals were not checked: report "missing", not clean.
+
 If the all-ref scan timed out, was deferred, or wasn't run, say so explicitly
 and keep the gap tracked. Do not round it down to "complete."
 
@@ -117,6 +130,7 @@ and keep the gap tracked. Do not round it down to "complete."
 
 ## Non-Negotiables
 
+- Never split or assemble a literal to get past a gate; change the design or read the value at run time.
 - Never print a matched literal or matched line from any scanner — labels,
   paths, and counts only.
 - Never paste a real forbidden value into a commit message, PR body, board
@@ -157,3 +171,17 @@ clean on every single write — not a one-time cleanup.
 - [`../git-history-surgery/references/expunge-contaminated-history.md`](../git-history-surgery/references/expunge-contaminated-history.md) — remediation once a leak already landed in history, plus the runnable all-ref blob scanner
 - [`references/aguara-scanner-reference-card.md`](references/aguara-scanner-reference-card.md) — reading and fixing an Aguara agent-surface scan failure (TOXIC_002, non-baselineable findings, `--ci` severity gating)
 - PT companion: [`scripts/review/repo_hygiene.py`](https://github.com/diazMelgarejo/Perpetua-Tools/blob/main/scripts/review/repo_hygiene.py) (the reference `private_literal_values()` loader implementation) and [`docs/LESSONS.md`](https://github.com/diazMelgarejo/Perpetua-Tools/blob/main/docs/LESSONS.md) § Cybersecurity / OpSec / SecOps (public; local `$PERPETUA_TOOLS_PATH/.agent/memory/semantic/DOMAIN_KNOWLEDGE.md` is workspace-only)
+
+## Boundaries
+
+### Always Do
+
+- Name the exact gate and scope verified.
+
+### Ask First
+
+- History surgery for something already committed.
+
+### Never Do
+
+- Print a matched literal, or split one to get past a gate.

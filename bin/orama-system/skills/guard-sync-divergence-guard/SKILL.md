@@ -31,7 +31,7 @@ mutations.
 - Before any `sync-attribution-guard-scripts.sh` invocation
 - When `verify-guard-parity.sh` reports DRIFTED but sync "fixes" feel wrong
 - When PT/AlphaClaw improved guards before orama absorbed them
-- Pre-push on orama when manifest paths change (hook runs automatically)
+- Before a push of manifest paths: orama's hook checks parity only; a mirror repo's hook runs this check on itself
 
 ## Quick check
 
@@ -65,7 +65,7 @@ WORKSPACE_ROOT="${WORKSPACE_ROOT:-$REPO_ROOT/..}" \
 
 1. Identify failing `repo/path` from checker output.
 2. Ask: commit sibling work? promote to orama canonical on the **one open PR**?
-3. Merge/push orama canonical, then sync downstream — **never** open parallel guard PRs.
+3. After the operator merges orama canonical, sync downstream — **never** open parallel guard PRs.
 4. Re-run checker until PASS, then sync.
 
 ## Boundaries
