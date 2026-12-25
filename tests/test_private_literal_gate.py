@@ -749,6 +749,26 @@ def test_redactor_labels_are_stable_and_unique(tmp_path: Path, monkeypatch: pyte
     )
 
 
+def test_names_sharing_a_file_are_found_with_one_look_at_each(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Names differing only in case are not compared pair by pair; distinct files stay distinct."""
+    word = "abcdefg"
+    names = ["".join(c.upper() if mask >> i & 1 else c for i, c in enumerate(word)) for mask in range(2 ** len(word))]
+    (tmp_path / word).write_text("x", encoding="utf-8")
+    for name in names:
+        if not (tmp_path / name).exists():
+            os.link(tmp_path / word, tmp_path / name)
+    looks: list[object] = []
+    real_stat = os.stat
+
+    def counted(path: object, *args: object, **kwargs: object) -> os.stat_result:
+        looks.append(path)
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(gate.os, "stat", counted)
+    assert gate._shared_worktree_files(tmp_path, [*names, "missing", "MISSING", "alone"]) == set(names)
+    assert len(looks) <= len(names) + 2
+
+
 def test_diagnostic_scrubbing_respects_full_casefold(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Branch diagnostics stay safe even when matching a token changes its Unicode length."""
     _registry(tmp_path, monkeypatch, "forbidden_attribution=zzStraße\n")
