@@ -294,19 +294,47 @@ def _settle_unknown(spend_guard, reservation, input_chars, outcome, seat, mode) 
 REAP_WAIT_S = 5.0
 
 
+def _win_exec():
+    """Load the repository's Windows process-tree helper (src/utils/win_exec.py) once."""
+    name = "biafra_win_exec"
+    module = sys.modules.get(name)
+    if module is None:
+        path = Path(__file__).resolve().parents[2] / "src" / "utils" / "win_exec.py"
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return module
+
+
+def _start_launcher(argv: list[str], **kwargs: Any):
+    """Start the launcher so that _reap can end everything it starts.
+
+    POSIX: its own session (the caller passes start_new_session). Windows has no process groups, so the
+    launcher starts inside a kill-on-close job object.
+    """
+    if sys.platform == "win32":
+        return _win_exec().launch_tree(argv, **kwargs)
+    return subprocess.Popen(argv, **kwargs)
+
+
 def _reap(proc) -> None:
     """Kill a launcher and everything it started, then wait for it a bounded time.
 
-    The launcher runs in its own session, so the whole process group is killed while the leader is still
-    unreaped (its pid cannot yet be reused). This owner must not reap the leader before calling here;
+    On Windows the job holding the launcher is terminated. On POSIX the launcher runs in its own session, so the
+    whole process group is killed while the leader is still unreaped (its pid cannot yet be reused). This owner
+    must not reap the leader before calling here;
     a known returncode means its identity is no longer reserved, so no group signal is sent. A grandchild
     holding the pipes cannot keep the wait open: the reap is bounded and the pipes are closed regardless.
     Never raises an ordinary error: cleanup must not
     mask the failure that led here or skip the settle.
     """
     try:
+        if isinstance(getattr(proc, "_win_exec_job", None), int):
+            _win_exec().terminate_tree(proc, REAP_WAIT_S)
         pid = getattr(proc, "pid", None)
-        if isinstance(pid, int) and getattr(proc, "returncode", None) is None:
+        if hasattr(os, "killpg") and isinstance(pid, int) and getattr(proc, "returncode", None) is None:
             try:
                 os.killpg(pid, signal.SIGKILL)
             except OSError:
@@ -559,7 +587,7 @@ def live_cycle(
             return refuse("already-ran")
         try:
             # Only a failure of Popen itself means nothing was sent (bad argv, missing or unrunnable file).
-            proc = subprocess.Popen(
+            proc = _start_launcher(
                 argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                 start_new_session=True,
             )

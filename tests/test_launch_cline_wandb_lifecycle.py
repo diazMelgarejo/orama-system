@@ -8,7 +8,6 @@ from __future__ import annotations
 import http.client
 import json
 import os
-import stat
 import subprocess
 import sys
 import textwrap
@@ -20,7 +19,7 @@ from typing import Any, Callable, Iterator
 
 import pytest
 
-from cline_wandb_fixtures import WAIT_S, Upstream, part
+from cline_wandb_fixtures import WAIT_S, Upstream, install_fake_cline, part
 from cline_wandb_fixtures import launcher as L
 
 TOKEN = "session-token-for-tests"
@@ -211,9 +210,7 @@ def test_drain_blocks_on_admitted_work_then_reports_the_unaccounted_response(rig
 
 def _install_fake_cline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     marker = tmp_path / "seen.json"
-    script = tmp_path / "cline"
-    script.write_text(textwrap.dedent(f"""\
-        #!{sys.executable}
+    install_fake_cline(tmp_path, textwrap.dedent(f"""\
         import http.client, json, os, sys, urllib.parse
         argv = sys.argv
         cfg = argv[argv.index("--config") + 1]
@@ -227,7 +224,6 @@ def _install_fake_cline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
                                                       "key_in_env": {L.KEYVAR!r} in os.environ,
                                                       "key_in_env_values": {PROVIDER_KEY!r} in os.environ.values()}}))
         """))
-    script.chmod(script.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv(L.KEYVAR, PROVIDER_KEY)
     return marker
@@ -262,9 +258,7 @@ def test_main_exits_124_when_a_response_has_no_usage(tmp_path: Path, monkeypatch
 
 def _install_early_exit_cline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arrival: Path) -> None:
     """A fake `cline` that sends one request and exits 0 once the upstream reports its arrival."""
-    cline = tmp_path / "cline"
-    cline.write_text(textwrap.dedent(f"""\
-        #!{sys.executable}
+    install_fake_cline(tmp_path, textwrap.dedent(f"""\
         import http.client, json, os, sys, threading, time, urllib.parse
         argv = sys.argv
         cfg = argv[argv.index("--config") + 1]
@@ -284,7 +278,6 @@ def _install_early_exit_cline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, a
             os._exit(3)
         os._exit(0)
         """))
-    cline.chmod(cline.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv(L.KEYVAR, PROVIDER_KEY)
 
@@ -531,9 +524,7 @@ def test_a_reply_labelled_identity_is_accounted_as_usual(rig: RigFactory) -> Non
 
 
 def test_main_returns_cline_own_exit_code_when_nothing_else_decides(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    cline = tmp_path / "cline"
-    cline.write_text(f"#!{sys.executable}\nraise SystemExit(7)\n")
-    cline.chmod(cline.stat().st_mode | stat.S_IEXEC)
+    install_fake_cline(tmp_path, "raise SystemExit(7)\n")
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv(L.KEYVAR, PROVIDER_KEY)
     assert L.main(["--max-requests", "2", "--max-total-output", "50", "--", "task"]) == 7

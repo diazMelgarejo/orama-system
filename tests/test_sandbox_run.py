@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import shutil
 import sys
@@ -38,6 +39,27 @@ needs_sandbox = pytest.mark.skipif(
     sys.platform != "darwin" or shutil.which("sandbox-exec") is None,
     reason="kernel sandbox is macOS sandbox-exec",
 )
+
+
+HAS_PROCESS_GROUPS = hasattr(os, "killpg")
+
+
+def _assert_refused_without_process_groups(sb: ModuleType, cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Where there are no process groups (Windows) the run is refused before any child starts."""
+    started: list[object] = []
+    monkeypatch.setattr(sb, "sandbox_available", lambda: False)
+    monkeypatch.setattr(sb.subprocess, "Popen", lambda *a, **kw: started.append(a))
+    with pytest.raises(sb.SandboxUnavailable, match="POSIX process groups"):
+        sb.run_isolated(_py("print(1)"), cwd=cwd, timeout=5, allow_unsandboxed=True)
+    assert started == []
+
+
+def _symlink_or_skip(link: Path, target: Path) -> None:
+    """Create a symbolic link, or skip where this account cannot."""
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"this account cannot create symbolic links: {exc}")
 
 
 def _py(code: str) -> list[str]:
@@ -150,6 +172,9 @@ def test_it_fails_closed_when_no_sandbox_is_available(sb, tmp_path, monkeypatch)
 
 def test_unsandboxed_runs_need_an_explicit_flag_and_still_scrub_the_env(sb, tmp_path, monkeypatch) -> None:
     """Check that unsandboxed runs need an explicit flag and still scrub the env."""
+    if not HAS_PROCESS_GROUPS:
+        _assert_refused_without_process_groups(sb, tmp_path, monkeypatch)
+        return
     monkeypatch.setattr(sb, "sandbox_available", lambda: False)
     monkeypatch.setenv("DEEPSEEK_V4_FLASH_WANDB", "s3cret")
     r = sb.run_isolated(_py("import os; print(sorted(os.environ))"), cwd=tmp_path, timeout=30, allow_unsandboxed=True)
@@ -172,6 +197,9 @@ GOOD = '''def _owner_errors(owners: Any) -> list[str]:
 
 def test_a_forked_descendant_does_not_outlive_a_successful_run(sb, tmp_path, monkeypatch) -> None:
     """Check that a forked descendant does not outlive a successful run."""
+    if not HAS_PROCESS_GROUPS:
+        _assert_refused_without_process_groups(sb, tmp_path, monkeypatch)
+        return
     import time
 
     monkeypatch.setattr(sb, "sandbox_available", lambda: False)  # the unsandboxed path, where forks are allowed
@@ -359,7 +387,7 @@ def test_secret_locations_are_denied_by_default_even_inside_an_allowed_root(sb, 
     home = Path.home().resolve()
     profile = sb.sandbox_profile(tmp_path, [home / ".local"], [], deny_read=sb.default_deny_read())
     for name in (".ssh", ".aws", ".gnupg", ".config", ".openclaw", ".claude", ".gbrain", ".netrc", ".npmrc"):
-        assert str(home / name) in profile, name
+        assert sb._sbpl_quote(home / name) in profile, name
 
 
 def test_caller_denials_are_merged_with_the_defaults(sb) -> None:
@@ -374,7 +402,8 @@ def test_read_roots_are_exact_directories_not_a_parent_of_the_binary(sb) -> None
     """Check that read roots are exact directories not a parent of the binary."""
     roots, execs = sb._interpreter_paths()
     exe = Path(sys.executable).resolve()
-    assert exe.parent.parent not in roots or exe.parent.parent == Path(sys.base_prefix).resolve()
+    own = {Path(sys.base_prefix).resolve(), Path(sys.prefix).resolve()}  # a Windows venv's python.exe is in its prefix
+    assert exe.parent.parent not in roots or exe.parent.parent in own
 
 
 # --- redesign: the vet tracks lexical scope and refuses dunder names outright ----------------------------
@@ -600,6 +629,9 @@ def test_the_child_is_cleaned_up_when_a_reader_thread_cannot_start(
     sb: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Check that the child is cleaned up when a reader thread cannot start."""
+    if not HAS_PROCESS_GROUPS:
+        _assert_refused_without_process_groups(sb, tmp_path, monkeypatch)
+        return
     import os
     import subprocess
     import threading
@@ -714,6 +746,9 @@ def test_the_kqueue_probe_treats_esrch_as_exited(sb, fake_kqueue) -> None:
 
 def test_a_run_with_the_kqueue_probe_closes_it_and_leaves_no_group(sb, tmp_path, monkeypatch, fake_kqueue) -> None:
     """Check that a run with the kqueue probe closes it and leaves no group."""
+    if not HAS_PROCESS_GROUPS:
+        _assert_refused_without_process_groups(sb, tmp_path, monkeypatch)
+        return
     monkeypatch.setattr(sb, "sandbox_available", lambda: False)
     fake_kqueue.register_error = ProcessLookupError(3, "No such process")  # reported as exited at once
     result = sb.run_isolated(_py("import time; time.sleep(0.2)"), cwd=tmp_path, timeout=20, allow_unsandboxed=True)
@@ -770,19 +805,19 @@ def test_caller_denials_include_symlink_targets_and_missing_descendants(sb, tmp_
     secret = tmp_path / "secret"
     secret.mkdir()
     alias = tmp_path / "alias"
-    alias.symlink_to(secret, target_is_directory=True)
+    _symlink_or_skip(alias, secret)
     missing = alias / "not-created"
     merged = sb.merge_deny_read([alias, missing, alias])
     assert all(path in merged for path in (alias, secret.resolve(), missing, secret.resolve() / missing.name))
     assert merged.count(alias) == 1
     profile = sb.sandbox_profile(tmp_path, deny_read=merged)
     for path in (secret.resolve(), secret.resolve() / missing.name):
-        assert f'(deny file-read* (subpath "{path}"))' in profile
+        assert f"(deny file-read* (subpath {sb._sbpl_quote(path)}))" in profile
 
 
 def test_caller_denial_symlink_loop_does_not_drop_denial(sb, tmp_path: Path) -> None:
     """A symlink resolution failure aborts profile construction instead of weakening it."""
     loop = tmp_path / "loop"
-    loop.symlink_to(loop)
+    _symlink_or_skip(loop, loop)
     with pytest.raises((RuntimeError, OSError)):
         sb.merge_deny_read([loop])

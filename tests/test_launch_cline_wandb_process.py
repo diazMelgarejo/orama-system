@@ -16,7 +16,6 @@ import os
 import shutil
 import signal
 import socket
-import stat
 import subprocess
 import sys
 import textwrap
@@ -26,8 +25,10 @@ from pathlib import Path
 from typing import Any, Iterator, cast
 
 import pytest
+from cline_wandb_fixtures import install_fake_cline
 
-pytestmark = [pytest.mark.unit, pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")]
+pytestmark = pytest.mark.unit
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals and process groups")
 
 SCRIPT = (Path(__file__).resolve().parents[1] / "bin" / "orama-system" / "skills"
           / "cline-wandb" / "scripts" / "launch_cline_wandb.py")
@@ -108,6 +109,21 @@ def upstream() -> Iterator[_FakeUpstream]:
 
 
 def _alive(pid: int) -> bool:
+    if sys.platform == "win32":  # os.kill(pid, 0) would send a console Ctrl-C event, not probe
+        import ctypes
+        from ctypes import wintypes
+
+        k = ctypes.WinDLL("kernel32")
+        k.OpenProcess.restype = wintypes.HANDLE
+        k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = k.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            return False
+        running = k.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT
+        k.CloseHandle(handle)
+        return running
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -122,6 +138,12 @@ def _gone_within(pid: int, seconds: float) -> bool:
             return False
         time.sleep(0.05)
     return True
+
+
+def _kill_leftover(pid: int) -> None:
+    """End a fake process this test started, if the code under test left it running."""
+    if _alive(pid):
+        os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))  # Windows: TerminateProcess
 
 
 def _wait_for(path: Path) -> str:
@@ -139,14 +161,12 @@ def fake_cline(tmp_path: Path) -> Iterator[Path]:
     bindir.mkdir()
     yield bindir
     pidfile = tmp_path / "grandchild.pid"
-    if pidfile.exists() and pidfile.read_text() and _alive(int(pidfile.read_text())):
-        os.kill(int(pidfile.read_text()), signal.SIGKILL)
+    if pidfile.exists() and pidfile.read_text():
+        _kill_leftover(int(pidfile.read_text()))
 
 
 def _install(bindir: Path, body: str) -> None:
-    script = bindir / "cline"
-    script.write_text(f"#!{sys.executable}\n{textwrap.dedent(body)}")
-    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    install_fake_cline(bindir, textwrap.dedent(body))
 
 
 def _wrapper_with_grandchild(tmp_path: Path, grandchild: str) -> str:
@@ -166,6 +186,8 @@ def _launch(tmp_path: Path, bindir: Path, base_url: str, **popen: Any) -> subpro
     home.mkdir(exist_ok=True)
     env = {"HOME": str(home), "TMPDIR": str(tmp_path), "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
            KEYVAR: PROVIDER_KEY}
+    if sys.platform == "win32":
+        env.update(SystemRoot=os.environ["SystemRoot"], TEMP=str(tmp_path), TMP=str(tmp_path))
     argv = [sys.executable, "-c", DRIVER, str(SCRIPT), base_url,
             "--max-requests", "3", "--max-total-output", "100", "--", "task"]
     # Output goes to files: an orphaned grandchild would hold a pipe open and hide that it is still alive.
@@ -178,7 +200,10 @@ def _finish(proc: subprocess.Popen, tmp_path: Path) -> tuple[int, str]:
     try:
         proc.wait(timeout=WAIT_S)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
+        if sys.platform == "win32":
+            proc.kill()  # closes the launcher's job, which ends everything Cline started
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
         proc.wait()
         pytest.fail("the launcher did not exit")
     return proc.returncode, (tmp_path / "launcher.err").read_text()
@@ -227,7 +252,63 @@ def test_fail_closed_stop_ends_the_whole_cline_process_group(
     assert _gone_within(grandchild, 1.0), "the real Cline process outlived the fail-closed launcher"
 
 
-@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP], ids=["int", "term", "hup"])
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Job Object lifetime")
+def test_killing_the_launcher_ends_everything_cline_started(tmp_path: Path, fake_cline: Path, upstream) -> None:
+    _install(fake_cline, _wrapper_with_grandchild(tmp_path, f"""
+    import time
+    open({str(tmp_path / "ready.txt")!r}, "w").write("ready")
+    time.sleep(60)
+    """))
+    proc = _launch(tmp_path, fake_cline, upstream.base_url, stdin=subprocess.DEVNULL)
+    _wait_for(tmp_path / "ready.txt")
+    grandchild = int((tmp_path / "grandchild.pid").read_text())
+    assert _alive(grandchild)
+    proc.kill()
+    proc.wait(timeout=WAIT_S)
+    assert _gone_within(grandchild, 5.0), "Cline's tree outlived the launcher"
+
+
+AWKWARD_TASK = 'line one\nsay "hi" & echo %PATH% > out.txt | more ^ !x!'
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="npm .cmd shims")
+def test_awkward_task_text_reaches_cline_unchanged_past_its_cmd_shim(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The node entry script beside an npm shim is started directly, so cmd.exe never reads the task."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    win_tree = sys.modules["cline_wandb_launcher.win_tree"]
+    entry = tmp_path / "node_modules" / "cline" / "bin" / "cline"
+    entry.parent.mkdir(parents=True)
+    entry.write_text("require('fs').writeFileSync(process.env.SEEN, JSON.stringify(process.argv.slice(2)))\n")
+    (tmp_path / "cline.cmd").write_text("@exit /b 9\r\n")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tmp_path), str(Path(node).parent)]))
+    seen = tmp_path / "seen.json"
+    proc = win_tree.start(["cline", "--", AWKWARD_TASK], {**os.environ, "SEEN": str(seen)})
+    try:
+        assert proc.wait(timeout=WAIT_S) == 0
+    finally:
+        win_tree.stop(proc, 1.0)
+    assert json.loads(seen.read_text(encoding="utf-8")) == ["--", AWKWARD_TASK]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="npm .cmd shims")
+def test_awkward_task_text_is_refused_when_only_a_cmd_shim_exists(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without the node entry script nothing starts: cmd.exe would run part of the task text."""
+    win_tree = sys.modules["cline_wandb_launcher.win_tree"]
+    (tmp_path / "cline.cmd").write_text("@echo ran> ran.txt\r\n")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit, match="cannot start Cline safely"):
+        win_tree.start(["cline", "--", AWKWARD_TASK], dict(os.environ))
+    assert not (tmp_path / "ran.txt").exists()
+
+
+@posix_only
+@pytest.mark.parametrize("signum", [getattr(signal, n, None) for n in ("SIGINT", "SIGTERM", "SIGHUP")],
+                         ids=["int", "term", "hup"])
 def test_a_signal_to_the_launcher_reaches_the_cline_process_group(
     tmp_path: Path, fake_cline: Path, upstream, signum: signal.Signals
 ) -> None:
@@ -256,8 +337,9 @@ def _stubborn_cline_with_a_detached_tool(tmp_path: Path, trigger: str) -> str:
     """A Cline that ignores INT, TERM and HUP and runs its tool in a new session, as the real one does."""
     return _wrapper_with_grandchild(tmp_path, f"""
     import http.client, json, os, signal, subprocess, sys, time, urllib.parse
-    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, signal.SIG_IGN)
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.SIG_IGN)
     tool = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
     open({str(tmp_path / "tool.pid")!r}, "w").write(str(tool.pid))
     cfg = sys.argv[sys.argv.index("--config") + 1]
@@ -282,8 +364,8 @@ def detached_tool(tmp_path: Path) -> Iterator[Path]:
     """Path of the detached tool's pid file; the tool is killed afterwards if a test left it running."""
     pidfile = tmp_path / "tool.pid"
     yield pidfile
-    if pidfile.exists() and pidfile.read_text() and _alive(int(pidfile.read_text())):
-        os.kill(int(pidfile.read_text()), signal.SIGKILL)
+    if pidfile.exists() and pidfile.read_text():
+        _kill_leftover(int(pidfile.read_text()))
 
 
 def test_fail_closed_stop_also_ends_a_tool_that_runs_in_its_own_session(
@@ -296,6 +378,7 @@ def test_fail_closed_stop_also_ends_a_tool_that_runs_in_its_own_session(
     assert _gone_within(int(detached_tool.read_text()), 1.0), "a Cline tool command outlived the stop"
 
 
+@posix_only
 def test_a_second_signal_kills_cline_and_its_detached_tool(
     tmp_path: Path, fake_cline: Path, upstream, detached_tool: Path
 ) -> None:
@@ -326,6 +409,7 @@ def _stop_hub_daemons(port: int) -> None:
             os.kill(int(pid), signal.SIGTERM)
 
 
+@posix_only
 @pytest.mark.skipif(os.environ.get("ORAMA_REAL_CLINE_SMOKE") != "1" or shutil.which("cline") is None,
                     reason="opt-in: set ORAMA_REAL_CLINE_SMOKE=1 with the real cline on PATH")
 def test_real_cline_completes_one_turn_through_the_accounting_proxy(tmp_path: Path, upstream) -> None:
