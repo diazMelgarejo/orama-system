@@ -26,12 +26,14 @@ orama_git_root() {
     printf '%s\n' "$ORAMA_INSTALL_DIR"
     return 0
   fi
-  local d="$PWD"
-  while [ "$d" != "/" ]; do
+  local d="$PWD" child=""
+  # Stop where dirname stops changing: "/" on POSIX, "C:" for a Windows drive path.
+  while [ "$d" != "/" ] && [ "$d" != "$child" ]; do
     if [ -e "$d/.git" ] && [ -d "$d/bin/orama-system" ]; then
       printf '%s\n' "$d"
       return 0
     fi
+    child="$d"
     d="$(dirname "$d")"
   done
   return 1

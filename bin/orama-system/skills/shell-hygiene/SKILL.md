@@ -83,6 +83,8 @@ Bash(command: "cat /tmp/.../task.output")
 
 ### 2. Waiting for a condition on a file (Monitor until-loop)
 
+Every until-loop in sections 2-4 needs a ceiling: run it under the Monitor timeout, or count attempts and `exit 1`.
+
 Use a `Bash` until-loop with short inner sleeps — the block only applies to
 `sleep` as the **first token** of the command string:
 
@@ -158,12 +160,16 @@ while true; do
 done
 ```
 
+This stops only `$PID`. Stop the whole tree (POSIX: start it in its own process group and
+`kill -- -PGID`; Windows: `taskkill /T /F /PID` with the Windows pid), then check that the output
+stopped growing.
+
 Run this as a `Monitor` (not a foreground `Bash`, and never a `sleep N &&`
 chain) so it reports back on its own — see the Monitor tool's `timeout_ms`
 for the same ceiling at the tool level. Applies to every fan-out voice in a
 multi-agent review (`codex exec`, `kimi -p`, an `Agent`/`SendMessage`
 subagent) — see [`../kimi-agent/SKILL.md § Extended use`](../kimi-agent/SKILL.md)
-and [`../../gstack/SKILL.md § Third Review Voice`](../../gstack/SKILL.md) for
+and [`../../gstack-gbrain/SKILL.md § Third Review Voice`](../../gstack-gbrain/SKILL.md) for
 the pattern this ceiling protects. Origin: a `codex exec` Eng-review dispatch
 ran unbounded past 19 minutes with near-zero CPU before this ceiling was
 added retroactively (2026-07-12) — the fix belongs in the pattern, not
@@ -190,7 +196,7 @@ process finishes:
 n=0
 until git commit -m "..."; do
   n=$((n+1))
-  [ "$n" -ge 15 ] && { echo "giving up after 15 attempts"; break; }
+  [ "$n" -ge 15 ] && { echo "giving up after 15 attempts" >&2; exit 1; }
   sleep 2
 done
 ```
@@ -210,7 +216,7 @@ git status --short -- <files>   # inspect before retrying; stop if files are not
 n=0
 until git add <files> && git commit -m "..."; do
   n=$((n+1))
-  [ "$n" -ge 15 ] && { echo "giving up after 15 attempts"; break; }
+  [ "$n" -ge 15 ] && { echo "giving up after 15 attempts" >&2; exit 1; }
   sleep 3
 done
 ```
@@ -244,7 +250,7 @@ Rules:
 - `chmod 700` on the directory before writing downloads.
 - `curl … && bash` — do not run a partial download when `curl` fails.
 - Reject symlinked runtime parents before `mkdir -p` (see `hermes-spawn` PID dir).
-- Cross-ref: [`integrative-editing-examples.md` §3](../cidf/references/integrative-editing-examples.md), [`fresh-main-integrity-diff-claygo.md`](../using-git-worktrees/references/fresh-main-integrity-diff-claygo.md).
+- Cross-ref: [`integrative-editing-examples.md` §3](../../cidf/references/integrative-editing-examples.md), [`fresh-main-integrity-diff-claygo.md`](../using-git-worktrees/references/fresh-main-integrity-diff-claygo.md).
 
 ---
 
@@ -275,6 +281,9 @@ wasted turns, guaranteed delivery, no timeout tuning required.
 | "I'll just use a shorter sleep" | **No. Use one of the above.** |
 
 ## Shell Portability — zsh Word-Splitting (get it right the first time)
+
+Windows: call the `bash.exe` inside the Git installation, not a bare `bash`; accept both `/c/...` and
+`C:/...` paths.
 
 The agent shell here is **zsh**, not bash. zsh does **not** word-split unquoted parameter
 expansions by default (`SH_WORD_SPLIT` is off). Bash habits silently break:
@@ -389,7 +398,7 @@ The traps above, and the other zsh and macOS ones agents keep hitting, are stopp
 command runs by `hooks/shell-gotchas.py`, a table-driven PreToolUse hook for the Bash tool. Each rule
 carries bad and good fixtures that `shell-gotchas.py --self-test` executes, so the rules, this table
 and the tests come from one registry. `hooks/no-workstation-paths.py` does the same for Write and
-Edit (no `/Users/<name>/` paths in tracked files).
+Edit (no home-directory paths in tracked files).
 
 Provision or repair (idempotent; `--check` is read-only and is the default):
 

@@ -187,3 +187,14 @@ def test_a_bad_openclaw_root_never_leaks_a_raw_exception(tmp_path: Path, monkeyp
         engine.private_literal_values(checkout, KEY)
     assert "zzsamplenouser" not in str(info.value)
     assert info.value.__cause__ is None and info.value.__context__ is None
+
+
+@pytest.mark.parametrize("root", ["C:/no/such/checkout", "no/such/checkout"], ids=["windows-drive", "relative"])
+def test_shell_lookup_ends_when_no_ancestor_matches(root: str, tmp_path: Path) -> None:
+    """dirname of a drive or relative path never reaches "/", so the walk must also stop when it stalls."""
+    script = 'source "$1"; unset OPENCLAW_ROOT; cd "$3" && openclaw_workspace_root "$2"'
+    result = subprocess.run(
+        ["bash", "-c", script, "_", LIB.as_posix(), root, tmp_path.as_posix()],
+        capture_output=True, text=True, timeout=20, check=False,
+    )
+    assert (result.returncode, result.stdout) == (0, root), result.stderr

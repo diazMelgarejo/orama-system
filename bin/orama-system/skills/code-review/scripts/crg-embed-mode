@@ -31,7 +31,7 @@ _require_jq() {
 _check_embed_backend_bge_m3() {
   local health_url
   health_url="$(_crg_embed_health_url)"
-  if ! curl -s "$health_url" 2>/dev/null | grep -q "bge-m3"; then
+  if ! curl -s --max-time 5 "$health_url" 2>/dev/null | grep -q "bge-m3"; then
     if _crg_is_windows; then
       echo "Warning: bge-m3 not found via LM Studio @ localhost:1234. Load bge-m3 in LM Studio." >&2
     else
@@ -42,7 +42,12 @@ _check_embed_backend_bge_m3() {
 }
 
 _apply_crg_jq() {
-  jq "$@" "$MCP_JSON" > "$MCP_JSON.crg-embed.tmp" && mv "$MCP_JSON.crg-embed.tmp" "$MCP_JSON"
+  local tmp="$MCP_JSON.crg-embed.tmp"
+  if ! { jq "$@" "$MCP_JSON" > "$tmp" && mv "$tmp" "$MCP_JSON"; }; then
+    rm -f "$tmp"
+    echo "Error: could not update $MCP_JSON" >&2
+    exit 1
+  fi
   sync_orama_cursor_crg_from "$MCP_JSON" || true
 }
 
