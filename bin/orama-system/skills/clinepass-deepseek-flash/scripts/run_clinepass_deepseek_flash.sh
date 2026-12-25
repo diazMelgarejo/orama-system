@@ -31,6 +31,8 @@ USAGE
 }
 
 cwd="/private/tmp"
+# /private/tmp is macOS only; elsewhere the CLI would be sent a missing directory.
+[[ -d "$cwd" ]] || cwd="${TMPDIR:-/tmp}"
 timeout="300"
 mode=""
 

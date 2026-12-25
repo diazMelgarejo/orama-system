@@ -25,8 +25,17 @@ _WANDB_ORDER = [
 ]
 
 
+def _content(path: Path) -> Path:
+    """Return the file that holds a template's content.
+
+    Without symlink support (Windows), Git checks a link out as a file that holds the target's name.
+    """
+    target = path.read_text(encoding="utf-8")
+    return _DIR / target if target in {template.name for template in _TEMPLATES} else path
+
+
 def _load(name: str) -> dict:
-    return json.loads((_DIR / name).read_text())
+    return json.loads(_content(_DIR / name).read_text())
 
 
 def test_templates_exist() -> None:
@@ -35,7 +44,7 @@ def test_templates_exist() -> None:
 
 @pytest.mark.parametrize("path", _TEMPLATES, ids=lambda p: p.name)
 def test_template_has_an_explicit_allowed_effort(path: Path) -> None:
-    data = json.loads(path.read_text())
+    data = json.loads(_content(path).read_text())
     if data.get("financial_mode") == "free_only":
         assert "effort" not in data["settings"]["reasoning"]
         return
@@ -45,7 +54,7 @@ def test_template_has_an_explicit_allowed_effort(path: Path) -> None:
 
 @pytest.mark.parametrize("path", _TEMPLATES, ids=lambda p: p.name)
 def test_template_resolution_efforts_follow_the_rule(path: Path) -> None:
-    data = json.loads(path.read_text())
+    data = json.loads(_content(path).read_text())
     resolution = data.get("resolution", {})
     if data.get("financial_mode") == "free_only":
         assert resolution["models"][0] == data["settings"]["model"]
@@ -58,7 +67,7 @@ def test_template_resolution_efforts_follow_the_rule(path: Path) -> None:
 
 @pytest.mark.parametrize("path", _TEMPLATES, ids=lambda p: p.name)
 def test_template_never_mentions_forbidden_efforts_or_dead_ids(path: Path) -> None:
-    text = path.read_text()
+    text = _content(path).read_text()
     assert not re.search(r'"(xhigh|max)"', text)
     for dead in _DEAD_IDS:
         assert dead not in text
@@ -66,7 +75,7 @@ def test_template_never_mentions_forbidden_efforts_or_dead_ids(path: Path) -> No
 
 @pytest.mark.parametrize("path", _TEMPLATES, ids=lambda p: p.name)
 def test_template_holds_no_literal_secret(path: Path) -> None:
-    key = json.loads(path.read_text())["settings"]["apiKey"]
+    key = json.loads(_content(path).read_text())["settings"]["apiKey"]
     assert re.fullmatch(r"\$\{[A-Z0-9_]+\}", key)
 
 
@@ -91,7 +100,7 @@ def test_bigmodel_template_uses_the_correct_name_and_explicit_high() -> None:
 def test_old_bigmodel_name_is_a_compatibility_alias() -> None:
     alias = _DIR / "bigmodel-glm52.json.tmpl"
     assert alias.exists()
-    assert alias.resolve() == (_DIR / "bigmodel-glm53-flash.json.tmpl").resolve()
+    assert _content(alias).resolve() == (_DIR / "bigmodel-glm53-flash.json.tmpl").resolve()
     assert _load("bigmodel-glm52.json.tmpl")["settings"]["model"] == "glm-5.3-flash"
 
 

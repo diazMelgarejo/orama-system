@@ -93,7 +93,8 @@ operator identity.
 - Privacy: do not pass secrets, private identity literals, LAN topology, device
   names, or workstation-specific paths into prompts or outputs.
 - Workspace: default to `/private/tmp` for read-only or sensitive fan-out. Add
-  repository access only when the task needs file reads or edits.
+  repository access only when the task needs file reads or edits. Where that
+  directory does not exist (Linux, Windows), the wrapper uses `$TMPDIR` or `/tmp`.
 
 ## Binary Location
 

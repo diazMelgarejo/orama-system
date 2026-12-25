@@ -5,14 +5,41 @@
  * Transport: stdio (JSON-RPC 2.0 over MCP protocol)
  */
 import { execFile, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { delimiter, dirname, extname, join } from "node:path";
 
 const CLINE_BIN = process.env.CLINE_BIN || "cline";
 const DEFAULT_TIMEOUT_S = "600";
 
+// The argv prefix that starts Cline, or null when it cannot be started safely.
+// npm installs Cline on Windows as a .cmd/.ps1 shim. Running one needs a shell that would
+// re-parse the prompt, so start the node entry script beside it instead
+// (the same rule as _cline_launcher in scripts/cline_autoresearcher.py).
+function clineCommand() {
+  if (process.platform !== "win32") return [CLINE_BIN];
+  const suffixes = extname(CLINE_BIN) ? [""] : [".exe", ".cmd", ".bat", ".ps1"];
+  const dirs = /[\\/]/.test(CLINE_BIN) ? [""] : (process.env.PATH || "").split(delimiter).filter(Boolean);
+  const found = dirs
+    .flatMap((dir) => suffixes.map((suffix) => join(dir, CLINE_BIN + suffix)))
+    .find((candidate) => existsSync(candidate));
+  if (!found || ![".cmd", ".bat", ".ps1"].includes(extname(found).toLowerCase())) return [found || CLINE_BIN];
+  const entry = join(dirname(found), "node_modules", "cline", "bin", "cline");
+  if (!existsSync(entry)) return null;
+  const node = join(dirname(found), "node.exe");
+  return [existsSync(node) ? node : process.execPath, entry];
+}
+
 function runCline(args, timeoutS) {
   return new Promise((resolve) => {
+    const command = clineCommand();
+    if (!command) {
+      const error = "cline is a cmd/ps1 shim whose node entry script was not found";
+      resolve({ ok: false, exitCode: "ENOENT", stdout: "", stderr: "", error });
+      return;
+    }
+    const [file, ...prefix] = command;
     const timeout = parseInt(timeoutS || DEFAULT_TIMEOUT_S, 10) * 1000;
-    execFile("cline", args, {
+    execFile(file, [...prefix, ...args], {
       encoding: "utf8", timeout, maxBuffer: 10 * 1024 * 1024,
       env: { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1" },
     }, (err, stdout, stderr) => {
@@ -99,7 +126,7 @@ async function handleToolCall(name, args) {
     case "cline_version": {
       const r = await runCline(["version"], "10");
       const p = spawnSync("command", ["-v", "cline"], { shell: true, encoding: "utf8" });
-      return { content: [{ type: "text", text: JSON.stringify({ version: r.stdout.trim(), bin: p.stdout.trim() || CLINE_BIN }, null, 2) }], isError: false };
+      return { content: [{ type: "text", text: JSON.stringify({ version: r.stdout.trim(), bin: process.env.CLINE_BIN || p.stdout.trim() || CLINE_BIN }, null, 2) }], isError: false };
     }
     default:
       return { content: [{ type: "text", text: `Unknown tool: ${name}` }], isError: true };
