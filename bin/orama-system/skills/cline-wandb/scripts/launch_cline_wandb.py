@@ -39,12 +39,13 @@ key stays in launcher memory and is never written to disk. Contract, one rule pe
     transport or read failure. It is debited in full against the output budget.
   - Cline's process group is terminated and the launcher exits 124 when `request_count` exceeds
     `max_requests`, when the next chat request finds no output budget left, when cumulative output exceeds
-    `max_total_output`, when a dispatch is UNACCOUNTED, or when admitted handlers do not drain in time.
+    `max_total_output`, when a dispatch is UNACCOUNTED, or when one is unsettled at the drain deadline.
   - Exit 124 means spend is breached or not fully accounted: callers settle it as unknown spend.
   - Transport errors on non-chat routes return HTTP 502/504 and do not change the exit code.
   - Every upstream dispatch, chat or not, first claims a dispatch slot under the server lock. Once
     the drain deadline sets CLOSED, no claim succeeds. A request claimed before that may still be
-    sent after it; its handler had not drained, so the launcher exits 124.
+    sent after it; it is unsettled, so the launcher exits 124. A connection that claimed nothing by
+    then, for example a refused one, has spent nothing and does not change the exit code.
 
 Child process (POSIX): Cline starts with stdin closed, in its own session and process group. The
 bounds are not passed to it. A fail-closed stop ends the group and the processes below it, including

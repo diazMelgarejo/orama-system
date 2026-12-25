@@ -16,7 +16,7 @@ from .proxy_server import PHASE_CLOSED, AccountingProxyServer
 from .upstream import fetch, hop_by_hop_names, is_identity_encoded, resolve_upstream_url
 
 MAX_DISCARDED_BODY = 1024 * 1024  # bytes of a refused request that are read and thrown away
-DISCARD_SECONDS = 2.0  # for all of them; below the accounting drain, so a refused client cannot fail a run
+DISCARD_SECONDS = 2.0  # for all of them, so a refused client cannot hold its worker for long
 
 
 class AccountingProxyHandler(http.server.BaseHTTPRequestHandler):
@@ -221,6 +221,17 @@ class AccountingProxyHandler(http.server.BaseHTTPRequestHandler):
             self._reject(503, b'{"error": {"message": "proxy closed; dispatch refused"}}')
             return
         try:
+            reply = self._dispatch(body_bytes, chat_budget, is_streaming)
+        finally:
+            self.server.settle_dispatch()
+        if reply is not None:
+            self._relay(*reply)
+
+    def _dispatch(
+        self, body_bytes: bytes, chat_budget: int | None, is_streaming: bool
+    ) -> tuple[int, Any, bytes] | None:
+        """Send one claimed request and record its spend. None when the client was already answered."""
+        try:
             status, headers, body = fetch(self._build_upstream_request(body_bytes), self.server.timeout_ms)
         except Exception as exc:
             status = 504 if isinstance(exc, (TimeoutError, socket.timeout)) else 502
@@ -228,10 +239,10 @@ class AccountingProxyHandler(http.server.BaseHTTPRequestHandler):
                 self._reject_unaccounted(status, chat_budget)
             else:
                 self._reject(status, b'{"error": {"message": "upstream communication error"}}')
-            return
+            return None
         if chat_budget is None and 300 <= status < 400:
             self._reject(502, b'{"error": {"message": "upstream redirect refused"}}')
-            return
+            return None
         if chat_budget is not None and not self._settle_chat(status, headers, body, is_streaming, chat_budget):
-            return
-        self._relay(status, headers, body)
+            return None
+        return status, headers, body

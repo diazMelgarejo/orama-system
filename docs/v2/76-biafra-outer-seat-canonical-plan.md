@@ -431,17 +431,19 @@ loopback HTTP accounting proxy:
   `_settle_unknown`) whenever `request_count > max_requests`, `remaining_tokens <= 0` when the
   next chat completion arrives, cumulative `usage.completion_tokens > max_total_output`, a chat request
   results in `UNACCOUNTED` spend (missing or malformed usage, any non-2xx status, or an upstream
-  transport/read error on a `/chat/completions` request only), or admitted in-flight handlers fail
-  to drain within the bounded shutdown window (transport/read errors on non-chat routes return
+  transport/read error on a `/chat/completions` request only), or a claimed dispatch is
+  still unsettled when the bounded shutdown window ends (transport/read errors on non-chat routes return
   HTTP 502/504 without recording a boundary error or triggering exit 124).
 - On shutdown, `stop_and_drain()` moves the proxy lifecycle `RUNNING -> DRAINING` and waits for admitted
   handlers. It has two distinct outcomes: if every admitted handler finishes before the deadline it
   returns `True` and the phase stays `DRAINING` (the normal completion state); only if the deadline
-  passes does the phase become `CLOSED` under lock (timeout-only) and the launcher exits `124`. `CLOSED`
+  passes does the phase become `CLOSED` under lock (timeout-only). It then returns `False`, and the launcher
+  exits `124`, only if a claimed dispatch is unsettled; a connection that claimed none, such as a refused
+  one still being closed, has spent nothing and does not change the exit code. `CLOSED`
   fences every upstream dispatch, chat and non-chat: each dispatch first claims a slot under the same
   lock (`claim_dispatch()`), so it is ordered strictly before or after the close and no claim succeeds
   after it, without the drain deadline waiting on upstream I/O. A request claimed before the close may
-  still be sent after it; its handler had not drained, so the run already exits `124`.
+  still be sent after it; it is unsettled, so the run already exits `124`.
 - Offline harness tests in `tests/test_launch_cline_wandb_bounds.py` and
   `tests/test_launch_cline_wandb_lifecycle.py` verify that exceeding bounds triggers fail-closed
   termination.

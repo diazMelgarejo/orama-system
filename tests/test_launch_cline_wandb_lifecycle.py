@@ -160,6 +160,40 @@ def test_a_refused_client_cannot_hold_the_proxy(
                 sender.join(WAIT_S)
 
 
+@pytest.mark.parametrize("finishes_late", [True, False], ids=["refused-late", "headers-never-end"])
+def test_a_connection_that_sent_nothing_upstream_does_not_fail_the_drain(
+    rig: RigFactory, monkeypatch: pytest.MonkeyPatch, finishes_late: bool
+) -> None:
+    """At the deadline only a dispatch with unsettled spend counts, not every open connection."""
+    monkeypatch.setattr(part("proxy_handler"), "DISCARD_SECONDS", 60.0)  # still discarding at the deadline
+    r = rig(child=False)
+    with socket.create_connection(r.proxy.server_address[:2], timeout=WAIT_S) as client:
+        client.sendall(b"POST /v1/chat/completions HTTP/1.0\r\n")
+        deadline = time.monotonic() + WAIT_S
+        while r.proxy._inflight_requests < 1 and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert r.proxy._inflight_requests == 1
+        if finishes_late:
+            client.sendall(b"Content-Length: 200000\r\n\r\n")
+            assert client.recv(65536).startswith(b"HTTP/1.0 401")
+        assert r.proxy.stop_and_drain(timeout_s=0.3) is True
+        assert r.proxy.phase == L.PHASE_CLOSED and r.proxy.claim_dispatch() is False
+    assert r.proxy.dispatches_claimed == 0 and not r.up.hits
+
+
+def test_a_dispatch_in_flight_beside_an_idle_connection_still_fails_the_drain(rig: RigFactory) -> None:
+    """The idle connection is ignored; the request whose cost is unknown is not."""
+    r = rig(child=False)
+    r.up.release.clear()
+    worker = threading.Thread(target=r.post)
+    worker.start()
+    assert r.up.arrived.wait(WAIT_S)
+    with socket.create_connection(r.proxy.server_address[:2], timeout=WAIT_S):
+        assert r.proxy.stop_and_drain(timeout_s=0.3) is False
+    r.up.release.set()
+    worker.join(WAIT_S)
+
+
 def test_chat_is_clamped_counted_and_uses_the_provider_key_upstream(rig: RigFactory) -> None:
     r = rig(max_out=50)
     status, _ = r.post(path="/v1/chat/completions?api-version=1", body={"model": "m", "messages": [], "max_tokens": 999})
