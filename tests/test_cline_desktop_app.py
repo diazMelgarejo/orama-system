@@ -170,11 +170,46 @@ def test_clinepass_wrapper_runs_the_desktop_app(desktop: Path, monkeypatch: pyte
 
 
 def test_probe_reports_the_desktop_app(desktop: Path) -> None:
-    """The probe prints valid JSON that names the desktop CLI and its version."""
+    """The probe prints valid JSON that names the desktop CLI, spelled as resolved, and its version."""
     result = _bash(OPENCLAW / "lib" / "cline_probe.sh")
     record = json.loads(result.stdout)
     assert record["present"] is True and record["version"] == "9.9.9"
-    assert Path(record["bin"]) == desktop
+    assert record["bin"] == f"{desktop.parents[1]}/Cline/cline-cli.exe"
+
+
+def _probe_configured(cli: Path, monkeypatch: pytest.MonkeyPatch, stub: str) -> dict[str, object]:
+    """Probe with CLINE_BIN set to a new stub at *cli* and return the parsed record."""
+    cli.write_text(stub, encoding="utf-8", newline="\n")
+    cli.chmod(0o755)
+    monkeypatch.setenv("CLINE_BIN", str(cli))
+    result = _bash(OPENCLAW / "lib" / "cline_probe.sh")
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.parametrize("name", [
+    "plain cline",
+    pytest.param("back\\slash cline", marks=pytest.mark.skipif(os.name == "nt", reason="not a Windows file name")),
+    pytest.param('quote " cline', marks=pytest.mark.skipif(os.name == "nt", reason="not a Windows file name")),
+])
+def test_probe_reports_the_configured_path_it_ran(
+    desktop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """The reported bin is the exact configured path, and the version proves that file was run."""
+    record = _probe_configured(tmp_path / name, monkeypatch, STUB.replace("9.9.9", "1.2.3"))
+    assert record == {"present": True, "bin": str(tmp_path / name), "version": "1.2.3",
+                      "lastUsedProvider": record["lastUsedProvider"]}
+
+
+def test_probe_escapes_every_special_character(
+    desktop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Quotes, backslashes and each control character U+0001-U+001F survive the JSON round trip."""
+    version = 'v "q" C:\\new\\ ' + "".join(map(chr, range(1, 32))) + " \u00e9 end"
+    cli = tmp_path / "odd cline"
+    cli.with_name("odd cline.version").write_bytes(version.encode("utf-8"))
+    record = _probe_configured(cli, monkeypatch, '#!/bin/sh\ncat "$0.version"\n')
+    assert record["version"] == version
 
 
 def test_shell_scripts_still_report_a_missing_cline(desktop: Path) -> None:
