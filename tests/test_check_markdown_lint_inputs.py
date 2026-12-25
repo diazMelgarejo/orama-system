@@ -20,10 +20,18 @@ RULES = '{"default":true}\n'
 
 
 def materialize(repo: Path, staged: list[str], tmp_path: Path) -> subprocess.CompletedProcess[str]:
-    """Run ``materialize`` (no linter) in ``repo`` for the given staged Markdown paths."""
+    """Run ``materialize`` (no linter) in ``repo`` for the given staged Markdown paths.
+
+    Like the wrapper, this writes the staged documents into the snapshot first.
+    """
     snap, work = tmp_path / "snap", tmp_path / "work"
     snap.mkdir()
     work.mkdir()
+    for name in staged:
+        blob = subprocess.run(["git", "cat-file", "blob", ":" + name], cwd=repo, env=clean_git_env(),
+                              capture_output=True, timeout=120, check=True).stdout
+        (snap / name).parent.mkdir(parents=True, exist_ok=True)
+        (snap / name).write_bytes(blob)
     (work / "staged.z").write_bytes(b"".join(name.encode() + b"\0" for name in staged))
     return subprocess.run(
         [sys.executable, "-I", str(SNAPSHOT), "materialize", str(snap), str(work)],
@@ -99,7 +107,7 @@ def verify_without_marker(tmp_path: Path, lint_out: str) -> subprocess.Completed
     work.mkdir()
     (work / "staged.z").write_bytes(b"a.md\0")
     (work / "linted.z").write_bytes(f"{snap.resolve()}/a.md".encode() + b"\0")
-    (work / "lint.out").write_text(lint_out, encoding="utf-8")
+    (work / "lint.out").write_bytes(lint_out.encode())  # the linter ends lines with "\n" everywhere
     return subprocess.run(
         [sys.executable, "-I", str(SNAPSHOT), "verify", str(snap), str(work)],
         capture_output=True, text=True, timeout=120, check=False,
@@ -119,7 +127,7 @@ def test_verifier_accepts_a_loaded_recorder_with_zero_entries(tmp_path: Path) ->
     work.mkdir()
     (work / "staged.z").write_bytes(b"a.md\0")
     (work / "linted.z").write_bytes(b"")
-    (work / "lint.out").write_text("Linting: 0 file(s)\n", encoding="utf-8")
+    (work / "lint.out").write_bytes(b"Linting: 0 file(s)\n")
     (work / "recorder.loaded").write_text("1", encoding="utf-8")
     result = subprocess.run(
         [sys.executable, "-I", str(SNAPSHOT), "verify", str(snap), str(work)],
