@@ -20,6 +20,12 @@ for _name in (
     "PT_BIND_LAN",
     "ORAMA_BIND_LAN",
     "PORTAL_BIND_LAN",
+    # A workstation's real peer trust would replace the test certificates.
+    "PEER_CA_FILE",
+    "PEER_CA_SHA256",
+    "PEER_PINNED_FINGERPRINTS",
+    "PEER_PORTAL_TLS_ENABLED",
+    "PEER_PORTAL_TLS_PORT",
 ):
     os.environ.pop(_name, None)
 os.environ["ORAMA_SWARM_APPROVAL_SECRET"] = "pytest-swarm-approval-secret"

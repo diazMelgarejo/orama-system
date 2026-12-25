@@ -733,7 +733,7 @@ SELF_DISC_VERSION = "0.9.9.7"
 def _skill_version(path: Path) -> tuple:
     """Parse `version: X.Y.Z` from SKILL.md frontmatter. Returns (0,0,0) if absent."""
     try:
-        for line in path.read_text().splitlines():
+        for line in path.read_text(encoding="utf-8").splitlines():
             s = line.strip()
             if s.startswith("version:"):
                 v = s.split(":", 1)[1].strip().strip('"\' ')

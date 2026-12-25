@@ -79,6 +79,21 @@ def test_already_patched_alphaclaw_files_stay_byte_identical(tmp_path: Path, mon
     assert module._fixes == []
 
 
+def test_the_skill_version_is_read_as_utf8_whatever_the_locale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _load([], tmp_path, monkeypatch)
+    skill = tmp_path / "SKILL.md"
+    skill.write_text("# self \u2192 discovery\nversion: 1.2.3\n", encoding="utf-8")
+    read_text = Path.read_text
+
+    def with_a_narrow_locale(path: Path, encoding: str | None = None, *args, **kwargs) -> str:
+        return read_text(path, encoding or "ascii", *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", with_a_narrow_locale)
+    assert module._skill_version(skill) == (1, 2, 3)
+
+
 def test_the_bundled_sources_are_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     module = _load([], tmp_path, monkeypatch)
     assert module.DISCOVER_HUB_SRC.is_file()

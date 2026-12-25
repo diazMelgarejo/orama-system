@@ -3,7 +3,9 @@
 Keys typed into the portal never go back to the page, the logs or a repository:
 
 * the session file is AES-256-GCM sealed under a key that identifies ONE user (1 key = 1 user), inside a mode-700
-  folder that is named by a hash of the user id, and the file itself is mode 600;
+  folder that is named by a hash of the user id, and the file itself is mode 600. Windows ignores those mode bits,
+  so there the folder and every file this module writes get an access list of the current user and Administrators,
+  nothing inherited, and a filesystem that cannot hold one is refused;
 * the user id and the session id are bound into the seal, so a file copied to another user or another session name
   does not open, and a changed byte is refused;
 * the page can learn only which names are set (``status``), never a value;
@@ -137,22 +139,102 @@ def _quote(name: str, value: str) -> str:
     return quote + value + quote
 
 
+def _current_user_dacl(path: Path, *, directory: bool) -> None:
+    """Windows: replace the access list of ``path`` with full control for the current user and Administrators.
+
+    Inheritance from the parent is cut. A folder's entries are object and container inheritable: without that the
+    files inside it are left with an empty access list, which locks out their own owner.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi32.GetTokenInformation.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    advapi32.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    advapi32.GetSecurityDescriptorDacl.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL), ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.BOOL)]
+    advapi32.SetNamedSecurityInfoW.argtypes = [
+        wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    advapi32.SetNamedSecurityInfoW.restype = wintypes.DWORD
+
+    def check(ok: int) -> None:
+        if not ok:
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    token = wintypes.HANDLE()
+    check(advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)))  # TOKEN_QUERY
+    try:
+        size = wintypes.DWORD()
+        advapi32.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))  # 1 = TokenUser; asks for the size
+        user = ctypes.create_string_buffer(size.value)
+        check(advapi32.GetTokenInformation(token, 1, user, size, ctypes.byref(size)))
+    finally:
+        kernel32.CloseHandle(token)
+    text = ctypes.c_void_p()
+    check(advapi32.ConvertSidToStringSidW(ctypes.c_void_p.from_buffer(user), ctypes.byref(text)))
+    try:
+        sid = ctypes.wstring_at(text)
+    finally:
+        kernel32.LocalFree(text)
+    inherit = "OICI" if directory else ""
+    sddl = f"D:P(A;{inherit};FA;;;{sid})(A;{inherit};FA;;;BA)"
+    descriptor = ctypes.c_void_p()
+    check(advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(descriptor), None))
+    try:
+        present, defaulted, dacl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
+        check(advapi32.GetSecurityDescriptorDacl(
+            descriptor, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)))
+        # SE_FILE_OBJECT; DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION
+        error = advapi32.SetNamedSecurityInfoW(str(path), 1, 0x00000004 | 0x80000000, None, None, dacl, None)
+        if error:
+            raise ctypes.WinError(error)
+    finally:
+        kernel32.LocalFree(descriptor)
+
+
+def _restrict(path: Path, *, directory: bool = False) -> None:
+    """Make ``path`` private to its owner, or refuse: a secret is never left readable by others."""
+    try:
+        os.chmod(path, 0o700 if directory else 0o600)
+        if os.name == "nt":
+            _current_user_dacl(path, directory=directory)
+    except OSError as exc:
+        raise SessionSecretsError(f"cannot restrict access to {path.name}") from exc
+
+
+def _fill_private(fd: int, path: Path, data: bytes) -> None:
+    """Restrict the just-opened file, then write it; on a refusal nothing is left behind."""
+    with os.fdopen(fd, "wb") as handle:
+        try:
+            _restrict(path)
+        except SessionSecretsError:
+            handle.close()
+            path.unlink(missing_ok=True)
+            raise
+        handle.write(data)
+
+
 def _write_private(path: Path, data: bytes, *, exclusive: bool) -> None:
-    """Write ``data`` with mode 600. ``exclusive`` refuses to replace an existing file; otherwise replace atomically."""
+    """Write ``data`` readable by the owner only. ``exclusive`` refuses to replace an existing file; otherwise replace atomically."""
     if exclusive:
         try:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError as exc:
             raise SessionSecretsError("refusing to overwrite an existing file: %s" % path.name) from exc
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-        os.chmod(path, 0o600)
+        _fill_private(fd, path, data)
         return
     tmp = path.with_name(path.name + ".tmp-%d" % os.getpid())
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as handle:
-        handle.write(data)
-    os.chmod(tmp, 0o600)
+    _fill_private(fd, tmp, data)
     os.replace(tmp, path)
 
 
@@ -283,7 +365,7 @@ class SessionSecrets:
         current = self.environment()
         current[name] = value
         self._dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(self._dir, 0o700)
+        _restrict(self._dir, directory=True)
         _write_private(self.path, self._seal(current), exclusive=False)
 
     def purge(self) -> None:

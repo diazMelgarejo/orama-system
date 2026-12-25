@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from repo_hygiene_testlib import find_bash
 
 ROOT = Path(__file__).resolve().parents[1]
 RESOLVER = ROOT / "scripts/lib/openclaw_defaults_resolver.py"
@@ -165,7 +166,7 @@ def test_start_sh_reports_the_copy_status_but_never_runs_the_sync() -> None:
     start = (ROOT / "start.sh").read_text(encoding="utf-8")
     assert "openclaw_defaults_resolver.py" in start and "--status" in start
     assert "sync-openclaw-defaults" not in start, "the sync needs a human; start-up may only report"
-    assert subprocess.run(["/bin/bash", "-n", str(ROOT / "start.sh")], capture_output=True).returncode == 0
+    assert subprocess.run([find_bash(), "-n", str(ROOT / "start.sh")], capture_output=True).returncode == 0
 
 
 def _break_stamp(folder: Path, stamp) -> Path:

@@ -125,6 +125,7 @@ def test_failed_probe_returns_false_and_ok_probe_returns_true(tmp_path: Path) ->
                 "function Sync-ControlPlaneToken {}",
                 "function _Info { }",
                 "function _Warn { }",
+                "function Get-PeerTlsPortArgs {}",
                 funcs,
                 f"$UsPython = '{fake_fail}'",
                 "$r1 = Invoke-LanPeerProbe",

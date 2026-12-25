@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -32,8 +33,37 @@ def _store(tmp_path, sid="abc123def456", user="user-a", key=KEY_A):
     return SessionSecrets(tmp_path / "state", StaticKeyProvider(user, key), session_id=sid)
 
 
-def _mode(path):
-    return stat.S_IMODE(os.stat(path).st_mode)
+def _system_tool(name):
+    return str(Path(os.environ["SystemRoot"]) / "System32" / name)
+
+
+def _acl(path, scratch):
+    """The real access list in SDDL form, as Windows' own icacls saves it (not through the code under test)."""
+    saved = scratch / "acl.txt"
+    subprocess.run([_system_tool("icacls.exe"), str(path), "/save", str(saved)], check=True, capture_output=True, timeout=30)
+    sddl = saved.read_text(encoding="utf-16-le").splitlines()[1]
+    saved.unlink()
+    return sddl
+
+
+def _current_sid():
+    out = subprocess.run(
+        [_system_tool("whoami.exe"), "/user", "/fo", "csv", "/nh"], check=True, capture_output=True, text=True, timeout=30
+    ).stdout
+    return re.search(r"S-1-[0-9-]+", out).group(0)
+
+
+def _assert_private(path, scratch):
+    """Owner only: the mode bits on POSIX; on Windows, which ignores them, the access list."""
+    directory = path.is_dir()
+    if os.name != "nt":
+        assert stat.S_IMODE(os.stat(path).st_mode) == (0o700 if directory else 0o600)
+        return
+    sddl = _acl(path, scratch)
+    assert sddl.startswith("D:P"), "entries are still inherited from the parent: " + sddl
+    entries = [entry.split(";") for entry in re.findall(r"\(([^)]*)\)", sddl)]
+    assert sorted(entry[5] for entry in entries) == sorted(["BA", _current_sid()]), sddl
+    assert all(entry[0] == "A" and entry[1] == ("OICI" if directory else "") for entry in entries), sddl
 
 
 # ---------------------------------------------------------------- at rest
@@ -42,8 +72,52 @@ def _mode(path):
 def test_the_session_file_is_private_and_the_folders_too(tmp_path):
     store = _store(tmp_path)
     store.set("WANDB_API_KEY", SECRET)
-    assert _mode(store.path) == 0o600
-    assert _mode(store.path.parent) == 0o700
+    _assert_private(store.path, tmp_path)
+    _assert_private(store.path.parent, tmp_path)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows access lists")
+def test_a_folder_shared_with_everyone_is_not_passed_on_to_what_is_written_in_it(tmp_path):
+    subprocess.run(
+        [_system_tool("icacls.exe"), str(tmp_path), "/grant", "*S-1-1-0:(OI)(CI)R"], check=True, capture_output=True, timeout=30
+    )
+    env = tmp_path / ".env"
+    store = _store(tmp_path)
+    store.set("TOKEN_X", SECRET)
+    assert store.save(env, None) == (env, "env")
+    for path in (env, store.path, store.path.parent):
+        _assert_private(path, tmp_path)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows access lists")
+def test_files_already_in_the_folder_stay_readable_by_their_owner(tmp_path):
+    store = _store(tmp_path)
+    store.path.parent.mkdir(parents=True)
+    older = store.path.parent / "session-older0000000.enc"
+    older.write_bytes(b"kept")
+
+    store.set("TOKEN_X", SECRET)
+    store.set("TOKEN_Y", SECRET)
+
+    assert older.read_bytes() == b"kept"
+    assert store.names() == ["TOKEN_X", "TOKEN_Y"]
+
+
+def test_a_file_that_cannot_be_made_private_is_not_written(tmp_path, monkeypatch):
+    import orama_system.session_secrets as session_secrets_mod
+
+    store = _store(tmp_path)
+    store.path.parent.mkdir(parents=True)
+
+    def refused(path, *, directory=False):
+        if not directory:
+            raise SessionSecretsError(f"cannot restrict access to {path.name}")
+
+    monkeypatch.setattr(session_secrets_mod, "_restrict", refused)
+
+    with pytest.raises(SessionSecretsError):
+        store.set("TOKEN_X", SECRET)
+    assert list(store.path.parent.iterdir()) == []
 
 
 def test_the_value_is_not_readable_in_the_file_on_disk(tmp_path):
@@ -221,7 +295,8 @@ def test_save_goes_to_env_when_env_is_missing_and_follows_the_example(tmp_path):
     store = _store(tmp_path)
     store.set("WANDB_API_KEY", SECRET)
     path, kind = store.save(env, example)
-    assert (path, kind) == (env, "env") and _mode(env) == 0o600
+    assert (path, kind) == (env, "env")
+    _assert_private(env, tmp_path)
     lines = env.read_text(encoding="utf-8").splitlines()
     assert lines[0] == "# keys"
     assert "WANDB_API_KEY='%s'" % SECRET in lines and "OPENROUTER_API_KEY=" in lines
@@ -241,7 +316,8 @@ def test_save_goes_to_a_session_env_when_env_is_already_populated_and_never_touc
     store = _store(tmp_path, "sess1234abcd")
     store.set("WANDB_API_KEY", SECRET)
     path, kind = store.save(env, None)
-    assert kind == "session-env" and path == tmp_path / ".env.sess1234abcd" and _mode(path) == 0o600
+    assert kind == "session-env" and path == tmp_path / ".env.sess1234abcd"
+    _assert_private(path, tmp_path)
     assert env.read_text(encoding="utf-8") == "WANDB_API_KEY=existing-secret\n"
 
 
@@ -281,7 +357,7 @@ def test_save_concurrency_guard_prevents_clobbering_concurrent_env(tmp_path, mon
     path, kind = store.save(env, None)
     assert kind == "session-env"
     assert path == tmp_path / ".env.sess1234abcd"
-    assert _mode(path) == 0o600
+    _assert_private(path, tmp_path)
     assert env.read_text(encoding="utf-8") == "CONCURRENT_KEY=super-secret\n"
     assert "WANDB_API_KEY=" in path.read_text(encoding="utf-8")
     assert not list(tmp_path.glob(".env.tmp*"))
@@ -392,7 +468,7 @@ def test_an_empty_env_is_still_replaced_and_the_old_file_is_kept(tmp_path):
     path, kind = store.save(env, None)
 
     assert (path, kind) == (env, "env") and "WANDB_API_KEY=" in env.read_text(encoding="utf-8")
-    assert _mode(env) == 0o600
+    _assert_private(env, tmp_path)
     [kept] = tmp_path.glob(".env.previous-*")
     assert kept.read_text(encoding="utf-8") == "# empty\n"
     assert len(list(tmp_path.glob(".env*"))) == 2
@@ -476,12 +552,28 @@ def test_a_value_no_reader_could_decode_is_refused_without_echoing_it(tmp_path, 
     assert not list(tmp_path.glob(".env*"))
 
 
+def _can_rename_open_files(folder):
+    probe = folder / "probe"
+    probe.write_bytes(b"")
+    with open(probe, "rb"):
+        try:
+            os.rename(probe, folder / "probe.moved")
+        except PermissionError:
+            return False
+    return True
+
+
 def test_a_write_through_a_handle_opened_before_the_save_is_not_lost(tmp_path):
     env, store = _race_store(tmp_path)
     with open(env, "a", encoding="utf-8") as earlier:
         _, kind = store.save(env, None)
         earlier.write("LATE_KEY=written-after-the-save\n")
 
+    if not _can_rename_open_files(tmp_path):  # Windows: the open file cannot be set aside, so it is left in place
+        assert kind == "session-env"
+        assert env.read_text(encoding="utf-8") == "# empty\nLATE_KEY=written-after-the-save\n"
+        assert not list(tmp_path.glob(".env.previous-*"))
+        return
     assert kind == "env"
     [kept] = tmp_path.glob(".env.previous-*")
     assert "LATE_KEY=written-after-the-save" in kept.read_text(encoding="utf-8")
