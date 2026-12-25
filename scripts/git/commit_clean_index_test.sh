@@ -353,6 +353,7 @@ git_sees="$(cd "$h/sub" && GIT_INDEX_FILE=rel-index git rev-parse --path-format=
 # Git reports the physical path; on macOS the temp root (/var/folders/...) is a symlink to
 # /private/var/..., so compare against the fixture's physical directory, not the spelled one.
 h_phys="$(cd "$h" && pwd -P)"
+on_windows && h_phys="$(cygpath -m "$h_phys")" # Git reports C:/..., not the /tmp or /c form
 snap_state "$h" "$h/rel-index"
 cc_env=(GIT_INDEX_FILE=rel-index)
 cc_at "$h/sub" "$h.rel" -m "relative alt index"
@@ -380,6 +381,10 @@ fi
 # selected path ends in TWO newlines, next to valid siblings with one and with no trailing newline
 # that hold DIFFERENT staged trees. Run from a subdirectory; the committed tree is the selected
 # index's tree, no index file changes, and stdout is exactly the new id and a newline.
+if on_windows; then
+  skip "newline index path: Windows cannot create a file with a newline in its name"
+  return 0
+fi
 nl_short="$h/.git/idxb"
 nl_mid="$h/.git/idxb"$'\n'
 nl_sel="$h/.git/idxb"$'\n\n'
