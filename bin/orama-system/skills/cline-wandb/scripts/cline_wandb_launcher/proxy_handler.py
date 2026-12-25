@@ -14,6 +14,8 @@ from .accounting import (UNACCOUNTED, BoundaryExceededError, clamp_output_caps, 
 from .proxy_server import PHASE_CLOSED, AccountingProxyServer
 from .upstream import fetch, hop_by_hop_names, is_identity_encoded, resolve_upstream_url
 
+MAX_DISCARDED_BODY = 1024 * 1024  # bytes of a refused request that are read and thrown away
+
 
 class AccountingProxyHandler(http.server.BaseHTTPRequestHandler):
     """HTTP proxy handler enforcing request count and completion token limits."""
@@ -45,6 +47,20 @@ class AccountingProxyHandler(http.server.BaseHTTPRequestHandler):
         """Send a compact JSON error response and close the connection."""
         self._send(status, [("Content-Type", "application/json")], err_bytes)
 
+    def _reject_unread(self, status: int, err_bytes: bytes) -> None:
+        """Refuse a request whose body was not read, then discard a bounded part of that body.
+
+        Closing with unread input resets the connection on Windows, and the client can lose the answer.
+        """
+        self._reject(status, err_bytes)
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            self.connection.settimeout(1)
+            declared = int(self.headers.get("Content-Length", 0))
+            self.rfile.read(max(0, min(declared, MAX_DISCARDED_BODY)))
+        except (OSError, ValueError):
+            pass  # the client went away, stalled or sent a bad length: the refusal was already written
+
     def _fail_closed(self, cause: str, limit: int | None, actual: object, status: int, message: bytes) -> None:
         """Record the breach, terminate the child fail-closed, and reject the request."""
         with self.server.lock:
@@ -75,11 +91,11 @@ class AccountingProxyHandler(http.server.BaseHTTPRequestHandler):
 
     def _proxy_request(self) -> None:
         if not self._is_authorized():
-            self._reject(401, b'{"error": {"message": "missing or invalid launcher session credential"}}')
+            self._reject_unread(401, b'{"error": {"message": "missing or invalid launcher session credential"}}')
             return
         is_chat = self._is_chat_completions_route()
         if self.command == "POST" and not is_chat:
-            self._reject(403, b'{"error": {"message": "unsupported POST route refused fail-closed"}}')
+            self._reject_unread(403, b'{"error": {"message": "unsupported POST route refused fail-closed"}}')
             return
         content_len = int(self.headers.get("Content-Length", 0))
         body_bytes = self.rfile.read(content_len) if content_len > 0 else b""

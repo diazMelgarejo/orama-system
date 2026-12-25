@@ -8,6 +8,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import socket
 import subprocess
 import sys
 import textwrap
@@ -103,6 +104,28 @@ def test_unauthenticated_chat_is_refused_before_any_counter_changes(rig: RigFact
     r = rig()
     assert r.post(token=None)[0] == 401 and r.post(token="wrong")[0] == 401
     assert r.proxy.request_count == 0 and not r.up.hits and r.child.poll() is None
+
+
+@pytest.mark.parametrize("path,token,status", [
+    ("/v1/chat/completions", "wrong", b"401"), ("/v1/responses", None, b"403")])
+def test_a_refusal_reaches_a_client_that_is_still_sending(
+    rig: RigFactory, path: str, token: str | None, status: bytes
+) -> None:
+    """The refusal is readable after a late body; a client that never sends its body cannot hold the proxy."""
+    r = rig()
+    token = token or r.proxy.session_token
+    head = f"POST {path} HTTP/1.0\r\nAuthorization: Bearer {token}\r\nContent-Length: 200000\r\n\r\n".encode()
+    for sends_body in (True, False):
+        with socket.create_connection(r.proxy.server_address[:2], timeout=10) as client:
+            client.sendall(head)
+            time.sleep(0.2)
+            if sends_body:
+                client.sendall(b"x" * 200000)
+            answer = b""
+            while chunk := client.recv(65536):
+                answer += chunk
+            assert status in answer.split(b"\r\n", 1)[0]
+    assert r.proxy.request_count == 0 and not r.up.hits
 
 
 def test_chat_is_clamped_counted_and_uses_the_provider_key_upstream(rig: RigFactory) -> None:
