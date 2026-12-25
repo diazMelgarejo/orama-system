@@ -208,3 +208,18 @@ def test_writes_are_rate_limited_per_client(monkeypatch):
     assert _put(client, value="one").status_code == 200
     assert _put(client, value="two").status_code == 200
     assert _put(client, value="three").status_code == 429
+
+
+def test_a_save_that_cannot_put_env_back_names_the_file_that_keeps_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    from orama_system.session_secrets import EnvNotRestoredError, SessionSecrets
+
+    def stuck(*_args: object) -> None:
+        raise EnvNotRestoredError("synthetic", ".env.previous-0123456789ab")
+
+    monkeypatch.setattr(SessionSecrets, "save", stuck)
+
+    saved = _client().post("/api/session-secrets/save")
+
+    assert saved.status_code == 409
+    assert ".env.previous-0123456789ab" in saved.json()["detail"]
+    assert "nothing was written" not in saved.text
