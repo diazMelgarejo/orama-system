@@ -884,6 +884,59 @@ def test_tracked_scans_both_names_that_differ_only_in_case(tmp_path: Path, monke
     assert "private verboten literal in doc.md:1" in result.stderr
 
 
+def _shared_pair(tmp_path: Path, upper: str, lower: str, worktree: str) -> Path:
+    """Track Doc.md and doc.md with those index blobs, both opening one file holding ``worktree``."""
+    repo = _staged_repo(tmp_path, {})
+    (repo / "Doc.md").write_bytes(upper.encode())
+    _run_git(repo, "add", "--", "Doc.md")
+    _index_entry(repo, "doc.md", lower.encode())
+    if not (repo / "doc.md").exists():  # a volume that keeps case needs a second link
+        os.link(repo / "Doc.md", repo / "doc.md")
+    (repo / "Doc.md").write_bytes(worktree.encode())
+    assert gate._shared_worktree_files(repo, ["Doc.md", "doc.md"]) == {"Doc.md", "doc.md"}
+    return repo
+
+
+def test_tracked_scans_the_worktree_file_two_names_share(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A literal that is only in the modified shared file is found under both names."""
+    _registry(tmp_path, monkeypatch)
+    repo = _shared_pair(tmp_path, "clean\n", "also clean\n", f"clean\n{WORD}\n")
+    result = _cli(repo, "--tracked")
+    assert result.returncode == 1, result.stderr
+    assert "private verboten literal in Doc.md:2" in result.stderr
+    assert "private verboten literal in doc.md:2" in result.stderr
+
+
+@pytest.mark.parametrize("holder", ["Doc.md", "doc.md"])
+def test_tracked_scans_each_index_blob_of_a_shared_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, holder: str
+) -> None:
+    """A literal that is only in one name's index blob is found under that name alone."""
+    _registry(tmp_path, monkeypatch)
+    blobs = {"Doc.md": "clean\n", "doc.md": "clean\n", holder: f"{WORD}\n"}
+    repo = _shared_pair(tmp_path, blobs["Doc.md"], blobs["doc.md"], "modified\n")
+    result = _cli(repo, "--tracked")
+    assert result.returncode == 1, result.stderr
+    assert f"private verboten literal in {holder}:1" in result.stderr
+    assert result.stderr.count("private verboten literal in") == 1, result.stderr
+
+
+def test_tracked_reports_each_shared_line_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A line hit in both the shared file and an index blob is one finding per name."""
+    _registry(tmp_path, monkeypatch)
+    repo = _shared_pair(tmp_path, f"{WORD}\nupper\n", f"{WORD}\nlower\n", f"{WORD}\nmodified\n")
+    result = _cli(repo, "--tracked")
+    assert result.returncode == 1, result.stderr
+    assert result.stderr.count("private verboten literal in Doc.md:1") == 1, result.stderr
+    assert result.stderr.count("private verboten literal in doc.md:1") == 1, result.stderr
+
+
+def test_tracked_skips_a_shared_blob_equal_to_the_file(tmp_path: Path) -> None:
+    """Equal bytes are yielded once per name, not again from the index."""
+    repo = _shared_pair(tmp_path, "same\n", "same\n", "same\n")
+    assert sorted(gate.tracked_blobs(repo)) == [("Doc.md", b"same\n"), ("doc.md", b"same\n")]
+
+
 def test_tracked_rejects_an_exempt_list_the_index_records_as_a_symlink(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
