@@ -189,6 +189,29 @@ def test_unresolved_origin_main_fails_closed(tmp_path: Path) -> None:
     assert "No stranded work found." not in result.stdout
 
 
+@pytest.mark.parametrize("body", ['echo "  no origin/main"\n', ""], ids=["unresolved-exit-0", "silent"])
+def test_scanner_without_proof_of_a_scan_fails_closed(tmp_path: Path, body: str) -> None:
+    """A scanner that exits 0 without the ``main=... root=...`` line classified nothing."""
+    repo = _make_pushed_repo(tmp_path)
+    scripts_copy = tmp_path / "scripts-copy"
+    shutil.copytree(SCRIPT_GIT_DIR, scripts_copy)
+    stub = scripts_copy / "reanchor_scan.sh"
+    stub.write_bytes(f"#!/usr/bin/env bash\n{body}exit 0\n".encode())
+    stub.chmod(0o755)
+
+    result = subprocess.run(
+        ["bash", str(scripts_copy / "find_stranded_work.sh")],
+        cwd=repo,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert "did not report a resolved origin/main" in result.stderr
+    assert "No stranded work found." not in result.stdout
+
+
 def test_dirty_worktree_is_flagged(tmp_path: Path) -> None:
     """Dirty worktree is flagged."""
     repo = _make_pushed_repo(tmp_path)
