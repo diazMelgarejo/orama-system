@@ -7,6 +7,13 @@ description: >
   "prove branch is safe", "check if branch is orphaned", "rebase safety check",
   "parallel agent branch collision", "post-rewrite branch validation", "tree-twin scan",
   or "branch safety audit".
+version: 1.0.0
+compatibility: claude-code, cursor, codex, openclaw, hermes-harness, orama-system
+allowed-tools: Bash(git *), Bash(bash scripts/git/reanchor_scan.sh *), file-operations
+triggers:
+  - tree-twin scan
+  - validate branches after rewrite
+  - rebase safety check
 ---
 
 # Fable-5 Git Rebase Safety: Tree-Twin Doctrine
@@ -27,7 +34,7 @@ Use this skill to:
 - Avoid the "600 behind" incident (orama PR#70, 2026-06-05 PT repeat)
 - Resolve parallel agent branch collisions safely
 
-## When to Invoke
+## When to Use
 
 | Situation | Action |
 |-----------|--------|
@@ -59,7 +66,7 @@ Tree-twin scan:
 
 **Why tree-twins are correct:**
 - Git's tree object (%T) is the CONTENT hash, independent of history
-- Two commits with %T=t1 have identical diffs, messages, and final code
+- Two commits with %T=t1 have identical file contents; their messages, parents and diffs can differ
 - SHA changes when parent/author/date change; tree never changes unless content changes
 - After rewrite, SHAs lie; trees never lie
 
@@ -70,6 +77,8 @@ Tree-twin scan:
 ```bash
 bash scripts/git/reanchor_scan.sh <repo_path> [origin/main] [scope]
 ```
+
+Needs `timeout` or `gtimeout`; exit 2 or 3 means nothing was scanned.
 
 **Parameters:**
 - `repo_path`: absolute path to repository root
@@ -93,7 +102,7 @@ bash scripts/git/reanchor_scan.sh ~/code/oramasys/worktrees/agent-work origin/ma
 
 ### Step 2: Interpret Scan Output
 
-The scan categorizes every branch into one of four states:
+The scan categorizes every branch into one of three states:
 
 ```text
 MERGED/in-main (tip=tree-twin)
@@ -107,16 +116,10 @@ NEEDS-REANCHOR: graft N unique commit(s) onto tree-twin
   → Action: run suggested cherry-pick command to graft onto new parent
   → Command: git cherry -v origin/main <branch-tip> <first-unique>
 
-NO-TWIN but shares merge-base
-  ⚠ Branch and main share common ancestor
-  ⚠ No tree-twin found in main (branch diverged)
-  → Action: likely fine; merge normally or use git cherry to compare
-  → Investigate: git diff origin/main...<branch>
-
-ORPHAN (no tree-twin, merge-base==root)
-  ❌ Branch has zero connection to main's history
-  ❌ No common ancestor besides repo root
-  → Action: investigate deletion or archive branch; ask: was this meant to be created?
+NO-TWIN (no tree match in the reference)
+  ⚠ Nothing proves the branch's work is in main
+  → Investigate: git cherry -v origin/main <branch>
+  → git merge-base exit 1 means no shared history
 ```
 
 ### Step 3: Validate Safety Before Merge
@@ -127,16 +130,14 @@ After scan, before merging:
 # Show commits unique to branch
 git cherry -v origin/main <branch-name>
 
-# Preview merge (no changes)
+# Preview merge: only in a fresh disposable worktree, never a shared or dirty checkout
 git merge --no-commit --no-ff <branch-name>
 git diff --name-only --diff-filter=U   # show conflicts
 
 # Abort preview
 git merge --abort
 
-# If all looks good: merge normally
-git merge <branch-name>
-git push origin main
+# If all looks good: open or update a draft PR; the operator merges
 ```
 
 ### Step 4: Parallel Agent Branch Merge Protocol
@@ -152,7 +153,7 @@ When two agents independently produce branches for the same feature:
    - If both have same tree-twin: they are byte-identical; delete one, fast-forward the other
    - If different tree-twins: they diverged; requires manual merge
 
-3. **Simulate both merges (do NOT commit yet):**
+3. **Simulate both merges (do NOT commit yet; only in a fresh disposable worktree):**
    ```bash
    git merge --no-commit --no-ff branch-A
    git diff --name-only --diff-filter=U   # enumerate conflicts
@@ -171,9 +172,9 @@ When two agents independently produce branches for the same feature:
    bash scripts/git/reanchor_scan.sh . origin/main heads
    ```
 
-7. **Push → CI → GitHub API merge**
+7. **Push once to the draft PR branch → CI; the operator merges**
 
-8. **Wait 10 minutes; confirm `mergeable_state: clean` on GitHub API**
+8. **After a merge, wait 10 minutes; confirm `mergeable_state: clean` on GitHub API**
 
 ## Non-Negotiables
 
@@ -185,15 +186,12 @@ When two agents independently produce branches for the same feature:
 
 2. **ALWAYS use tree-twin scan:**
    - Before deciding a branch is orphaned
-   - Before force-pushing to main
+   - Before any operator-ordered history surgery
    - Before deleting "stale" branches post-rewrite
    - Before merging parallel agent work
 
-3. **Record lease targets before force-push:**
-   ```bash
-   CURRENT=$(git rev-parse origin/main)
-   git push --force-with-lease=main:$CURRENT origin main
-   ```
+3. **Never force-push `main`.** History surgery is operator-ordered; follow
+   [git-history-surgery](../git-history-surgery/SKILL.md), which records lease targets first.
 
 4. **Prove reachability:**
    - All commits in a NEEDS-REANCHOR branch must be reachable from main eventually
@@ -307,3 +305,17 @@ Ran: `bash scripts/git/reanchor_scan.sh "$(git rev-parse --show-toplevel)" origi
 - **MERGED/in-main:** 20 branches (all work already integrated in main, safe to delete)
 - **NEEDS-REANCHOR:** 14 branches (contain unique commits to graft onto tree-twin parents)
 - **ORPHAN:** 0 branches (zero orphaned, all have tree-twins in main history)
+
+## Boundaries
+
+### Always Do
+
+- Scan tree twins before judging a branch after a rewrite; trial-merge only in a disposable worktree.
+
+### Ask First
+
+- Deleting or re-anchoring a branch.
+
+### Never Do
+
+- Force-push `main` or merge without the operator.

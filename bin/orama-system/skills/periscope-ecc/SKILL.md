@@ -12,9 +12,19 @@ metadata:
   sidecar: true
   satellite_v2: true
   verified: 2026-07-28
+version: 1.0.0
+compatibility: claude-code, cursor, codex, openclaw, hermes-harness, orama-system
+allowed-tools: Bash(bash scripts/periscope/*), file-operations
+triggers:
+  - periscope ECC
+  - periscope instinct sync
 ---
 
 # Periscope ECC — lazy sidecar (optional, repo-local)
+
+## When to Use
+
+Only when a periscope clone with ECC bundle paths is present.
 
 ## Activation guard — skip if periscope ECC is absent
 
@@ -135,7 +145,12 @@ if [[ ! -f "$ORAMA_SYSTEM_ROOT/scripts/periscope/verify-ecc-skill-mirror.sh" ]];
 fi
 export PERISCOPE_REPO="${PERISCOPE_REPO:?set to the periscope checkout}"
 bash "$ORAMA_SYSTEM_ROOT/scripts/periscope/verify-ecc-skill-mirror.sh"
-/instinct-import "$PERISCOPE_REPO/.claude/homunculus/instincts/inherited/periscope-instincts.yaml"
+```
+
+Then in Claude Code, from the periscope checkout:
+
+```text
+/instinct-import .claude/homunculus/instincts/inherited/periscope-instincts.yaml
 /instinct-status
 ```
 
@@ -151,3 +166,17 @@ merge on orama-side tooling.
 - [`cidf/references/integrative-editing-examples.md`](../../cidf/references/integrative-editing-examples.md) §9 — good/bad path-scoped PR replay curriculum
 - [`afrp/failure-modes.md`](../../afrp/failure-modes.md) §6–8 — CONFLICTING PR, empty-commit, and synthetic SHA replay failure modes
 - orama-system **ecc-sync** handles this repo's own ECC bundle post-merge (not periscope); use `/ecc-sync` when available
+
+## Boundaries
+
+### Always Do
+
+- Run the mirror check and skip the sidecar if periscope is absent.
+
+### Ask First
+
+- Editing the periscope ECC bundle.
+
+### Never Do
+
+- Make another skill depend on this one, or target periscope `main`.

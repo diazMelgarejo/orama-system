@@ -3,13 +3,16 @@
 Keys typed into the portal never go back to the page, the logs or a repository:
 
 * the session file is AES-256-GCM sealed under a key that identifies ONE user (1 key = 1 user), inside a mode-700
-  folder that is named by a hash of the user id, and the file itself is mode 600;
+  folder that is named by a hash of the user id, and the file itself is mode 600. Windows ignores those mode bits,
+  so there the folder and every file this module writes get an access list of the current user and Administrators,
+  nothing inherited, and a filesystem that cannot hold one is refused;
 * the user id and the session id are bound into the seal, so a file copied to another user or another session name
   does not open, and a changed byte is refused;
 * the page can learn only which names are set (``status``), never a value;
 * ``save`` is the one deliberate plain-text export: ``.env`` only when it is missing or has no filled value, following
   ``.env.example``; if ``.env`` is already populated the only target is ``.env.<session-id>``; an existing file is
-  never overwritten, and an empty ``.env`` that is replaced is kept beside it as ``.env.previous-<random>``;
+  never overwritten, and an empty ``.env`` that is replaced is kept beside it as ``.env.previous-<random>``; if the
+  new file cannot be published the old one is put back, and if that fails it stays under that name;
 * ``purge`` removes the session file.
 
 Key source. Development mode uses the control-plane token (``ControlPlaneKeyProvider``): the key is derived from the
@@ -29,6 +32,7 @@ import json
 import os
 import re
 import secrets
+import stat
 from pathlib import Path
 from typing import Callable, Mapping, Protocol
 
@@ -46,6 +50,14 @@ _ASSIGNMENT = re.compile(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)")
 
 class SessionSecretsError(ValueError):
     """A name, value, session id, key or file was refused. The message never contains a secret value."""
+
+
+class EnvNotRestoredError(SessionSecretsError):
+    """The set-aside file could not be given its name back; ``kept`` is the file name it still has."""
+
+    def __init__(self, message: str, kept: str) -> None:
+        super().__init__(message)
+        self.kept = kept
 
 
 class KeyProvider(Protocol):
@@ -137,22 +149,167 @@ def _quote(name: str, value: str) -> str:
     return quote + value + quote
 
 
+def _current_user_dacl(path: Path, *, directory: bool) -> None:
+    """Windows: replace the access list of ``path`` with full control for the current user and Administrators.
+
+    Inheritance from the parent is cut. A folder's entries are object and container inheritable: without that the
+    files inside it are left with an empty access list, which locks out their own owner.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi32.GetTokenInformation.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    advapi32.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    advapi32.GetSecurityDescriptorDacl.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL), ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.BOOL)]
+    advapi32.SetNamedSecurityInfoW.argtypes = [
+        wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    advapi32.SetNamedSecurityInfoW.restype = wintypes.DWORD
+
+    def check(ok: int) -> None:
+        if not ok:
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    token = wintypes.HANDLE()
+    check(advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)))  # TOKEN_QUERY
+    try:
+        size = wintypes.DWORD()
+        advapi32.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))  # 1 = TokenUser; asks for the size
+        user = ctypes.create_string_buffer(size.value)
+        check(advapi32.GetTokenInformation(token, 1, user, size, ctypes.byref(size)))
+    finally:
+        kernel32.CloseHandle(token)
+    text = ctypes.c_void_p()
+    check(advapi32.ConvertSidToStringSidW(ctypes.c_void_p.from_buffer(user), ctypes.byref(text)))
+    try:
+        sid = ctypes.wstring_at(text)
+    finally:
+        kernel32.LocalFree(text)
+    inherit = "OICI" if directory else ""
+    sddl = f"D:P(A;{inherit};FA;;;{sid})(A;{inherit};FA;;;BA)"
+    descriptor = ctypes.c_void_p()
+    check(advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(descriptor), None))
+    try:
+        present, defaulted, dacl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
+        check(advapi32.GetSecurityDescriptorDacl(
+            descriptor, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)))
+        # SE_FILE_OBJECT; DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION
+        error = advapi32.SetNamedSecurityInfoW(str(path), 1, 0x00000004 | 0x80000000, None, None, dacl, None)
+        if error:
+            raise ctypes.WinError(error)
+    finally:
+        kernel32.LocalFree(descriptor)
+
+
+def _has_protected_dacl(path: Path) -> bool:
+    """Windows: whether ``path`` really carries an access list cut off from its parent's.
+
+    FAT and exFAT keep no access lists, and Windows still reports success when one is set there.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    advapi32.GetNamedSecurityInfoW.argtypes = [
+        wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
+    advapi32.GetSecurityDescriptorControl.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(wintypes.WORD), ctypes.POINTER(wintypes.DWORD)]
+    descriptor = ctypes.c_void_p()
+    # SE_FILE_OBJECT; DACL_SECURITY_INFORMATION
+    error = advapi32.GetNamedSecurityInfoW(str(path), 1, 0x00000004, None, None, None, None, ctypes.byref(descriptor))
+    if error:
+        raise ctypes.WinError(error)
+    try:
+        control, revision = wintypes.WORD(), wintypes.DWORD()
+        if not advapi32.GetSecurityDescriptorControl(descriptor, ctypes.byref(control), ctypes.byref(revision)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return bool(control.value & 0x1000)  # SE_DACL_PROTECTED
+    finally:
+        kernel32.LocalFree(descriptor)
+
+
+def _volume_keeps_access_lists(path: Path) -> bool:
+    """Windows: whether the volume that really holds ``path`` stores access lists.
+
+    Asked through a handle to the object itself, so a mount point or junction cannot point at the wrong volume.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.GetVolumeInformationByHandleW.argtypes = [
+        wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD), wintypes.LPWSTR, wintypes.DWORD]
+    kernel32.GetVolumeInformationByHandleW.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    # FILE_READ_ATTRIBUTES; share read, write and delete; OPEN_EXISTING; FILE_FLAG_BACKUP_SEMANTICS (folders)
+    handle = kernel32.CreateFileW(str(path), 0x0080, 0x7, None, 3, 0x02000000, None)
+    if handle == wintypes.HANDLE(-1).value:  # INVALID_HANDLE_VALUE
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        flags = wintypes.DWORD()
+        if not kernel32.GetVolumeInformationByHandleW(handle, None, 0, None, None, ctypes.byref(flags), None, 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return bool(flags.value & 0x00000008)  # FILE_PERSISTENT_ACLS
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _restrict(path: Path, *, directory: bool = False) -> None:
+    """Make ``path`` private to its owner, or refuse: a secret is never left readable by others."""
+    try:
+        os.chmod(path, 0o700 if directory else 0o600)
+        if os.name == "nt":
+            if not _volume_keeps_access_lists(path):
+                raise OSError("this volume keeps no access lists")
+            _current_user_dacl(path, directory=directory)
+            if not _has_protected_dacl(path):
+                raise OSError("this volume keeps no access lists")
+    except OSError as exc:
+        raise SessionSecretsError(f"cannot restrict access to {path.name}") from exc
+
+
+def _fill_private(fd: int, path: Path, data: bytes) -> None:
+    """Restrict the just-opened file, then write it; on a refusal or a failed write nothing is left behind."""
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            _restrict(path)
+            handle.write(data)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def _write_private(path: Path, data: bytes, *, exclusive: bool) -> None:
-    """Write ``data`` with mode 600. ``exclusive`` refuses to replace an existing file; otherwise replace atomically."""
+    """Write ``data`` readable by the owner only. ``exclusive`` refuses to replace an existing file; otherwise replace atomically."""
     if exclusive:
         try:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError as exc:
             raise SessionSecretsError("refusing to overwrite an existing file: %s" % path.name) from exc
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-        os.chmod(path, 0o600)
+        _fill_private(fd, path, data)
         return
     tmp = path.with_name(path.name + ".tmp-%d" % os.getpid())
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as handle:
-        handle.write(data)
-    os.chmod(tmp, 0o600)
+    _fill_private(fd, tmp, data)
     os.replace(tmp, path)
 
 
@@ -183,7 +340,10 @@ def _holds_content(path: Path) -> bool:
 
 
 def _link_exclusively(source: Path, target: Path) -> bool:
-    """Give ``source`` the name ``target`` only if nothing has that name. False if something does."""
+    """Publish ``source`` as ``target`` only if nothing has that name. False if something does.
+
+    A refusal to make the new file private is raised, not reported as False.
+    """
     try:
         os.link(source, target)
     except FileExistsError:
@@ -191,9 +351,53 @@ def _link_exclusively(source: Path, target: Path) -> bool:
     except OSError:  # no hard links on this filesystem: an exclusive create refuses an existing file just the same
         try:
             _write_private(target, source.read_bytes(), exclusive=True)
-        except SessionSecretsError:
-            return False
+        except SessionSecretsError as exc:
+            if isinstance(exc.__cause__, FileExistsError):
+                return False
+            raise
     return True
+
+
+def _copy_exclusively(source: Path, target: Path) -> None:
+    """Create ``target`` with the bytes and mode of ``source``. A partial copy is removed; ``source`` stays."""
+    data, mode = source.read_bytes(), stat.S_IMODE(source.stat().st_mode)
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.chmod(target, mode)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+
+
+def _restore(aside: Path, target: Path) -> None:
+    """Give the set-aside file its name back, unless a file has appeared there: that one wins.
+
+    These are the user's own bytes and never held our secret, so no access list is set. ``aside`` is removed only
+    when ``target`` is the very same file; a copy leaves it, because an earlier open handle may still write to it.
+    """
+    try:
+        try:
+            os.link(aside, target)
+        except FileExistsError:
+            return
+        except OSError:  # no hard links on this filesystem
+            if os.name == "nt":
+                os.rename(aside, target)  # refuses an existing target and keeps the access list
+            else:
+                _copy_exclusively(aside, target)
+            return
+    except FileExistsError:
+        return
+    except OSError as exc:
+        raise EnvNotRestoredError(
+            "cannot put %s back; it is kept as %s" % (target.name, aside.name), aside.name) from exc
+    try:
+        if os.path.samefile(aside, target):
+            aside.unlink()
+    except OSError:
+        pass  # the file is back under its name; an extra name for it does no harm
 
 
 def _publish_env(target: Path, staged: Path) -> bool:
@@ -203,6 +407,9 @@ def _publish_env(target: Path, staged: Path) -> bool:
     then created exclusively: a file that appears in between wins. The set-aside file is never deleted with anything
     in it unaccounted for: a process that opened it earlier may still write to it, so it stays beside the target as
     ``<name>.previous-<random>``. Its extra name is removed only when it is put back as the very same file.
+
+    A publication that is refused or fails is raised after the old file is put back. If it cannot be put back,
+    ``EnvNotRestoredError`` names the file that keeps it.
     """
     aside: Path | None = target.with_name("%s.previous-%s" % (target.name, secrets.token_hex(6)))
     try:
@@ -215,10 +422,17 @@ def _publish_env(target: Path, staged: Path) -> bool:
     try:
         if aside is None or not _holds_content(aside):
             published = _link_exclusively(staged, target)
-        return published
-    finally:
-        if aside is not None and not published and _link_exclusively(aside, target) and os.path.samefile(aside, target):
-            aside.unlink()
+    except BaseException as failure:
+        if aside is not None:
+            try:
+                _restore(aside, target)
+            except EnvNotRestoredError as stuck:
+                first = str(failure) if isinstance(failure, SessionSecretsError) else type(failure).__name__
+                raise EnvNotRestoredError("%s; %s" % (first, stuck), stuck.kept) from failure
+        raise
+    if aside is not None and not published:
+        _restore(aside, target)
+    return published
 
 
 class SessionSecrets:
@@ -283,7 +497,7 @@ class SessionSecrets:
         current = self.environment()
         current[name] = value
         self._dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(self._dir, 0o700)
+        _restrict(self._dir, directory=True)
         _write_private(self.path, self._seal(current), exclusive=False)
 
     def purge(self) -> None:

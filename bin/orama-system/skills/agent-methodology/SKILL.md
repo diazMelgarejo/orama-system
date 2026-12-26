@@ -67,6 +67,7 @@ stages.
 
 - Treat a local passing caller as proof that a cross-module contract is complete.
 - Skip the verification stage for a non-trivial change.
+- Call a plan or commit review a PR review; state the scope (`docs/v2/78-engineering-baseline-from-v1.md` section 4, and read it before creating or restructuring an `oramasys/*` repository).
 - Treat a previous agent's output as your authorship, or infer endorsement,
   authorization, or completion without independently verified evidence.
 
@@ -85,7 +86,7 @@ result. AFRP is the query/audience router; CIDF is the insertion guard.
 
 ## Related Skills
 
-- [`../agent-coordination-heartbeat/SKILL.md`](../agent-coordination-heartbeat/SKILL.md) — Monitor agent liveness, detect dead agents, and auto-release stale claims.
+- [`../agent-coordination-heartbeat/SKILL.md`](../agent-coordination-heartbeat/SKILL.md) — Monitor agent liveness, detect dead agents, and report stale claims.
 - [`../gossip-bus/SKILL.md`](../gossip-bus/SKILL.md) — Multi-agent event bus: intra-host (SQLite FTS5) and inter-host LAN peer (WS/SSE + file-drop) transports.
 
 

@@ -227,6 +227,21 @@ def _peer_portal_tls_enabled() -> bool:
     return v in ("1", "true", "yes", "on")
 
 
+def _default_portal_port() -> int:
+    """Return the port that a bare ``lan_peer_assign.py drop --peer`` uses, so both reach the same portal.
+
+    That is the pinned-TLS port when peer TLS is enabled and a CA or pins are configured, else
+    PORTAL_PORT, else 8002. An explicit ``--portal-port`` still wins.
+    """
+    trusted = any((os.environ.get(var) or "").strip() for var in (peer_tls.PEER_CA_ENV, peer_tls.PEER_PINS_ENV))
+    if _peer_portal_tls_enabled() and trusted:
+        raw = (os.environ.get("PEER_PORTAL_TLS_PORT") or "8443").strip()
+        if not raw.isdigit() or not 1 <= int(raw) <= 65535:
+            raise SystemExit("PEER_PORTAL_TLS_PORT must be a TCP port between 1 and 65535")
+        return int(raw)
+    return int(os.environ.get("PORTAL_PORT", "8002"))
+
+
 def relay_probe(
     peer_ip: str,
     portal_port: int,
@@ -582,7 +597,10 @@ def main(argv: list[str] | None = None) -> int:
     """Command-line entry point: run the relay probe or the full check suite, print the result and return the exit code."""
     p = argparse.ArgumentParser(description="Probe LAN peer orama install")
     p.add_argument("--peer-ip", help="Override peer IP (default: last_discovery.json)")
-    p.add_argument("--portal-port", type=int, default=int(os.environ.get("PORTAL_PORT", "8002")))
+    p.add_argument(
+        "--portal-port", type=int, default=_default_portal_port(),
+        help="Peer portal port (default: the pinned-TLS port when peer TLS is configured, else PORTAL_PORT or 8002)",
+    )
     p.add_argument("--lms-port", type=int, help="LM Studio port (default: discovery win/mac port)")
     p.add_argument(
         "--timeout",

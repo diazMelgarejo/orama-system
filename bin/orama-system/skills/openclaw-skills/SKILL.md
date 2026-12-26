@@ -1,4 +1,3 @@
-<!-- lint-ignore LINT-013 -->
 ---
 name: openclaw-skills
 description: Canonical master skill for The Nine Skills that configure OpenClaw instances deterministically across Claude, Hermes, Gemini, Codex, Cursor, WindSurf, Antigravity, OpenCode, and 8gent.dev.
@@ -135,7 +134,7 @@ openclaw_cmd plugins list        # runs canonical openclaw, never the stale one
 resolve_openclaw_cli             # prints node + entrypoint of the canonical install
 ```
 
-The resolver prefers the install that actually runs the gateway (parsed from the launchd plist), falls back to npm-global then the AlphaClaw repo copy, blacklists the stale `~/.alphaclaw` install, and verifies `--version` before returning. `setup_macos.py` installs `~/.local/bin/openclaw` as a thin wrapper around it, so the bare `openclaw` command self-heals on every `start.sh`. Full rationale: [`scripts/openclaw/resolve-openclaw.sh`](../../../scripts/openclaw/resolve-openclaw.sh) header.
+The resolver prefers the install that actually runs the gateway (parsed from the launchd plist), falls back to npm-global then the AlphaClaw repo copy, blacklists the stale `~/.alphaclaw` install, and verifies `--version` before returning. `setup_macos.py` installs `~/.local/bin/openclaw` as a thin wrapper around it, so the bare `openclaw` command self-heals on every `start.sh`. Full rationale: [`scripts/openclaw/resolve-openclaw.sh`](../../../../scripts/openclaw/resolve-openclaw.sh) header.
 
 Note the active config may be written by a newer OpenClaw than a given on-disk CLI (e.g. config `2026.6.8` vs a pnpm `2026.5.6`). Prefer the gateway's own version for config writes; `config patch`/`config set` from the canonical CLI is the gateway-aware, validated, atomic path (never hand-edit live `openclaw.json`).
 
@@ -322,7 +321,7 @@ Search in this order — stop at the first satisfying result:
 
 **RULE: Every available Windows coder MUST be given work as soon as it is idle.**
 
-Endpoint pool: `$WIN_CODER_ENDPOINTS` (default: `192.168.254.103:1234`)
+Endpoint pool: `$WIN_CODER_ENDPOINTS` (example `{{WIN_IP}}:1234`; unset = skip)
 
 Dispatch protocol:
 

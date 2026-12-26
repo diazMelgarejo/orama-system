@@ -60,6 +60,15 @@ jobs:
           git fetch --no-tags --quiet origin "$BASE_SHA"
           python3 scripts/git/check_bash32_compat.py --range "$BASE_SHA" HEAD
 
+      - name: Added code (signatures and shell JSON on lines this PR adds)
+        # Forward-only, on the PR head itself rather than the synthetic merge commit.
+        # The step above fetched the base; the full-depth checkout holds the head.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/review/check_added_code.py --range "$BASE_SHA" "$HEAD_SHA"
+
       - name: Provision verboten-literals for CI
         # Only when the repo secret is provisioned (never on fork PRs). Written to an
         # ephemeral runner-temp file; the value is never echoed. The emptiness check is

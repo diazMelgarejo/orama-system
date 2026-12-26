@@ -19,18 +19,21 @@ def repository_target(file_path: str) -> tuple[str, str] | None:
         ancestor = ancestor.parent
     probe = subprocess.run(
         ["git", "-C", str(ancestor), "rev-parse", "--show-toplevel"],
-        capture_output=True, text=True, timeout=5,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
     )
     if probe.returncode != 0:
         return None
     root = Path(probe.stdout.rstrip("\n")).resolve()
     return str(root), (directory / target.name).relative_to(root).as_posix()
 
-def main():
+def main() -> int:
     try:
-        data = json.load(sys.stdin)
-    except Exception:
-        return 0
+        data = json.load(sys.stdin.buffer)  # UTF-8, whatever the locale says
+    except Exception as exc:
+        # Not exit 2: a payload this hook cannot read would then block every Write/Edit,
+        # including the one that repairs the hook. Exit 1 shows the warning and allows.
+        sys.stderr.write(f"WARNING: no-workstation-paths did not check this write: unreadable input ({type(exc).__name__}).\n")
+        return 1
     ti = data.get("tool_input", {}) or {}
     fp = ti.get("file_path", "") or ""
     if not fp:
@@ -53,7 +56,7 @@ def main():
     try:
         ignored = subprocess.run(
             ["git", "-C", root, "check-ignore", "--", relative_path],
-            capture_output=True, text=True, timeout=5
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5
         ).returncode == 0
         if ignored:
             return 0

@@ -69,7 +69,7 @@ def test_same_file_comparison_is_not_a_proof(command: str, expected: bool, proof
     for alias in ("hard.py", "link.py"):
         if alias in command and not (proof_dir / alias).exists():
             pytest.skip(f"{alias} unsupported on this platform")
-    command = command.replace("ABS", str(proof_dir / "f.py"))
+    command = command.replace("ABS", (proof_dir / "f.py").as_posix())
     assert proof._is_proof(command, EDIT, str(proof_dir)) is expected
 
 

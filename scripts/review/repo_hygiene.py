@@ -538,17 +538,37 @@ def run_git_bytes(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     )
 
 
+def _decode_git_bytes(data: bytes) -> str:
+    """Decode Git output without losing a byte, on every OS.
+
+    Not ``os.fsdecode``: on Windows its error handler rejects bytes that are not UTF-8.
+    """
+    return data.decode("utf-8", "surrogateescape")
+
+
+def _decode_git_name(raw: bytes) -> str:
+    """Decode one listed name as the filesystem would, surrogate-escaping what it cannot express."""
+    try:
+        return os.fsdecode(raw)
+    except UnicodeDecodeError:
+        return _decode_git_bytes(raw)
+
+
 def _nul_paths(proc: subprocess.CompletedProcess[bytes], what: str) -> list[str]:
     """Decode a ``-z`` path listing losslessly; a failed or unterminated listing raises."""
     if proc.returncode != 0:
-        raise RuntimeError(os.fsdecode(proc.stderr).strip() or f"{what} failed")
+        raise RuntimeError(_decode_git_bytes(proc.stderr).strip() or f"{what} failed")
     if proc.stdout and not proc.stdout.endswith(b"\0"):
         raise RuntimeError(f"{what} output is not NUL-terminated")
-    return [os.fsdecode(field) for field in proc.stdout.split(b"\0")[:-1] if field]
+    return [_decode_git_name(field) for field in proc.stdout.split(b"\0")[:-1] if field]
 
 
 def tracked_files(root: Path) -> list[str]:
-    """List the repository's tracked files relative to ``root`` (``-z``: real, unquoted names)."""
+    """List the repository's tracked files relative to ``root`` (``-z``: real, unquoted names).
+
+    Where the filesystem cannot express a byte of a name, it is surrogate-escaped and
+    ``check_unscannable_names`` reports it.
+    """
     return _nul_paths(run_git_bytes(root, "ls-files", "-z"), "git ls-files")
 
 
@@ -556,6 +576,27 @@ def staged_tracked_files(root: Path) -> list[str]:
     """Paths with staged index entries (pre-commit / staged-blob scans), real unquoted names."""
     proc = run_git_bytes(root, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR")
     return _nul_paths(proc, "git diff --cached")
+
+
+def check_unscannable_names(
+    files: list[str],
+    root: Path | None = None,
+    redactor: private_literal_gate.PathRedactor | None = None,
+) -> list[str]:
+    """Report tracked names whose content this filesystem cannot open (fail closed).
+
+    Where the filesystem error handler is not surrogateescape (Windows), a name with a
+    non-UTF-8 byte is checked out under a different spelling, so the content scans would
+    silently skip the file.
+    """
+    if sys.getfilesystemencodeerrors() == "surrogateescape":
+        return []
+    show = _redactor_for(redactor, root).show
+    return [
+        f"tracked name is not UTF-8, so its content cannot be scanned here: {show(rel)}"
+        for rel in files
+        if any("\udc80" <= char <= "\udcff" for char in rel)
+    ]
 
 
 _GIT_SIMPLE_ESCAPES = {
@@ -576,11 +617,12 @@ def decode_git_path(text: str) -> str:
 
     Text that does not start with ``"`` is already a plain name. A quoted spelling is decoded
     from Git's C-style form (backslash, double quote, the a/b/t/n/v/f/r escapes and three-digit
-    octal bytes) to bytes and then ``os.fsdecode``d, so no byte is lost. Malformed quoting raises ValueError.
+    octal bytes) to bytes and then decoded as UTF-8 with surrogateescape, so no byte is lost.
+    Malformed quoting raises ValueError.
     """
     if not text.startswith('"'):
         return text
-    raw = os.fsencode(text)
+    raw = text.encode("utf-8", "surrogateescape")
     out = bytearray()
     i, n = 1, len(raw)
     while i < n:
@@ -588,7 +630,7 @@ def decode_git_path(text: str) -> str:
         if byte == 0x22:
             if i != n - 1:
                 raise ValueError("unescaped quote inside quoted git path")
-            return os.fsdecode(bytes(out))
+            return _decode_git_bytes(bytes(out))
         if byte != 0x5C:
             out.append(byte)
             i += 1
@@ -623,7 +665,7 @@ def parse_status_z(data: bytes) -> list[StatusRecord]:
     """Parse ``git status --porcelain=v1 -z`` bytes into records (shared path contract).
 
     Records are ``XY<space>path<NUL>``; an ``R``/``C`` in X or Y is followed by an ``orig<NUL>`` field.
-    No arrow is ever parsed. Paths are ``os.fsdecode``d losslessly. Malformed input raises ValueError.
+    No arrow is ever parsed. Paths are decoded losslessly. Malformed input raises ValueError.
     """
     if data and not data.endswith(b"\0"):
         raise ValueError("status output is not NUL-terminated")
@@ -631,7 +673,7 @@ def parse_status_z(data: bytes) -> list[StatusRecord]:
     records: list[StatusRecord] = []
     i = 0
     while i < len(fields):
-        head = os.fsdecode(fields[i])
+        head = _decode_git_bytes(fields[i])
         i += 1
         if len(head) < 4 or head[2] != " ":
             raise ValueError("malformed status record")
@@ -640,7 +682,7 @@ def parse_status_z(data: bytes) -> list[StatusRecord]:
         if xy[0] in "RC" or xy[1] in "RC":
             if i >= len(fields) or not fields[i]:
                 raise ValueError("rename or copy record is missing its original path")
-            orig = os.fsdecode(fields[i])
+            orig = _decode_git_bytes(fields[i])
             i += 1
         records.append(StatusRecord(xy, path, orig))
     return records
@@ -1790,12 +1832,12 @@ def scan_staged_prohibited_address_literals(
         "--diff-filter=ACMRT",
     )
     if proc.returncode != 0:
-        detail = os.fsdecode(proc.stderr).strip() or "git diff failed"
+        detail = _decode_git_bytes(proc.stderr).strip() or "git diff failed"
         return [f"prohibited private-range scan failed: {detail}"]
     errors: list[str] = []
     reported: set[tuple[str, int, str]] = set()
     try:
-        for rel, line_no, line in _iter_staged_added_lines(os.fsdecode(proc.stdout)):
+        for rel, line_no, line in _iter_staged_added_lines(_decode_git_bytes(proc.stdout)):
             if rel in _PROHIBITED_ADDRESS_SCAN_EXCEPTIONS:
                 continue
             for kind in _prohibited_classes_in_text(line):
@@ -1834,7 +1876,7 @@ def report_status(
     redactor = _redactor_for(redactor, root)
     status = run_git_bytes(root, "status", "--porcelain=v1", "-z", "--branch")
     if status.returncode != 0:
-        raise RuntimeError(f"git status failed: {os.fsdecode(status.stderr).strip()}")
+        raise RuntimeError(f"git status failed: {_decode_git_bytes(status.stderr).strip()}")
     try:
         records = parse_status_z(status.stdout)
     except ValueError as exc:
@@ -1862,6 +1904,10 @@ def main() -> int:
         help="head ref for the prohibited-address scan (CI); required with --address-diff-base",
     )
     args = parser.parse_args()
+    # A console or pipe encoding (cp1252 on Windows) may not hold a tracked name.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
 
     root = Path(args.repo).resolve()
     registry = private_literal_gate.load_registry(root)
@@ -1878,6 +1924,7 @@ def main() -> int:
     if registry_problem:
         errors.append(registry_problem)
     errors.extend(check_identity(root, registry))
+    errors.extend(check_unscannable_names(files, root, redactor))
     errors.extend(scan_forbidden_identity(root, files, redactor=redactor))
     errors.extend(
         scan_private_verboten_literals(root, files, redactor=redactor, registry=registry)

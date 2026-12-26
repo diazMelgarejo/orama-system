@@ -21,11 +21,11 @@ from pathlib import Path
 
 import pytest
 
+from installer_testlib import BASH
 from shell_gotchas_testlib import _ids, run_bash_control
 
 U = "edit-then-test-unchained"
 P = "edit-then-test-unproven"
-BASH = "/bin/bash"
 E = "git apply missing.patch"
 SED = "sed -i 's/old/new/' f.py"
 PY_BODY = "\nopen('marker','w').close()\nEOF\npytest -q"
@@ -185,7 +185,7 @@ def _reaches_test(script: str, tmp: Path) -> bool:
 
 
 needs_bash = pytest.mark.skipif(not (os.path.exists(BASH) and shutil.which("touch")),
-                                reason="needs /bin/bash and touch")
+                                reason="needs bash and touch")
 BASH_ROWS = [row for row in ROWS if row[3] is not None]
 
 

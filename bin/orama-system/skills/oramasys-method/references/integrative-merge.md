@@ -77,7 +77,7 @@ See [`git-history-surgery/references/path-scoped-pr-replay-reference-card.md`](.
 Run this **before** editing conflicted files:
 
 ```text
-1. Simulate   git merge --no-commit --no-ff <incoming>
+1. Simulate   (in a disposable worktree) git merge --no-commit --no-ff <incoming>
               git diff --name-only --diff-filter=U
               git merge --abort
 
@@ -94,11 +94,11 @@ Run this **before** editing conflicted files:
               (no `MERGE_HEAD` / `CHERRY_PICK_HEAD` / `REVERT_HEAD`). See
               [`git-history-surgery/references/pending-operation-push-guard-reference-card.md`](../../git-history-surgery/references/pending-operation-push-guard-reference-card.md).
 
-7. Push → CI → merge → resolve review threads
+7. Draft PR, push once → CI → reply to threads; the operator merges
 ```
 
 Nested PR stacks (e.g. `coderabbitai/*` → `cursor/security-*` → `main`):
-merge **leaf → parent → main**; wait for `mergeable_state: clean` between merges.
+the operator merges bottom-up (**leaf → parent → main**); wait for `mergeable_state: clean` between merges.
 
 ---
 
@@ -125,7 +125,7 @@ Scope: Integratively merge <branch> into <base> without losing either side's int
 
 ## See also
 
-- [`../git-history-surgery/references/stacked-pr-naming-reference-card.md`](../git-history-surgery/references/stacked-pr-naming-reference-card.md) — `PR(N+1)` base + title format
-- [`multi-agent-collaboration-protocol.md`](../../references/multi-agent-collaboration-protocol.md) — full 7-step nested-branch protocol
-- [`docs/wiki/06-multi-agent-collab.md`](../../../../docs/wiki/06-multi-agent-collab.md) — version registry + coordination
+- [`../git-history-surgery/references/stacked-pr-naming-reference-card.md`](../../git-history-surgery/references/stacked-pr-naming-reference-card.md) — `PR(N+1)` base + title format
+- [`multi-agent-collaboration-protocol.md`](../../../references/multi-agent-collaboration-protocol.md) — full 7-step nested-branch protocol
+- [`docs/wiki/06-multi-agent-collab.md`](../../../../../docs/wiki/06-multi-agent-collab.md) — version registry + coordination
 - Perpetua-Tools [`.agent/AGENTS.md` § Multi-agent merge](https://github.com/diazMelgarejo/Perpetua-Tools/blob/main/.agent/AGENTS.md) — portable brain entry

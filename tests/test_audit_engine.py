@@ -487,6 +487,21 @@ BAD_WORKSPACE = "~zzsamplenouser/w"  # a ``~user`` that cannot exist: expanduser
 WORKSPACE_ERROR = "private literal registry location cannot be resolved (invalid workspace setting)"
 
 
+# Hides any ``orama-system`` directory above the temp folder (a developer's home may hold one),
+# which would otherwise win over OPENCLAW_ROOT.
+_HIDE_ANCESTOR_WORKSPACE = """
+import pathlib
+is_dir = pathlib.Path.is_dir
+pathlib.Path.is_dir = lambda self, *a, **k: self.name != "orama-system" and is_dir(self, *a, **k)
+"""
+
+
+def _hide_ancestor_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """In this process, make the ancestor walk find nothing."""
+    is_dir = Path.is_dir
+    monkeypatch.setattr(Path, "is_dir", lambda path: path.name != "orama-system" and is_dir(path))
+
+
 def _isolate_registry_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Start with neither registry pointer set."""
     monkeypatch.delenv("OPENCLAW_VERBOTEN_LITERALS", raising=False)
@@ -505,6 +520,7 @@ def test_engine_literal_value_containing_hash_loads_whole(tmp_path: Path, monkey
 def test_engine_invalid_workspace_raises_content_free_policy_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A bad OPENCLAW_ROOT is an ``IdentityPolicyError`` with a fixed message and no chained path."""
     _isolate_registry_env(monkeypatch)
+    _hide_ancestor_workspace(monkeypatch)
     monkeypatch.setenv("OPENCLAW_ROOT", BAD_WORKSPACE)
     for call in (audit_engine.openclaw_workspace_root, lambda root: audit_engine.private_literal_values(root, "owner_name")):
         with pytest.raises(audit_engine.IdentityPolicyError) as info:
@@ -513,10 +529,31 @@ def test_engine_invalid_workspace_raises_content_free_policy_error(tmp_path: Pat
         assert info.value.__cause__ is None and info.value.__context__ is None
 
 
+def test_engine_guessed_home_of_an_unknown_user_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows expands an unknown ``~user`` to a sibling path instead of failing; refuse it."""
+    guessed = tmp_path / "no-such-profile"
+
+    def guess(path: Path) -> Path:
+        """Expand ``~name`` the way Windows does: no lookup, no error."""
+        parts = path.parts
+        return guessed.joinpath(*parts[1:]) if parts and parts[0].startswith("~") else path
+
+    _isolate_registry_env(monkeypatch)
+    _hide_ancestor_workspace(monkeypatch)
+    monkeypatch.setattr(Path, "expanduser", guess)
+    monkeypatch.setenv("OPENCLAW_ROOT", BAD_WORKSPACE)
+    with pytest.raises(audit_engine.IdentityPolicyError):
+        audit_engine.openclaw_workspace_root(tmp_path)
+    guessed.mkdir()  # a home that exists is a real user, whatever the workspace below it holds
+    assert audit_engine.openclaw_workspace_root(tmp_path) == tmp_path
+
+
 def _cursor_repo(tmp_path: Path) -> tuple[Path, dict[str, str]]:
-    """A throwaway repo (no ancestor workspace) and an env with an unapproved Cursor identity."""
+    """A throwaway repo and a no-ancestor-workspace env with an unapproved Cursor identity."""
     repo = tmp_path / "repo"
     (repo / "scripts" / "git").mkdir(parents=True)
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site" / "sitecustomize.py").write_text(_HIDE_ANCESTOR_WORKSPACE, encoding="utf-8")
     env = {
         **{k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "OPENCLAW_"))},
         "GIT_CONFIG_COUNT": "2",
@@ -528,6 +565,7 @@ def _cursor_repo(tmp_path: Path) -> tuple[Path, dict[str, str]]:
         "GIT_CONFIG_NOSYSTEM": "1",
         "CURSOR_AGENT": "1",
         "OPENCLAW_ROOT": BAD_WORKSPACE,
+        "PYTHONPATH": str(tmp_path / "site"),
     }
     subprocess.run(["git", "init", "-q", str(repo)], check=True, env=env)
     return repo, env

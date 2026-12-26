@@ -37,7 +37,7 @@ if [[ -z "$TASKS_RAW" ]]; then
   exit 1
 fi
 
-# shellcheck source=../../scripts/resolve_perp_harness.sh
+# shellcheck source=../../../scripts/resolve_perp_harness.sh
 source "${REPO_ROOT}/bin/orama-system/skills/hermes-harness/scripts/resolve_perp_harness.sh"
 PT_ROOT="$(resolve_pt_root || true)"
 if [[ -z "$PT_ROOT" ]]; then
@@ -90,12 +90,12 @@ pipeline (see `hermes-orama` for that).
 - Optional: `HERMES_DELEGATE_TIMEOUT_SEC` env var — per-worker wall-clock
   timeout in seconds, shared across all parallel workers (default 1800).
 - Requires: Perpetua-Tools root resolvable (see
-  [`../scripts/resolve_perp_harness.sh`](../scripts/resolve_perp_harness.sh)).
+  [`../../scripts/resolve_perp_harness.sh`](../../scripts/resolve_perp_harness.sh)).
 
 ## Procedure
 
 1. Parse and validate the pipe-separated task list (2-5 tasks required).
-2. Resolve `PT_ROOT` via [`resolve_pt_root`](../scripts/resolve_perp_harness.sh)
+2. Resolve `PT_ROOT` via [`resolve_pt_root`](../../scripts/resolve_perp_harness.sh)
    — fail closed with a clear error if not found.
 3. Launch one worker per task concurrently, each a separate
    `AIAgent.chat` thread against `hermes_harness.py`, sharing one
@@ -189,4 +189,4 @@ task, in task order — each row carries at least `task` and `status`.
 
 - [`../hermes-spawn/SKILL.md`](../hermes-spawn/SKILL.md) — single background session variant
 - [`../hermes-orama/SKILL.md`](../hermes-orama/SKILL.md) — sequential 5-stage pipeline variant
-- [`../references/quickstart.md`](../references/quickstart.md) — first-run PT setup walkthrough
+- [`../../references/quickstart.md`](../../references/quickstart.md) — first-run PT setup walkthrough

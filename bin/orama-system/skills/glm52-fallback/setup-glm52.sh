@@ -57,6 +57,40 @@ else
 fi
 
 # 4. Test connection
+# Git for Windows ships no jq, so Python checks the reply where jq is absent.
+# Choose the checker before the request: without one, no request is sent.
+reply_python=""
+if ! command -v jq >/dev/null 2>&1; then
+  for candidate in python3 python; do
+    # Run it: a Windows "App execution alias" is found on PATH but is not Python.
+    if "$candidate" -I -c 'import json' >/dev/null 2>&1; then
+      reply_python="$candidate"
+      break
+    fi
+  done
+  if [ -z "$reply_python" ]; then
+    printf '%s\n' "ERROR: jq or Python is required to check the endpoint reply." >&2
+    printf '%s\n' "Fallback files were written, but the endpoint was not checked." >&2
+    exit 1
+  fi
+fi
+
+# Succeeds only when stdin is a completion reply with non-blank text content.
+reply_has_text() {
+  if [ -z "$reply_python" ]; then
+    jq -e '.choices[0].message.content | select(type == "string" and test("\\S"))' >/dev/null
+    return
+  fi
+  "$reply_python" -I -c '
+import json, sys
+try:
+    content = json.loads(sys.stdin.buffer.read())["choices"][0]["message"]["content"]
+except (ValueError, LookupError, TypeError):
+    sys.exit(1)
+sys.exit(0 if isinstance(content, str) and content.strip() else 1)
+'
+}
+
 printf '\n%s\n' "Testing glm-5.3-flash connection..."
 # shellcheck source=/dev/null
 source "$HOME/.openclaw/.env.glm52"
@@ -65,7 +99,7 @@ if curl -s -f -X POST "$GLM52_ENDPOINT" \
   -H "Authorization: Bearer $GLM52_API_KEY" \
   --connect-timeout 5 --max-time 30 \
   -d '{"model":"glm-5.3-flash","messages":[{"role":"user","content":"Reply with only OK."}],"max_tokens":512,"reasoning_effort":"high"}' \
-  | jq -e '.choices[0].message.content | select(type == "string" and test("\\S"))' >/dev/null; then
+  | reply_has_text; then
   printf '%s\n' "✓ glm-5.3-flash healthy"
 else
   printf '%s\n' "✗ glm-5.3-flash unreachable (check credits at https://open.bigmodel.cn)"

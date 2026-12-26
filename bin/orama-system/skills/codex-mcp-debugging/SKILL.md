@@ -75,7 +75,7 @@ Preferred setup:
 
 ```sh
 codex mcp remove exa 2>/dev/null || true
-codex mcp add exa -- bash -c 'exec "$HOME/code/OpenClaw/orama-system/scripts/exa/exa-mcp-wrapper.sh"'
+codex mcp add exa -- bash -c 'exec "$ORAMA_SYSTEM_PATH/scripts/exa/exa-mcp-wrapper.sh"'
 codex mcp get exa
 codex mcp list
 ```
@@ -85,7 +85,7 @@ Expected `codex mcp get exa` shape:
 ```text
 transport: stdio
 command: bash
-args: -c exec "$HOME/code/OpenClaw/orama-system/scripts/exa/exa-mcp-wrapper.sh"
+args: -c exec "$ORAMA_SYSTEM_PATH/scripts/exa/exa-mcp-wrapper.sh"
 ```
 
 Smoke-test the wrapper itself when debugging:
@@ -94,7 +94,7 @@ Smoke-test the wrapper itself when debugging:
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"codex-smoke","version":"0"}}}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
-  | "$HOME/code/OpenClaw/orama-system/scripts/exa/exa-mcp-wrapper.sh"
+  | "$ORAMA_SYSTEM_PATH/scripts/exa/exa-mcp-wrapper.sh"
 ```
 
 Success exposes `web_search_exa` and `web_fetch_exa`. A current Codex session may need restart before

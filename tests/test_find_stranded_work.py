@@ -167,9 +167,8 @@ def test_non_executable_reanchor_scanner_fails_closed(tmp_path: Path) -> None:
 
 
 def test_unresolved_origin_main_fails_closed(tmp_path: Path) -> None:
-    """reanchor_scan.sh itself exits 0 even when origin/main can't be
-    resolved (it prints "no origin/main" and continues) -- the caller must
-    treat that as an error, not proof the scan ran cleanly."""
+    """reanchor_scan.sh exits 3 when origin/main can't be resolved -- the
+    caller must report that as an error, not proof the scan ran cleanly."""
     mother = tmp_path / "workspace"
     repo = mother / "orama-system"
     remote = tmp_path / "remote.git"
@@ -186,7 +185,7 @@ def test_unresolved_origin_main_fails_closed(tmp_path: Path) -> None:
 
     assert result.returncode != 0
     assert "ERROR" in result.stderr
-    assert "could not resolve origin/main" in result.stderr
+    assert "reanchor_scan.sh exited 3" in result.stderr
     assert "No stranded work found." not in result.stdout
 
 

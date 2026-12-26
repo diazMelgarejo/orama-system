@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
+
+from installer_testlib import BASH, shell_path
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = ROOT / "install.sh"
@@ -57,17 +61,36 @@ def _bootstrap(tmp: Path, repo: Path, ref: str) -> subprocess.CompletedProcess[s
     )
     home = tmp / "home"
     home.mkdir(exist_ok=True)
-    return subprocess.run(
-        ["bash", "-c", harness],
-        capture_output=True,
-        text=True,
-        env={
-            "HOME": str(home),
-            "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
-            "STEIPETE_REPO": str(repo),
-            "AGENT_SCRIPTS_REF": ref,
-        },
-    )
+    env = {
+        "HOME": str(home),
+        "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+        "STEIPETE_REPO": str(repo),
+        "AGENT_SCRIPTS_REF": ref,
+    }
+    if os.name == "nt":
+        # Git for Windows keeps git outside /usr/bin, and native children need SYSTEMROOT.
+        git_dir = Path(shutil.which("git")).parent
+        env.update(PATH=f"{shell_path(git_dir)}:{env['PATH']}", SYSTEMROOT=os.environ["SYSTEMROOT"])
+    return subprocess.run([BASH, "-c", harness], capture_output=True, text=True, encoding="utf-8", env=env)
+
+
+def _can_symlink(directory: Path) -> bool:
+    """Probe for the symlink right, which an unprivileged Windows account lacks."""
+    try:
+        (directory / "probe-link").symlink_to(directory, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        return False
+    return True
+
+
+def _assert_linked_or_refused(tmp: Path, done: subprocess.CompletedProcess[str]) -> None:
+    """The convenience path is a real symlink; where none can be made it is absent and says so, never a copy."""
+    link = tmp / "home/Projects/agent-scripts"
+    if _can_symlink(tmp):
+        assert link.is_symlink()
+    else:
+        assert not os.path.lexists(link), "a copy would keep the old files when the pin moves"
+        assert "Could not create symlink" in done.stderr
 
 
 def test_the_pin_is_a_full_commit_id_with_a_deliberate_override() -> None:
@@ -118,7 +141,7 @@ def test_clone_materializes_files_when_pinned_commit_is_default_branch_tip(tmp_p
     assert _git(clone, "rev-parse", "HEAD") == second
     assert (clone / "a.txt").exists(), "files must be checked out even when pin matches HEAD"
     assert (clone / "a.txt").read_text(encoding="utf-8") == "two"
-    assert (tmp_path / "home/Projects/agent-scripts").is_symlink()
+    _assert_linked_or_refused(tmp_path, done)
 
 
 def test_pin_failure_skips_symlink(tmp_path: Path) -> None:

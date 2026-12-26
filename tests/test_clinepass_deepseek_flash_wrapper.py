@@ -68,14 +68,23 @@ def _run(tmp_path: Path, help_text: str, *args: str) -> subprocess.CompletedProc
 
 def test_dispatch_pins_provider_model_and_medium_reasoning(tmp_path: Path) -> None:
     """A capable CLI receives the full pinned route, in that order."""
-    result = _run(tmp_path, MODERN_HELP, "--cwd", "/private/tmp", "--timeout", "42", "do the thing")
+    cwd = str(tmp_path)  # a native path: Git Bash rewrites POSIX ones for native programs
+    result = _run(tmp_path, MODERN_HELP, "--cwd", cwd, "--timeout", "42", "do the thing")
     assert result.returncode == 0, result.stderr
 
     argv = json.loads(result.stdout)
     assert argv == ["--json", "--auto-approve", "true", "-P", "cline-pass", "-m",
                     "cline-pass/deepseek-v4.1-flash-1017", "--thinking", "medium",
-                    "-c", "/private/tmp", "-t", "42", "do the thing"]
+                    "-c", cwd, "-t", "42", "do the thing"]
     assert "--reasoning-effort" not in argv
+
+
+def test_default_cwd_is_an_existing_directory(tmp_path: Path) -> None:
+    """Without --cwd the CLI is never sent a directory that does not exist."""
+    result = _run(tmp_path, MODERN_HELP, "review")
+    assert result.returncode == 0, result.stderr
+    argv = json.loads(result.stdout)
+    assert Path(argv[argv.index("-c") + 1]).is_dir()
 
 
 def test_plan_mode_maps_to_plan_flag(tmp_path: Path) -> None:

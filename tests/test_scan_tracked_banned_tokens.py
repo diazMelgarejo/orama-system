@@ -65,6 +65,7 @@ def _run_scan(
         cwd=repo,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=env,
     )
 
@@ -132,7 +133,46 @@ def test_internal_bootstrap_files_still_fail_on_other_banned_values(tmp_path: Pa
     assert "scripts/cursor/seed-banned-attribution-patterns.sh" in result.stderr
 
 
-def test_fails_loudly_when_ripgrep_is_missing(tmp_path: Path) -> None:
+def test_scans_names_git_quotes_and_names_no_clean_file(tmp_path: Path) -> None:
+    """A non-ASCII or dash-led name is scanned; only files holding the token are reported."""
+    repo, patterns, home = _init_fixture_repo(tmp_path)
+    patterns.write_text("real-banned-value\n", encoding="utf-8")
+    hits = ["café notes.md", "-dash.md", "binary.bin"]
+    for name in hits:
+        (repo / name).write_bytes(b"\0real-banned-value\n" if name.endswith(".bin") else b"real-banned-value\n")
+    for number in range(40):
+        (repo / f"clean-{number}.md").write_text("nothing here\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A", "--", *hits, "clean-*.md"], cwd=repo, check=True)
+
+    result = _run_scan(repo, patterns, home)
+
+    assert result.returncode == 1, result.stderr
+    reported = [line.rsplit(": ", 1)[1] for line in result.stderr.splitlines() if "banned token" in line]
+    assert sorted(reported) == sorted(hits)
+
+
+@pytest.mark.parametrize("tool,status", [("xargs", 127), ("xargs", 1), ("rg", 2)])
+def test_an_unfinished_search_is_never_reported_as_clean(tmp_path: Path, tool: str, status: int) -> None:
+    """A batch runner or a search that fails leaves files unchecked, so the scan must fail too."""
+    if shutil.which("rg") is None:
+        pytest.skip("ripgrep is not installed on this machine")
+    repo, patterns, home = _init_fixture_repo(tmp_path)
+    patterns.write_text("real-banned-value\n", encoding="utf-8")
+    (repo / "notes.md").write_text("real-banned-value\n", encoding="utf-8")
+    subprocess.run(["git", "add", "notes.md"], cwd=repo, check=True)
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / tool).write_text(f"#!/bin/sh\nexit {status}\n", encoding="utf-8", newline="\n")
+    (broken / tool).chmod(0o755)
+
+    result = _run_scan(repo, patterns, home, path_dirs=[str(broken), os.environ["PATH"]])
+
+    assert result.returncode == 1, result.stdout
+    assert "did not finish" in result.stderr and "OK:" not in result.stdout
+
+
+@pytest.mark.parametrize("missing", ["rg", "xargs"])
+def test_fails_loudly_when_a_search_tool_is_missing(tmp_path: Path, missing: str) -> None:
     # Regression test for the actual bug this file's diagnostic instrumentation
     # uncovered: `rg ... 2>/dev/null || true` inside the scan loop means a
     # missing `rg` binary produces zero hits, not an error -- the scanner then
@@ -140,14 +180,16 @@ def test_fails_loudly_when_ripgrep_is_missing(tmp_path: Path) -> None:
     # anything. This silently passed on GitHub Actions runners lacking
     # ripgrep, on both this test suite and the production git-hygiene CI gate.
     # A missing dependency must fail loudly, never masquerade as "clean".
-    """Verify fails loudly when ripgrep is missing."""
+    """Verify fails loudly when ripgrep, or the xargs that runs it, is missing."""
     git_bin = shutil.which("git")
     bash_bin = shutil.which("bash")
     tr_bin = shutil.which("tr")
     if git_bin is None or bash_bin is None or tr_bin is None:
         pytest.skip("git, bash, or tr is not installed on this machine")
-    if shutil.which("rg") is None:
-        pytest.skip("ripgrep is not installed on this machine; nothing to omit from PATH")
+    present = {"rg": "xargs", "xargs": "rg"}[missing]
+    present_bin = shutil.which(present)
+    if present_bin is None or shutil.which(missing) is None:
+        pytest.skip("ripgrep or xargs is not installed on this machine; nothing to omit from PATH")
 
     repo, patterns, home = _init_fixture_repo(tmp_path)
     patterns.write_text("real-banned-value\n", encoding="utf-8")
@@ -161,14 +203,14 @@ def test_fails_loudly_when_ripgrep_is_missing(tmp_path: Path) -> None:
     )
 
     # An isolated tool directory containing symlinks to only the resolved
-    # bash/git/tr executables the scanner genuinely needs, with `rg`
+    # executables the scanner genuinely needs, with the *missing* one
     # deliberately absent -- rather than removing rg's PATH directory
     # wholesale, which could also remove bash/git/tr if they happen to share
     # it and make the scan fail to even start, never reaching the
     # missing-rg diagnostic this test exists to check for.
     tool_dir = tmp_path / "tools"
     tool_dir.mkdir()
-    for name, resolved in (("bash", bash_bin), ("git", git_bin), ("tr", tr_bin)):
+    for name, resolved in (("bash", bash_bin), ("git", git_bin), ("tr", tr_bin), (present, present_bin)):
         _symlink_or_skip(tool_dir / name, Path(resolved))
 
     result = _run_scan(repo, patterns, home, path_dirs=[str(tool_dir)])
@@ -176,5 +218,5 @@ def test_fails_loudly_when_ripgrep_is_missing(tmp_path: Path) -> None:
     assert result.returncode != 0, (
         f"rc={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}"
     )
-    assert "ripgrep" in result.stderr.lower()
+    assert f"'{missing}'" in result.stderr
     assert "OK: no banned tokens" not in result.stdout

@@ -505,7 +505,7 @@ def _log(rules: list[Rule], command: str, mode: str) -> None:
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         entry = {"ts": int(time.time()), "mode": mode, "rules": [r.id for r in rules],
-                 "cmd": hashlib.sha256(command.encode("utf-8")).hexdigest()[:12]}
+                 "cmd": hashlib.sha256(command.encode("utf-8", "surrogatepass")).hexdigest()[:12]}
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry) + "\n")
     except OSError:
@@ -542,7 +542,7 @@ def main(argv: list[str]) -> int:
     if mode == "off":
         return 0
     try:
-        data = json.load(sys.stdin)
+        data = json.load(sys.stdin.buffer)  # the payload is UTF-8, whatever the locale says
     except ValueError:
         return 0
     command = (data.get("tool_input") or {}).get("command") or ""

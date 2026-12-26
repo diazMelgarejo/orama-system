@@ -46,19 +46,8 @@ Every job starts from the exact reviewed source branch in a disposable
 worktree. Record the source SHA in the board claim before dispatching. Never
 point Agnes at a dirty or ambiguously based checkout.
 
-Start with a read-only plan pass:
-
-```bash
-AGY_BIN="$(command -v agy)" || {
-  echo 'agy not found on PATH' >&2
-  exit 127
-}
-
-"$AGY_BIN" --mode plan --sandbox --add-dir "$WORKTREE" \
-  --model 'Claude Sonnet 4.6 (Thinking)' \
-  -p 'Plan the claimed task only. Do not edit, commit, or push. Return risks,
-tests, and the smallest file set.'
-```
+Do not launch AGY. Post the job (branch, worktree, source SHA), send the dispatch
+through Gossip and let Agnes claim it; re-dispatch if stalled.
 
 Only after human approval of the plan may a worker receive edit permissions.
 Use `--add-dir` for the selected worktree only. Never pass a broad home
@@ -107,4 +96,4 @@ client. See [`wanda-wandb/SKILL.md`](../../wanda-wandb/SKILL.md).
 
 Related guidance: [`antigravity-agent/SKILL.md`](../../antigravity-agent/SKILL.md),
 [`gemini-and-ai-cli-mcp-setup.md`](gemini-and-ai-cli-mcp-setup.md), and the
-shared [multi-agent collaboration protocol](../../references/multi-agent-collaboration-protocol.md).
+shared [multi-agent collaboration protocol](../../../references/multi-agent-collaboration-protocol.md).

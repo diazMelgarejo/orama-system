@@ -92,4 +92,4 @@ assert len(content) <= 100_000
 ```
 
 Keep changes additive. Redirect stubs stay pointer-only — enrich the canonical
-superset named in [`hermes-harness/references/hermes-skill-absorption-map.md`](../hermes-harness/references/hermes-skill-absorption-map.md).
+superset named in [`hermes-harness/references/hermes-skill-absorption-map.md`](../../hermes-harness/references/hermes-skill-absorption-map.md).

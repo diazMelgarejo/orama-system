@@ -5,12 +5,12 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from installer_testlib import BASH
 
 ROOT = Path(__file__).resolve().parents[1]
 HOOKS = ROOT / "bin/orama-system/skills/shell-hygiene/hooks"
@@ -46,13 +46,21 @@ def _hook(command: str, where: str, **env: str) -> subprocess.CompletedProcess[s
     return subprocess.run([sys.executable, str(GOTCHAS)], input=payload, capture_output=True, text=True, env=full_env)
 
 def run_bash_control(script: str, where: str | Path) -> subprocess.CompletedProcess[str]:
-    """Run a fixed shell test without inherited Bash startup configuration."""
-    bash = shutil.which("bash")
-    if not bash:
+    """Run a fixed shell test in the Bash the guard checks, without inherited startup configuration."""
+    if not Path(BASH).is_file():
         pytest.skip("Bash is unavailable")
     blocked = {"BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS"}
     env = {k: v for k, v in os.environ.items() if k not in blocked and not k.startswith("BASH_FUNC_")}
-    return subprocess.run(
-        [bash, "--noprofile", "--norc", "-c", script], cwd=where, env=env,
-        capture_output=True, check=False, text=True, timeout=30,
-    )
+    if os.name == "nt":  # usr/bin/bash.exe, unlike the bin/ wrapper, does not add its own tools to PATH
+        env["PATH"] = os.pathsep.join([str(Path(BASH).parent), env.get("PATH", "")])
+    args = [BASH, "--noprofile", "--norc", "-c", script]
+    with subprocess.Popen(args, cwd=where, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as shell:
+        try:
+            out, err = shell.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            # Windows kills only bash; a grandchild then holds the pipes open and the wait never ends.
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(shell.pid)], capture_output=True, check=False)
+            shell.kill()
+            raise
+    return subprocess.CompletedProcess(args, shell.returncode, out, err)

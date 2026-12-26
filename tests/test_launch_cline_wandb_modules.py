@@ -6,6 +6,7 @@ The subprocess cases stop at the missing-key refusal or earlier, so none can sta
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import textwrap
@@ -13,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from cline_wandb_fixtures import SCRIPT, launcher, part
+from cline_wandb_fixtures import SCRIPT, install_fake_cline, launcher, part
 
 pytestmark = pytest.mark.unit
 
@@ -33,13 +34,30 @@ PROBE = textwrap.dedent("""\
     """)
 
 
+def _symlink_or_skip(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"this account cannot create symbolic links: {exc}")
+
+
+def _link_directory(link: Path, target: Path) -> None:
+    """A directory link: a junction on Windows (needs no privilege), else a symlink."""
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
 def _launcher_path(tmp_path: Path, how: str) -> Path:
     """The launcher as a caller would name it: directly, or through a symlink."""
     if how == "linked-skill":
-        (tmp_path / "linked").symlink_to(SKILL, target_is_directory=True)
+        _link_directory(tmp_path / "linked", SKILL)
         return tmp_path / "linked" / "scripts" / SCRIPT.name
     if how == "linked-file":
-        (tmp_path / "linked.py").symlink_to(SCRIPT)
+        _symlink_or_skip(tmp_path / "linked.py", SCRIPT)
         return tmp_path / "linked.py"
     return SCRIPT
 
@@ -50,8 +68,11 @@ def _decoy_env(tmp_path: Path) -> dict[str, str]:
     decoy.mkdir(parents=True)
     (decoy / "__init__.py").write_text("")
     (decoy / "defaults.py").write_text("raise AssertionError('the decoy package was imported')\n")
-    return {"PATH": str(tmp_path), "HOME": str(tmp_path), "PYTHONPATH": str(decoy.parent),
-            "PYTHONDONTWRITEBYTECODE": "1"}
+    env = {"PATH": str(tmp_path), "HOME": str(tmp_path), "PYTHONPATH": str(decoy.parent),
+           "PYTHONDONTWRITEBYTECODE": "1"}
+    if os.name == "nt":
+        env["SystemRoot"] = os.environ["SystemRoot"]  # without it Windows cannot set up TLS at import
+    return env
 
 
 @pytest.mark.parametrize("order", ["launcher-first", "decoy-first"])
@@ -103,11 +124,13 @@ def test_main_spawns_through_the_cline_process_patch_point_and_still_cleans_up(
 
     monkeypatch.setenv(launcher.KEYVAR, "provider-key-for-module-tests")
     monkeypatch.setenv("PATH", str(tmp_path))  # no `cline` to find, even if the patch were lost
+    if os.name == "nt":  # Windows resolves `cline` before spawning, so it needs one that does nothing
+        install_fake_cline(tmp_path, "")
     monkeypatch.setattr(part("cline_process").subprocess, "Popen", refuse)
     with pytest.raises(OSError, match="spawn replaced by the test"):
         launcher.main(["--max-requests", "1", "--max-total-output", "1", "--", "task"])
     ((cmd, env),) = spawned
-    assert cmd[:2] == ["cline", "--config"] and launcher.KEYVAR not in env
+    assert Path(cmd[0]).stem == "cline" and cmd[1] == "--config" and launcher.KEYVAR not in env
     assert not Path(cmd[2]).exists(), "the throwaway config was left behind"
 
 
@@ -116,7 +139,7 @@ def _forbid_real_signals(monkeypatch: pytest.MonkeyPatch) -> None:
         pytest.fail(f"a patched test reached a real signal call: {args}")
 
     monkeypatch.setattr(part("process_tree").os, "kill", forbidden)
-    monkeypatch.setattr(part("process_tree").os, "killpg", forbidden)
+    monkeypatch.setattr(part("process_tree").os, "killpg", forbidden, raising=False)  # absent on Windows
 
 
 def test_the_proxy_stops_the_child_through_the_process_tree_patch_point(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -135,6 +158,7 @@ def test_the_proxy_stops_the_child_through_the_process_tree_patch_point(monkeypa
     assert stopped == [(child, 4242)]
 
 
+@pytest.mark.skipif(not hasattr(__import__("signal"), "SIGHUP"), reason="the signal relay is POSIX only")
 def test_signal_relay_reaches_processes_only_through_the_process_tree_patch_points(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -153,3 +177,25 @@ def test_signal_relay_reaches_processes_only_through_the_process_tree_patch_poin
     handlers[term](term, None)
     assert sent == [("group", 4242, term), ("group", 4242, kill), ("pid", 4243, kill)]
     assert received == [term, term]
+
+
+def test_the_windows_tree_helper_refuses_when_the_checkout_does_not_hold_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A copy of the skill outside the checkout must not run Cline with only its direct child stoppable."""
+    win_tree = part("win_tree")
+    monkeypatch.delitem(sys.modules, win_tree._NAME, raising=False)
+    monkeypatch.setattr(win_tree.os.path, "isfile", lambda path: False)
+    with pytest.raises(SystemExit, match="launcher-process-tree-unsupported"):
+        win_tree.load()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="cmd.exe shims exist only on Windows")
+def test_task_text_cmd_would_reinterpret_is_refused_before_cline_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran, injected = tmp_path / "ran", tmp_path / "injected"
+    install_fake_cline(tmp_path, f"open({str(ran)!r}, 'w').close()\n")
+    monkeypatch.setenv(launcher.KEYVAR, "provider-key-for-module-tests")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(SystemExit, match="cannot start Cline safely"):
+        launcher.main(["--max-requests", "1", "--max-total-output", "1", "--", f'a" & echo x > "{injected}'])
+    assert not ran.exists() and not injected.exists()

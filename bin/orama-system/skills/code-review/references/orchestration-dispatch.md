@@ -12,7 +12,7 @@ Do **not** warn the user if backends are missing. Degrade silently.
 | ---------- | --------- | ------ |
 | 1 | **OmniRoute** | `OMNIROUTE: running`/`started` — fan via OmniRoute MCP. ⚠ **Quarantined/disabled 2026-06-14** (config backed up to `~/claude-config-backups/`; see the `omniroute` sidecar skill) — skip to lower lanes until re-enabled. |
 | 2 | **ai-cli-mcp** | `run` per lens + `wait` / `get_result` |
-| 3 | **agy** | Non-interactive subagent dispatch — `agy -p "/goal …"` (multi-model). **Verified 2026-06-14. ⚠ gemini CLI DEAD 2026-06-19** (`IneligibleTierError` — Google deprecated Code Assist for individuals; use `agy` only). See § below. |
+| 3 | **agy** | Never start it from another agent: post a job and send the dispatch through Gossip so Antigravity claims it. Operator-run form: `agy -p "/goal …"` (multi-model). **Verified 2026-06-14. ⚠ gemini CLI DEAD 2026-06-19** (`IneligibleTierError` — Google deprecated Code Assist for individuals; use `agy` only). See § below. |
 | 4 | **Win coder (LM Studio)** | LAN `.104:1234` OpenAI-compat (`qwen3.5-27b` claude-distilled) — self-contained codegen lenses; discovery self-corrects the IP |
 | 5 | **Cursor Task** | Up to 5 parallel `Task` calls with [`agents/code-reviewer.md`](../agents/code-reviewer.md) + lens prompt |
 | 6 | **Sequential** | Same lenses in one agent session |
@@ -64,6 +64,9 @@ Rules:
 
 > **⚠ gemini CLI DEAD 2026-06-19**: Google deprecated Code Assist for individuals.
 > `gemini -p "…"` returns `IneligibleTierError`. Use `agy` exclusively for this lane.
+
+**Agents never start `agy`.** Post a job and send the dispatch through Gossip so Antigravity claims it;
+the command lines below are for the operator.
 
 `agy` is a non-interactive parallel orchestrator (full command guide: `agy-gemini.md` at the workspace root):
 
@@ -124,5 +127,5 @@ Run lenses 1→5 in one session with the code-reviewer persona. Slower but compl
 ### Open TODOs
 
 - [ ] **PR fan-out recipe** — §5 in `mcp-orchestration` SKILL (global) vs in-repo [`review-lenses-pr.md`](review-lenses-pr.md); fortify: verify example prompts match current lens blocks (see [`pressure-test-notes.md`](pressure-test-notes.md) § Fortify pass)
-- [`bin/orama-system/mcp-install/SKILL.md`](../../../mcp-install/SKILL.md) — stack install
+- [`bin/orama-system/skills/mcp-install/SKILL.md`](../../mcp-install/SKILL.md) — stack install
 - [`agent-matrix.md`](agent-matrix.md) — per-host tool invocation

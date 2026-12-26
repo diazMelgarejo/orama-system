@@ -8,6 +8,13 @@ when_to_use: >-
   Activates when setting up a new machine, after fresh clone, or when the user asks
   for first-run install, bootstrap, or §0 checklist.
 disable-model-invocation: true
+version: 1.0.0
+compatibility: claude-code, codex, cursor
+allowed-tools: Read, Bash
+triggers:
+  - first run
+  - bootstrap
+  - new machine setup
 effort: medium
 argument-hint: "[status|install|mcp]"
 arguments: [action]
@@ -21,7 +28,7 @@ paths:
 > **Canonical:** [`../../references/first-run-install.md`](../../references/first-run-install.md)
 > **Script:** [`../../scripts/first-run-install.sh`](../../scripts/first-run-install.sh)
 
-## When to use
+## When to Use
 
 - New machine or fresh OpenClaw checkout
 - User asks to "run first-run", "bootstrap orama", or "install §0"
@@ -89,6 +96,20 @@ Optional appendix only — first-run **probes** OmniRoute when `OMNIROUTE_TOKEN`
 
 ## See also
 
-- [`../../../docs/how-to/first-run-and-code-review.md`](../../../docs/how-to/first-run-and-code-review.md) — full E2E path through MCP stack and first review
-- [`../../mcp-install/SKILL.md`](../../mcp-install/SKILL.md) — ai-cli-mcp, optional Gemini
+- [`../../../../docs/how-to/first-run-and-code-review.md`](../../../../docs/how-to/first-run-and-code-review.md) — full E2E path through MCP stack and first review
+- [`../mcp-install/SKILL.md`](../mcp-install/SKILL.md) — ai-cli-mcp, optional Gemini
 - [`../code-review/SKILL.md`](../code-review/SKILL.md) — graph-first review after CRG is up
+
+## Boundaries
+
+### Always Do
+
+- Run `status` first, and reuse what is already installed.
+
+### Ask First
+
+- Installing software or models, and registering scheduled tasks or MCP servers.
+
+### Never Do
+
+- Install OmniRoute from this skill, or commit addresses or machine details.

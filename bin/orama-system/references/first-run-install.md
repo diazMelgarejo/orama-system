@@ -168,7 +168,7 @@ Both gbrain and code-review-graph use **Ollama bge-m3** (1024-dim) in the same v
 **Idempotent setup:**
 
 ```bash
-bash "${ORAMA_REPO_ROOT}/bin/orama-system/mcp-install/scripts/setup-embeddings"
+bash "${ORAMA_REPO_ROOT}/bin/orama-system/skills/mcp-install/scripts/setup-embeddings"
 bash "${ORAMA_REPO_ROOT}/bin/orama-system/skills/code-review/scripts/crg-embed-mode" status
 ```
 
@@ -270,7 +270,7 @@ When AntiGravity (`~/.antigravity`) or Gemini (`~/.gemini`) are detected, the in
 the ECC runtime overlay (`~/.antigravity/ANTIGRAVITY.md`) and registers cross-stack MCP endpoints
 without overwriting native configs.
 
-See [`../mcp-install/SKILL.md`](../mcp-install/SKILL.md) and [`../skills/mcp-orchestration/references/antigravity-claude-client-reference-card.md`](../skills/mcp-orchestration/references/antigravity-claude-client-reference-card.md).
+See [`../skills/mcp-install/SKILL.md`](../skills/mcp-install/SKILL.md) and [`../skills/mcp-orchestration/references/antigravity-claude-client-reference-card.md`](../skills/mcp-orchestration/references/antigravity-claude-client-reference-card.md).
 
 ---
 
@@ -288,7 +288,7 @@ curl -sf --max-time 2 "http://127.0.0.1:20128/api/mcp/stream" \
 ```
 
 Full install and daisy-chain documentation: user-managed; defer to operator docs and
-[`../mcp-install/SKILL.md`](../mcp-install/SKILL.md) — not duplicated here to avoid drift.
+[`../skills/mcp-install/SKILL.md`](../skills/mcp-install/SKILL.md) — not duplicated here to avoid drift.
 
 ---
 
@@ -301,7 +301,7 @@ Full install and daisy-chain documentation: user-managed; defer to operator docs
 | After partial failure / interrupted pull | Re-run `run` — resumes per-model pulls from `first-run.json` |
 | Re-validate configs (no re-pull) | `bash bin/orama-system/scripts/first-run-install.sh run --force` |
 | Check only (no heavy work) | `bash bin/orama-system/scripts/first-run-install.sh status` |
-| Embeddings drift | `bash bin/orama-system/mcp-install/scripts/setup-embeddings` |
+| Embeddings drift | `bash bin/orama-system/skills/mcp-install/scripts/setup-embeddings` |
 | MCP workers missing | `bash bin/orama-system/scripts/install-mcp-stack.sh` |
 
 ---

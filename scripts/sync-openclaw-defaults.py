@@ -54,8 +54,8 @@ def _write_bundle(vendored_dir: Path, json_text: str, module_text: str, resolver
     work = vendored_dir.parent / (".openclaw-defaults-sync-%d" % os.getpid())
     work.mkdir(parents=True, exist_ok=True)
     try:
-        (work / resolver.JSON_NAME).write_text(json_text, encoding="utf-8")
-        (work / resolver.MODULE_NAME).write_text(module_text, encoding="utf-8")
+        (work / resolver.JSON_NAME).write_text(json_text, encoding="utf-8", newline="\n")
+        (work / resolver.MODULE_NAME).write_text(module_text, encoding="utf-8", newline="\n")
         problem = resolver._gate_vendored(work)[3]
         if problem:
             return problem

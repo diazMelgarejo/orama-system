@@ -205,25 +205,18 @@ python3 scripts/review/repo_hygiene.py .
 git diff --name-only --diff-filter=U    # must be empty
 ```
 
-### Step 6 — Push, CI, merge, buffer
+### Step 6 — Push once, CI, operator merge, buffer
 
 ```bash
-git push origin <experiment-branch>
+git push origin <experiment-branch>   # once, to a draft PR
 
 # Poll CI until green:
 curl -s -H "Authorization: Bearer $GH_TOKEN" \
   "https://api.github.com/repos/diazMelgarejo/orama-system/commits/<sha>/check-runs" \
   | python3 -c "import json,sys; d=json.loads(sys.stdin.read()); ..."
-
-# GitHub API merge (squash preferred):
-curl -X PUT \
-  -H "Authorization: Bearer $GH_TOKEN" \
-  "https://api.github.com/repos/diazMelgarejo/orama-system/pulls/<N>/merge" \
-  -d '{"merge_method":"squash","commit_title":"..."}'
-
-# Undraft if needed first:
-curl -X POST .../graphql -d '{"query":"mutation{markPullRequestReadyForReview(...)}"}'
 ```
+
+The operator marks the PR ready and merges it; agents do neither.
 
 ### Step 7 — Wait 10 minutes; repeat for next merge
 
@@ -246,7 +239,6 @@ curl .../pulls/<N> | python3 -c "... print(p.get('mergeable_state'))"
 | PR branch head advanced while you worked | Re-read the head; reapply your verified delta onto it; no catch-up merge or rebase — [`concurrent-head-reapply.md`](concurrent-head-reapply.md) |
 | Tempted to hard-reset to "fix" a branch | Only for the qualified cases, through the gate — [`hard-reset-qualified-uses.md`](hard-reset-qualified-uses.md) |
 | Board job has no source ref / base SHA | Add them before editing; then work from a fresh worktree at that exact ref |
-| Draft PRs cannot be merged via API | Run `markPullRequestReadyForReview` GraphQL mutation first |
 | `scan_tracked_secrets` catches token in commit body | Never paste tokens in PR titles, commit messages, or docs |
 
 | Symptom                                    | Cause                               | Fix                                                                   |
@@ -281,9 +273,9 @@ curl .../pulls/<N> | python3 -c "... print(p.get('mergeable_state'))"
   — the default, everyday-use sibling to this protocol; use it instead of
   this doc for an ordinary single-branch, single-agent merge (see the
   scoping note atop the Nested-Branch Merge Protocol section above)
-- [`docs/v2/22-worktree-parallel-agents.md`](../../docs/v2/22-worktree-parallel-agents.md)
+- [`docs/v2/22-worktree-parallel-agents.md`](../../../docs/v2/22-worktree-parallel-agents.md)
   — board-job source-ref pinning and worktree bootstrap doctrine
-- [`docs/wiki/06-multi-agent-collab.md`](../../../../docs/wiki/06-multi-agent-collab.md)
+- [`docs/wiki/06-multi-agent-collab.md`](../../../docs/wiki/06-multi-agent-collab.md)
   — version registry, Nested-Branch Merge Protocol table, cross-links to PT AGENTS.md
 - [`PT/.agent/AGENTS.md` § Multi-agent merge conflict protocol](https://github.com/diazMelgarejo/Perpetua-Tools/blob/main/.agent/AGENTS.md)
   — harness-agnostic portable brain entry point

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -509,7 +510,10 @@ def test_stdin_duplication_matches_bash(redirects: str, executes: bool, cwd: str
     """Bash applies redirects in order, including self-duplication of the current stdin."""
     header = f"python3 <<'EOF' {redirects}"
     script = f"{header}\nopen('marker', 'w').write('x')\nEOF\n"
-    run_bash_control(script, tmp_path)
+    # Windows reports NUL (`< /dev/null`) as a terminal, so a bare `python3` opens a REPL that never exits.
+    # There, run stdin explicitly: the same "does the heredoc reach python" question, without the REPL.
+    repl_guard = "python3() { command python3 -c 'import sys; exec(sys.stdin.read())'; }\n" if os.name == "nt" else ""
+    run_bash_control(repl_guard + script, tmp_path)
     assert (tmp_path / "marker").exists() is executes
     assert (UNCHAINED in _ids(script + "pytest -q", cwd)) is executes
 

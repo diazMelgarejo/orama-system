@@ -39,12 +39,13 @@ key stays in launcher memory and is never written to disk. Contract, one rule pe
     transport or read failure. It is debited in full against the output budget.
   - Cline's process group is terminated and the launcher exits 124 when `request_count` exceeds
     `max_requests`, when the next chat request finds no output budget left, when cumulative output exceeds
-    `max_total_output`, when a dispatch is UNACCOUNTED, or when admitted handlers do not drain in time.
+    `max_total_output`, when a dispatch is UNACCOUNTED, or when one is unsettled at the drain deadline.
   - Exit 124 means spend is breached or not fully accounted: callers settle it as unknown spend.
   - Transport errors on non-chat routes return HTTP 502/504 and do not change the exit code.
   - Every upstream dispatch, chat or not, first claims a dispatch slot under the server lock. Once
     the drain deadline sets CLOSED, no claim succeeds. A request claimed before that may still be
-    sent after it; its handler had not drained, so the launcher exits 124.
+    sent after it; it is unsettled, so the launcher exits 124. A connection that claimed nothing by
+    then, for example a refused one, has spent nothing and does not change the exit code.
 
 Child process (POSIX): Cline starts with stdin closed, in its own session and process group. The
 bounds are not passed to it. A fail-closed stop ends the group and the processes below it, including
@@ -52,7 +53,12 @@ tool commands that Cline runs in sessions of their own. INT, TERM and HUP sent t
 relayed to the group (a second one kills the group and those processes) and the launcher then exits
 128 plus the signal number. Not covered: Cline's shared hub daemon, which is left running; a process
 already reparented away from Cline when the stop begins; and the launcher itself being SIGKILLed.
-On Windows only the direct child is signalled.
+
+Child process (Windows): Cline starts inside a kill-on-close Job Object, so a fail-closed stop, Ctrl-C,
+a normal exit and the launcher being killed all end everything Cline started, a hub daemon it started
+included. This needs src/utils/win_exec.py from the checkout; without it the launcher refuses to start.
+An npm `cline.cmd` shim is bypassed by starting its node entry script, so any task text is safe; without
+that script, text cmd.exe would reinterpret (quotes, newlines, `& | < > ^ % !`) is refused.
 
 Passthrough after `--` is positional task text only. Tokens that start with `-`
 (including a token that is exactly `-`) are refused before subprocess; reserved
@@ -148,6 +154,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     boundary_problem = launcher_boundary_problem(args.max_requests, args.max_total_output)
     if boundary_problem is not None:
         raise SystemExit(f"ERROR: {boundary_problem}; refusing to start Cline")
+    if sys.platform == "win32":
+        from cline_wandb_launcher import win_tree
+
+        win_tree.load()  # refuse before the key is read if Cline's process tree could not be ended
     provider_key = read_key()
     session_token = secrets.token_urlsafe(32)
     config_dir = create_config_dir()
@@ -163,7 +173,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         write_config(config_dir, build_config(
             session_token, args.model, args.effort, args.timeout_ms, base_url=proxy_base_url))
         child.start(cline_command(config_dir, args), proxy)
-        child_rc = child.proc.wait()
+        child_rc = child.wait()
         return exit_code(proxy, child, child_rc)
     finally:
         child.release(proxy)

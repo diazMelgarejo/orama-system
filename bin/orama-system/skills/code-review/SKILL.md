@@ -53,6 +53,13 @@ Do not use the full graph-first review for a self-contained formatting edit.
 
 Never skip step 1 on multi-file tasks. Never whole-repo `Read` before graph.
 
+## Scope rule
+
+State the scope: plan, commit, or whole PR. Say "PR reviewed" only after reading the
+whole base...head diff, walking every new branch's failure path, and running every
+fallback with its precondition removed. Mark each finding confirmed, disproved,
+inconclusive or already fixed.
+
 ## Mode router
 
 | Choose | When |
@@ -196,6 +203,6 @@ PR is a branch-versus-base review.
 - Mother: `bin/orama-system/SKILL.md` (OmniRoute probe, search policy)
 - E2E bootstrap: `docs/how-to/first-run-and-code-review.md`
 - First-run: [`skills/first-run-setup/SKILL.md`](../first-run-setup/SKILL.md) · `bin/orama-system/references/first-run-install.md`
-- MCP stack: `bin/orama-system/mcp-install/SKILL.md`
+- MCP stack: `bin/orama-system/skills/mcp-install/SKILL.md`
 - Orchestration: [`bin/orama-system/skills/mcp-orchestration/SKILL.md`](../mcp-orchestration/SKILL.md)
 - Git-touching skills this composes with: [`references/git-touching-skills.md`](references/git-touching-skills.md)

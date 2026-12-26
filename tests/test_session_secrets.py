@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import stat
 import subprocess
 import sys
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 
@@ -32,8 +34,37 @@ def _store(tmp_path, sid="abc123def456", user="user-a", key=KEY_A):
     return SessionSecrets(tmp_path / "state", StaticKeyProvider(user, key), session_id=sid)
 
 
-def _mode(path):
-    return stat.S_IMODE(os.stat(path).st_mode)
+def _system_tool(name: str) -> str:
+    return str(Path(os.environ["SystemRoot"]) / "System32" / name)
+
+
+def _acl(path: Path, scratch: Path) -> str:
+    """The real access list in SDDL form, as Windows' own icacls saves it (not through the code under test)."""
+    saved = scratch / "acl.txt"
+    subprocess.run([_system_tool("icacls.exe"), str(path), "/save", str(saved)], check=True, capture_output=True, timeout=30)
+    sddl = saved.read_text(encoding="utf-16-le").splitlines()[1]
+    saved.unlink()
+    return sddl
+
+
+def _current_sid() -> str:
+    out = subprocess.run(
+        [_system_tool("whoami.exe"), "/user", "/fo", "csv", "/nh"], check=True, capture_output=True, text=True, timeout=30
+    ).stdout
+    return re.search(r"S-1-[0-9-]+", out).group(0)
+
+
+def _assert_private(path: Path, scratch: Path) -> None:
+    """Owner only: the mode bits on POSIX; on Windows, which ignores them, the access list."""
+    directory = path.is_dir()
+    if os.name != "nt":
+        assert stat.S_IMODE(os.stat(path).st_mode) == (0o700 if directory else 0o600)
+        return
+    sddl = _acl(path, scratch)
+    assert sddl.startswith("D:P"), "entries are still inherited from the parent: " + sddl
+    entries = [entry.split(";") for entry in re.findall(r"\(([^)]*)\)", sddl)]
+    assert sorted(entry[5] for entry in entries) == sorted(["BA", _current_sid()]), sddl
+    assert all(entry[0] == "A" and entry[1] == ("OICI" if directory else "") for entry in entries), sddl
 
 
 # ---------------------------------------------------------------- at rest
@@ -42,8 +73,70 @@ def _mode(path):
 def test_the_session_file_is_private_and_the_folders_too(tmp_path):
     store = _store(tmp_path)
     store.set("WANDB_API_KEY", SECRET)
-    assert _mode(store.path) == 0o600
-    assert _mode(store.path.parent) == 0o700
+    _assert_private(store.path, tmp_path)
+    _assert_private(store.path.parent, tmp_path)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows access lists")
+def test_a_folder_shared_with_everyone_is_not_passed_on_to_what_is_written_in_it(tmp_path: Path) -> None:
+    subprocess.run(
+        [_system_tool("icacls.exe"), str(tmp_path), "/grant", "*S-1-1-0:(OI)(CI)R"], check=True, capture_output=True, timeout=30
+    )
+    env = tmp_path / ".env"
+    store = _store(tmp_path)
+    store.set("TOKEN_X", SECRET)
+    assert store.save(env, None) == (env, "env")
+    for path in (env, store.path, store.path.parent):
+        _assert_private(path, tmp_path)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows access lists")
+def test_files_already_in_the_folder_stay_readable_by_their_owner(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.path.parent.mkdir(parents=True)
+    older = store.path.parent / "session-older0000000.enc"
+    older.write_bytes(b"kept")
+
+    store.set("TOKEN_X", SECRET)
+    store.set("TOKEN_Y", SECRET)
+
+    assert older.read_bytes() == b"kept"
+    assert store.names() == ["TOKEN_X", "TOKEN_Y"]
+
+
+def test_a_file_that_cannot_be_made_private_is_not_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import orama_system.session_secrets as session_secrets_mod
+
+    store = _store(tmp_path)
+    store.path.parent.mkdir(parents=True)
+
+    def refused(path: Path, *, directory: bool = False) -> None:
+        if not directory:
+            raise SessionSecretsError(f"cannot restrict access to {path.name}")
+
+    monkeypatch.setattr(session_secrets_mod, "_restrict", refused)
+
+    with pytest.raises(SessionSecretsError):
+        store.set("TOKEN_X", SECRET)
+    assert list(store.path.parent.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows access lists")
+def test_nothing_is_written_where_windows_keeps_no_access_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """FAT and exFAT accept a new access list and ignore it, so the applied list is read back."""
+    import orama_system.session_secrets as session_secrets_mod
+
+    plain = tmp_path / "plain"
+    plain.write_bytes(b"")
+    assert not session_secrets_mod._has_protected_dacl(plain)
+    session_secrets_mod._restrict(plain)
+    assert session_secrets_mod._has_protected_dacl(plain)
+
+    monkeypatch.setattr(session_secrets_mod, "_has_protected_dacl", lambda path: False)
+    store = _store(tmp_path)
+    with pytest.raises(SessionSecretsError, match="cannot restrict access"):
+        store.set("TOKEN_X", SECRET)
+    assert not [path for path in store.path.parent.rglob("*") if path.is_file()]
 
 
 def test_the_value_is_not_readable_in_the_file_on_disk(tmp_path):
@@ -221,7 +314,8 @@ def test_save_goes_to_env_when_env_is_missing_and_follows_the_example(tmp_path):
     store = _store(tmp_path)
     store.set("WANDB_API_KEY", SECRET)
     path, kind = store.save(env, example)
-    assert (path, kind) == (env, "env") and _mode(env) == 0o600
+    assert (path, kind) == (env, "env")
+    _assert_private(env, tmp_path)
     lines = env.read_text(encoding="utf-8").splitlines()
     assert lines[0] == "# keys"
     assert "WANDB_API_KEY='%s'" % SECRET in lines and "OPENROUTER_API_KEY=" in lines
@@ -241,7 +335,8 @@ def test_save_goes_to_a_session_env_when_env_is_already_populated_and_never_touc
     store = _store(tmp_path, "sess1234abcd")
     store.set("WANDB_API_KEY", SECRET)
     path, kind = store.save(env, None)
-    assert kind == "session-env" and path == tmp_path / ".env.sess1234abcd" and _mode(path) == 0o600
+    assert kind == "session-env" and path == tmp_path / ".env.sess1234abcd"
+    _assert_private(path, tmp_path)
     assert env.read_text(encoding="utf-8") == "WANDB_API_KEY=existing-secret\n"
 
 
@@ -281,7 +376,7 @@ def test_save_concurrency_guard_prevents_clobbering_concurrent_env(tmp_path, mon
     path, kind = store.save(env, None)
     assert kind == "session-env"
     assert path == tmp_path / ".env.sess1234abcd"
-    assert _mode(path) == 0o600
+    _assert_private(path, tmp_path)
     assert env.read_text(encoding="utf-8") == "CONCURRENT_KEY=super-secret\n"
     assert "WANDB_API_KEY=" in path.read_text(encoding="utf-8")
     assert not list(tmp_path.glob(".env.tmp*"))
@@ -392,7 +487,7 @@ def test_an_empty_env_is_still_replaced_and_the_old_file_is_kept(tmp_path):
     path, kind = store.save(env, None)
 
     assert (path, kind) == (env, "env") and "WANDB_API_KEY=" in env.read_text(encoding="utf-8")
-    assert _mode(env) == 0o600
+    _assert_private(env, tmp_path)
     [kept] = tmp_path.glob(".env.previous-*")
     assert kept.read_text(encoding="utf-8") == "# empty\n"
     assert len(list(tmp_path.glob(".env*"))) == 2
@@ -476,13 +571,228 @@ def test_a_value_no_reader_could_decode_is_refused_without_echoing_it(tmp_path, 
     assert not list(tmp_path.glob(".env*"))
 
 
+def _can_rename_open_files(folder: Path) -> bool:
+    probe = folder / "probe"
+    probe.write_bytes(b"")
+    with open(probe, "rb"):
+        try:
+            os.rename(probe, folder / "probe.moved")
+        except PermissionError:
+            return False
+    return True
+
+
 def test_a_write_through_a_handle_opened_before_the_save_is_not_lost(tmp_path):
     env, store = _race_store(tmp_path)
     with open(env, "a", encoding="utf-8") as earlier:
         _, kind = store.save(env, None)
         earlier.write("LATE_KEY=written-after-the-save\n")
 
+    if not _can_rename_open_files(tmp_path):  # Windows: the open file cannot be set aside, so it is left in place
+        assert kind == "session-env"
+        assert env.read_text(encoding="utf-8") == "# empty\nLATE_KEY=written-after-the-save\n"
+        assert not list(tmp_path.glob(".env.previous-*"))
+        return
     assert kind == "env"
     [kept] = tmp_path.glob(".env.previous-*")
     assert "LATE_KEY=written-after-the-save" in kept.read_text(encoding="utf-8")
     assert "WANDB_API_KEY=" in env.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- putting the old .env back needs no new access list
+
+
+def _no_links_and_refused_publication(monkeypatch: pytest.MonkeyPatch, env: Path) -> None:
+    """A filesystem without hard links on which the file published at ``env`` cannot be made private."""
+    import orama_system.session_secrets as session_secrets_mod
+
+    real = session_secrets_mod._restrict
+
+    def unsupported(*_args: object, **_kwargs: object) -> None:
+        raise OSError("hard links are not supported here")
+
+    def refused(path: Path, *, directory: bool = False) -> None:
+        if path == env:
+            raise SessionSecretsError("cannot restrict access to %s" % path.name)
+        real(path, directory=directory)
+
+    monkeypatch.setattr(os, "link", unsupported)
+    monkeypatch.setattr(session_secrets_mod, "_restrict", refused)
+
+
+def test_a_refused_publication_puts_the_old_env_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env, store = _race_store(tmp_path)
+    before = env.read_bytes()
+    if os.name == "nt":
+        subprocess.run(
+            [_system_tool("icacls.exe"), str(env), "/grant", "*S-1-1-0:R"], check=True, capture_output=True, timeout=30
+        )
+        access = _acl(env, tmp_path)
+    else:
+        os.chmod(env, 0o640)
+    _no_links_and_refused_publication(monkeypatch, env)
+
+    with pytest.raises(SessionSecretsError, match="cannot restrict access to .env"):
+        store.save(env, None)
+
+    assert env.read_bytes() == before
+    if os.name == "nt":
+        assert _acl(env, tmp_path) == access
+        assert [p.name for p in tmp_path.glob(".env*")] == [".env"]
+    else:
+        assert stat.S_IMODE(env.stat().st_mode) == 0o640
+        [kept] = tmp_path.glob(".env.previous-*")  # a copy was made, so the original stays
+        assert sorted(p.name for p in tmp_path.glob(".env*")) == [".env", kept.name]
+
+
+def test_a_file_that_appears_before_the_restore_wins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env, store = _race_store(tmp_path)
+    before = env.read_bytes()
+    _no_links_and_refused_publication(monkeypatch, env)
+
+    def writer_then_unsupported(source: Path, target: Path) -> None:
+        if Path(source).name.startswith(".env.previous-"):
+            env.write_bytes(b"CONCURRENT_KEY=synthetic\n")
+        raise OSError("hard links are not supported here")
+
+    monkeypatch.setattr(os, "link", writer_then_unsupported)
+
+    with pytest.raises(SessionSecretsError, match="cannot restrict access"):
+        store.save(env, None)
+
+    assert env.read_bytes() == b"CONCURRENT_KEY=synthetic\n"
+    [kept] = tmp_path.glob(".env.previous-*")
+    assert kept.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.glob(".env*")) == [".env", kept.name]
+
+
+def test_a_restore_that_fails_keeps_the_old_file_and_says_where(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from orama_system.session_secrets import EnvNotRestoredError
+
+    env, store = _race_store(tmp_path)
+    before = env.read_bytes()
+    _no_links_and_refused_publication(monkeypatch, env)
+    real_rename, real_read = os.rename, Path.read_bytes
+
+    def rename(source: Path, target: Path) -> None:
+        if Path(source).name.startswith(".env.previous-"):
+            raise PermissionError("synthetic")
+        real_rename(source, target)
+
+    def read_bytes(path: Path) -> bytes:
+        if path.name.startswith(".env.previous-"):
+            raise PermissionError("synthetic")
+        return real_read(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "rename", rename)  # the Windows restore
+        patch.setattr(Path, "read_bytes", read_bytes)  # the POSIX restore
+        with pytest.raises(EnvNotRestoredError) as err:
+            store.save(env, None)
+
+    [kept] = tmp_path.glob(".env.previous-*")
+    assert kept.read_bytes() == before and err.value.kept == kept.name
+    assert [p.name for p in tmp_path.glob(".env*")] == [kept.name]
+    message = str(err.value)
+    assert "cannot restrict access to .env" in message and kept.name in message
+    assert SECRET not in message and "# empty" not in message and str(tmp_path) not in message
+
+
+def test_a_write_that_fails_part_way_leaves_no_partial_secret(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without hard links the new .env is written in place, so a full disk must not leave half of it there."""
+    env, store = _race_store(tmp_path)
+    before = env.read_bytes()
+    real_fdopen = os.fdopen
+
+    def unsupported(*_args: object, **_kwargs: object) -> None:
+        raise OSError("hard links are not supported here")
+
+    class FullDisk:
+        """A file that takes four bytes and then fails, as on a full disk."""
+
+        def __init__(self, handle: BinaryIO) -> None:
+            self._handle = handle
+
+        def __enter__(self) -> FullDisk:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            self._handle.close()
+
+        def write(self, data: bytes) -> None:
+            self._handle.write(data[:4])
+            raise OSError("synthetic: disk full")
+
+    def fdopen(fd: int, mode: str) -> BinaryIO | FullDisk:
+        handle = real_fdopen(fd, mode)
+        return FullDisk(handle) if env.exists() and os.path.samestat(os.fstat(fd), env.stat()) else handle
+
+    monkeypatch.setattr(os, "link", unsupported)
+    monkeypatch.setattr(os, "fdopen", fdopen)
+    if os.name != "nt":  # the POSIX restore copies through the same call; only the publication may fail here
+        monkeypatch.setattr("orama_system.session_secrets._copy_exclusively", lambda a, b: b.write_bytes(a.read_bytes()))
+
+    with pytest.raises(OSError, match="disk full"):
+        store.save(env, None)
+
+    assert env.read_bytes() == before
+
+
+def test_a_partial_copy_is_removed_and_the_source_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from orama_system.session_secrets import _copy_exclusively
+
+    source, target = tmp_path / "aside", tmp_path / "target"
+    source.write_bytes(b"# synthetic\n")
+    _copy_exclusively(source, target)
+    assert target.read_bytes() == source.read_bytes() == b"# synthetic\n"
+    with pytest.raises(FileExistsError):
+        _copy_exclusively(source, target)
+    target.unlink()
+
+    def fails(*_args: object) -> None:
+        raise OSError("synthetic")
+
+    monkeypatch.setattr(os, "chmod", fails)
+    with pytest.raises(OSError, match="synthetic"):
+        _copy_exclusively(source, target)
+    assert not target.exists() and source.read_bytes() == b"# synthetic\n"
+
+
+# ---------------------------------------------------------------- the volume says whether it stores access lists
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows access lists")
+def test_the_volume_of_a_file_and_of_a_folder_is_asked(tmp_path: Path) -> None:
+    from orama_system.session_secrets import _volume_keeps_access_lists
+
+    plain = tmp_path / "plain"
+    plain.write_bytes(b"")
+    assert _volume_keeps_access_lists(plain) and _volume_keeps_access_lists(tmp_path)
+    with pytest.raises(OSError):
+        _volume_keeps_access_lists(tmp_path / "missing")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows access lists")
+@pytest.mark.parametrize("answer", [False, OSError("synthetic API failure")], ids=["no-flag", "api-error"])
+def test_a_volume_without_access_lists_is_refused_before_any_is_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: bool | OSError
+) -> None:
+    """Simulated: there is no FAT volume to test on."""
+    import orama_system.session_secrets as session_secrets_mod
+
+    applied: list[Path] = []
+
+    def volume(path: Path) -> bool:
+        if isinstance(answer, OSError):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(session_secrets_mod, "_volume_keeps_access_lists", volume)
+    monkeypatch.setattr(session_secrets_mod, "_current_user_dacl", lambda path, *, directory: applied.append(path))
+    store = _store(tmp_path)
+
+    with pytest.raises(SessionSecretsError, match="cannot restrict access"):
+        store.set("TOKEN_X", SECRET)
+
+    assert applied == []
+    assert not [path for path in store.path.parent.rglob("*") if path.is_file()]

@@ -26,7 +26,7 @@ def _same_path(actual: str, expected: Path) -> bool:
 @pytest.mark.unit
 def test_explicit_pt_source_overrides_cached_paths(tmp_path: Path) -> None:
     """An operator-selected source wins over a valid but obsolete cached path."""
-    script = (ROOT / "start.sh").read_text()
+    script = (ROOT / "start.sh").read_text(encoding="utf-8")
     resolution = script.split("_discover_pt_dir()", 1)[1]
     resolution = "_discover_pt_dir()" + resolution.split("PT_PORT=${", 1)[0]
     live = tmp_path / "live"
@@ -74,7 +74,7 @@ def test_node_path_uses_npm_prefix_with_spaces(tmp_path: Path) -> None:
 @pytest.mark.unit
 def test_macos_banner_probe_sets_connection_timeout(tmp_path: Path) -> None:
     """Darwin nc needs -G; -w alone does not bound the connection phase."""
-    script = (ROOT / "start.sh").read_text()
+    script = (ROOT / "start.sh").read_text(encoding="utf-8")
     function = "_nc_probe()" + script.split("_nc_probe()", 1)[1].split(
         "  ( _nc_probe localhost", 1
     )[0]

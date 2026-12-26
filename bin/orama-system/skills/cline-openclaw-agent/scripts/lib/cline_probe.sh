@@ -4,21 +4,23 @@
 
 set -euo pipefail
 
-cline_bin=""
-if command -v cline >/dev/null 2>&1; then
-  cline_bin="$(command -v cline)"
-fi
+LIB_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../../../../scripts/lib/json_escape.sh
+source "$LIB_DIR/../../../../scripts/lib/json_escape.sh"
+# shellcheck source=../../../../scripts/lib/find_cline.sh
+source "$LIB_DIR/../../../../scripts/lib/find_cline.sh"
 
 if [[ -z "$cline_bin" ]]; then
   echo '{"present":false}'
   exit 0
 fi
 
-version="$(cline version 2>/dev/null || echo 'unknown')"
+version="$("$cline_bin" version 2>/dev/null || echo 'unknown')"
 providers_file="$HOME/.cline/data/settings/providers.json"
 last_provider=""
 if [[ -f "$providers_file" ]]; then
   last_provider="$(jq -r '.lastUsedProvider // ""' "$providers_file" 2>/dev/null || echo '')"
 fi
 
-echo "{\"present\":true,\"bin\":\"$cline_bin\",\"version\":\"$version\",\"lastUsedProvider\":\"$last_provider\"}"
+printf '{"present":true,"bin":"%s","version":"%s","lastUsedProvider":"%s"}\n' \
+  "$(json_escape "$cline_bin")" "$(json_escape "$version")" "$(json_escape "$last_provider")"

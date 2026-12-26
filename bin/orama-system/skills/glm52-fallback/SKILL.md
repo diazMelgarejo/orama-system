@@ -71,6 +71,9 @@ This script will:
 4. **Opt-in only:** wires env config into zsh/bash profiles when `GLM52_PERSIST_SHELL_PROFILE=1` (runtime `start.sh` already sources the GLM52 env bundle)
 5. Test connection to the BigModel endpoint
 
+`platform/windows/start.ps1` does not load the key from this file; on Windows set
+`GLM52_API_KEY` in the user environment.
+
 > **NEVER hardcode the API key in tracked files.** Read from environment
 > variables only. See `SECURITY.md` — "Read keys from environment variables,
 > not source or tracked config." Logs, docs, PR bodies, and tests must not
@@ -169,6 +172,8 @@ Report only setup status (e.g. "✓ glm-5.3-flash healthy" / "✗ glm-5.3-flash 
   host), live only in local-only files under `~/.openclaw/` — never in tracked files, logs,
   docs, PR text, screenshots, or tests. The public BigModel URL used in this skill and in
   its setup script is not secret.
+- On native Windows `chmod` does not restrict access, so mode 600 protects nothing there
+  ([doc 78 section 2](../../../../docs/v2/78-engineering-baseline-from-v1.md)).
 - See `SECURITY.md` for the full credential hygiene policy.
 
 ## Boundaries

@@ -38,31 +38,25 @@ results:
 
 ### Mandatory Verification Protocol
 
-**BEFORE any commit or push, you MUST:**
+Never write repository files through `create_or_update_file`; edit locally. Before
+commit run `git diff --stat` and `git diff` and check the end of each file; an
+unexpected large deletion means stop and restore.
 
-1. **Re-fetch the file** after writing it:
-   ```bash
-   curl -s https://raw.githubusercontent.com/<org>/<repo>/<branch>/<path> | wc -l
-   ```
+## Purpose
 
-2. **Verify line count** matches expectation (within 5% of original):
-   ```bash
-   # Original file had 818 lines; verify new file has ~800+ lines
-   lines=$(curl -s "$url" | wc -l)
-   [ "$lines" -gt 700 ] || echo "WARNING: File may be truncated!"
-   ```
+Run Moonshot's Kimi Code CLI as a fan-out worker, and check its health with
+`scripts/kimi_status.sh`.
 
-3. **Check for structural integrity** — look for closing blocks, final functions,
-   trailing sections that should exist:
-   ```bash
-   tail -20 /tmp/fetched_file.py   # should show proper end of file
-   ```
+## Boundaries
 
-4. **If truncated:** DO NOT commit. Re-write the complete file from scratch
-   using `get_file_contents` to read the full original first.
+### Always Do
+- Check the diff of every file Kimi changed before using it.
 
-**This check is non-negotiable. The cost of one truncated file in main
-exceeds the cost of 100 verification steps.**
+### Ask First
+- Before a paid run or one that lets Kimi write to a repository.
+
+### Never Do
+- Write repository files through `create_or_update_file`, or push from a fan-out run.
 
 ## Disambiguation
 
@@ -155,7 +149,7 @@ command -v kimi >/dev/null 2>&1 || { echo "kimi not installed — see kimi-agent
 (Moonshot cloud device-code OAuth) — `kimi doctor` now reports both config
 files `OK`, and `kimi provider list` shows:
 
-```
+```text
 managed:kimi-code  type=kimi  models=2  source=oauth
 Default model: kimi-code/kimi-for-coding
 ```
@@ -213,7 +207,7 @@ wait   # collect when done
 answer-only stdout.** A real smoke test (`kimi -p "Reply with exactly:
 KIMI_READY"`) returned:
 
-```
+```text
 • The user wants exactly "KIMI_READY". I should reply with that exact text, no tools.
 
 • KIMI_READY
@@ -320,7 +314,7 @@ count; verified `0 → 3` across the `kimi login` transition.
 
 ## Agent Client Protocol (ACP)
 
-```
+```text
 Usage: kimi acp [options]
 Run kimi-code as an Agent Client Protocol (ACP) server over stdio.
 
@@ -390,8 +384,8 @@ kimi upgrade   # alias: kimi update
   fan-out row): [`../hermes-harness/references/platform-affinity-routing.md`](../hermes-harness/references/platform-affinity-routing.md)
 - Sibling fan-out agent (fuller precedent for this skill's structure):
   [`../cursor-agent/SKILL.md`](../cursor-agent/SKILL.md)
-- Local-first fallback doctrine: [`../../../SKILL.md § Local API Fallback`](../../../SKILL.md)
-- orama-system Stage 4 dispatch pattern: [`../../../SKILL.md § MODE 2 Stage 4`](../../../SKILL.md)
+- Local-first fallback doctrine: [`../../SKILL.md § Local API Fallback`](../../SKILL.md)
+- orama-system Stage 4 dispatch pattern: [`../../SKILL.md § MODE 2 Stage 4`](../../SKILL.md)
 
 ## Open Items (do not silently resolve — surface to user)
 

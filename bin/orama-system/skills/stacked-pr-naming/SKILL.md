@@ -63,7 +63,10 @@ Keep stacked work mergeable: one logical fix per PR, `PR(N+1)` rebased on
 2. Order work to **minimize conflicts** (lineage/sync first, then isolated
    deps, then docs).
 3. Create `stack/00-…` from `origin/<integration-base>`.
-4. Create `stack/(N+1)-…` from `stack/NN-…` after `NN` is pushed.
+4. Create `stack/(N+1)-…` from `stack/NN-…` after `NN` is pushed (open every stack PR as a draft;
+   push once per round). Check the workflow's `pull_request` branch filter first: where it lists only
+   the integration base (Perpetua-Tools), keep every base on it, stack by ancestry and say
+   "merge bottom-up".
 5. Title `[NN/TT → <integration-base>] <type>: <summary>`.
 6. Put `Stack` / `GitHub base` / `Depends on` on the first lines of the PR
    body (Cursor agents: **comment** later updates — `cursor-pr-body`).

@@ -4,7 +4,6 @@ from __future__ import annotations
 import email.message
 import json
 import os
-import stat
 import threading
 import urllib.error
 import urllib.request
@@ -13,7 +12,7 @@ from typing import Callable, Iterator
 
 import pytest
 
-from cline_wandb_fixtures import Upstream, launcher, part
+from cline_wandb_fixtures import Upstream, install_fake_cline, launcher, part
 
 pytestmark = pytest.mark.unit
 
@@ -30,16 +29,8 @@ def fake_upstream() -> Iterator[tuple[Upstream, str]]:
     server.server_close()
 
 
-def _make_stub_cline(bindir: Path, python_body: str) -> Path:
-    bindir.mkdir(parents=True, exist_ok=True)
-    script = bindir / "cline"
-    script.write_text(
-        f"#!/usr/bin/env python3\n"
-        f"import json, sys, urllib.request\n"
-        f"{python_body}\n"
-    )
-    script.chmod(script.stat().st_mode | stat.S_IXUSR)
-    return script
+def _make_stub_cline(bindir: Path, python_body: str) -> None:
+    install_fake_cline(bindir, f"import json, sys, urllib.request\n{python_body}\n")
 
 
 def test_cumulative_output_limit_terminates_child_fail_closed(

@@ -27,13 +27,13 @@ co_author: Cloud Kimi Agent <cloud-kimi-agent@kimi.ai>
 
 ## Purpose
 
-Track liveness of distributed agents via heartbeat events and automatically release stale claims from dead agents.
+Track liveness of distributed agents via heartbeat events and report stale claims of dead agents. Claims are held, not released: silence does not prove the worker stopped.
 
 ## When to Use
 
 - An agent has not checked in and may be hung or dead.
 - You need to list, check, pulse, or kill an agent through `scripts/agent_coordination.py heartbeat ...`.
-- You need to auto-release claims held by agents that have been dead for 30+ minutes.
+- You need to list claims held by agents that have been dead for 30+ minutes.
 
 ## Core Concepts
 
@@ -44,7 +44,7 @@ Liveness states are defined in `orchestrator/heartbeat_monitor.py`:
 | **ACTIVE** | < 60 s | Agent is actively working |
 | **IDLE** | 60-300 s | Registered but idle |
 | **STALLED** | 300-1800 s | Likely hung; review needed |
-| **DEAD** | > 1800 s | Presumed dead; auto-cleanup triggers |
+| **DEAD** | > 1800 s | Presumed dead; stale claims are recorded and held |
 
 ## Instructions
 
@@ -79,10 +79,9 @@ Liveness states are defined in `orchestrator/heartbeat_monitor.py`:
    ```
 
 5. **Auto-cleanup**
-   Follow step 6 before `cleanup_stale_claims(bus)` or the dashboard path that
-   releases claims from DEAD agents. Only the live claimant may queue-fail its
-   own claim. Cleanup can requeue exhausted work. Do not pulse or queue-fail a
-   claim for an agent you do not control.
+   `heartbeat cleanup` / `cleanup_stale_claims(bus)` records stale candidates and
+   holds them. Expect `no stale claims released`. Follow step 6 first. Only the
+   live claimant may queue-fail its own claim.
 
 6. **Quiesce before global cleanup**
    Pause new restarts and queue mutations before a global cleanup. Let a
@@ -90,17 +89,15 @@ Liveness states are defined in `orchestrator/heartbeat_monitor.py`:
    allows it. If it is still active after a bounded drain, ask the user
    whether to stop it. Do not wait without a bound.
    Only the live claimant may queue-fail its own claim. Do not queue-fail a
-   claim held by a peer. A dead claimant's job-queue claim is released by the
-   explicit cleanup path, not by acting as that claimant. Cleanup can requeue
-   exhausted work, so read the board again and do not treat a requeued
-   exhausted row as fresh work. Do not pulse a claim for an agent you do not
+   claim held by a peer. Cleanup holds a dead claimant's claim; do not act as
+   that claimant to release it. Do not pulse a claim for an agent you do not
    control.
 
 ## Boundaries
 
 ### Always Do
 - Verify liveness before treating an agent as dead.
-- Emit release events when auto-cleaning claims.
+- Record stale claims; never treat a held claim as released.
 - Log the reason when force-killing an agent.
 
 ### Ask First

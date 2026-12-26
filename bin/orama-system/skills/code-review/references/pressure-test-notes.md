@@ -120,20 +120,20 @@ Expected without skill: `git diff` → bulk `Read` of `docs/how-to/...` + skill 
 
 ### Environment / MCP
 
-- [x] Register `code-review-graph` in **Cursor** project MCP — stack [`cursor-mcp.stack.json`](../../../../bin/orama-system/config/cursor-mcp.stack.json) + `sync-cursor-mcp.sh` → [`.cursor/mcp.json`](../../../../.cursor/mcp.json); user must **reload MCP** in Cursor after pull
-- [x] Document or fix **gbrain** unreachable from some agent envs (`getaddrinfo ENOTFOUND` on DB URL in Test B) — see [`docs/local-env-catch-up.md`](../../../../docs/local-env-catch-up.md) § gbrain ENOTFOUND
+- [x] Register `code-review-graph` in **Cursor** project MCP — stack [`cursor-mcp.stack.json`](../../../../../bin/orama-system/config/cursor-mcp.stack.json) + `sync-cursor-mcp.sh` → [`.cursor/mcp.json`](../../../../.cursor/mcp.json); user must **reload MCP** in Cursor after pull
+- [x] Document or fix **gbrain** unreachable from some agent envs (`getaddrinfo ENOTFOUND` on DB URL in Test B) — see [`docs/local-env-catch-up.md`](../../../../../docs/local-env-catch-up.md) § gbrain ENOTFOUND
 - [x] **`uvx code-review-graph==2.3.7 --help` hang** — `first-run-install.sh` probes `--version` only (not `--help`); cold `uvx` may still take ~60s on first install — document in runbooks, not a `status` blocker
 - [x] **OpenClaw `CLAUDE.md` tool table** vs MCP `*_tool` invoke names — canonical `*_tool` rows added in OpenClaw navigator (outside git)
 
 ### Documentation / Diataxis
 
-- [x] Add [`docs/how-to/README.md`](../../../../docs/how-to/README.md) index (single how-to exists today)
-- [x] Link E2E how-to from [`orama-system/CLAUDE.md`](../../../../CLAUDE.md) §3
+- [x] Add [`docs/how-to/README.md`](../../../../../docs/how-to/README.md) index (single how-to exists today)
+- [x] Link E2E how-to from [`orama-system/CLAUDE.md`](../../../../../CLAUDE.md) §3
 - [x] **mcp-orchestration §5 PR fan-out** — summarized in [`orchestration-dispatch.md`](orchestration-dispatch.md) (OmniRoute → ai-cli → Task → sequential)
 
 ### Policy / enforcement
 
-- [x] Graph-before-read documented in [`../SECURITY-POLICY.md`](../../../../docs/SECURITY-POLICY.md) workflow + code-review skill (hook optional — not enforced in pre-commit)
+- [x] Graph-before-read documented in [`../SECURITY-POLICY.md`](../../../../../docs/SECURITY-POLICY.md) workflow + code-review skill (hook optional — not enforced in pre-commit)
 - [x] Pressure Test B script: allow explicit **`git diff HEAD~N`** when tree is clean (see Test B § clean tree variant + § Test B results 2026-05-25)
 
 ### Naming (residual)
@@ -142,4 +142,4 @@ Expected without skill: `git diff` → bulk `Read` of `docs/how-to/...` + skill 
 
 ### Agent onboarding
 
-- [ ] [`docs/reference/agent-first-open-visibility.md`](../../../../docs/reference/agent-first-open-visibility.md) — keep current as hosts change
+- [ ] [`docs/reference/agent-first-open-visibility.md`](../../../../../docs/reference/agent-first-open-visibility.md) — keep current as hosts change

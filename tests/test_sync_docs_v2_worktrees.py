@@ -33,30 +33,30 @@ class PointerWorktreeTests(unittest.TestCase):
             )
             self.assertTrue((linked / ".git").is_file())
             generated = subprocess.run(
-                ["bash", str(SCRIPT), str(linked)], env=env, capture_output=True, text=True,
+                ["bash", str(SCRIPT), str(linked)], env=env, capture_output=True, text=True, encoding="utf-8",
             )
             self.assertEqual(generated.returncode, 0, generated.stderr)
             pointer = linked / "docs/adr/ADR-002-multi-llm-router-caching-batching-decorator.md"
             self.assertTrue(pointer.is_file(), generated.stderr)
             checked = subprocess.run(
-                ["bash", str(SCRIPT), "--check", str(linked)], env=env, capture_output=True, text=True,
+                ["bash", str(SCRIPT), "--check", str(linked)], env=env, capture_output=True, text=True, encoding="utf-8",
             )
             self.assertEqual(checked.returncode, 0, checked.stderr)
             wrapper_env = {**env, "PERPETUA_TOOLS_ROOT": str(linked),
                            "GIT_DIR": str(root / "missing-git-dir"),
                            "GIT_WORK_TREE": str(root / "missing-worktree")}
             wrapper_check = subprocess.run(
-                ["bash", str(WRAPPER)], env=wrapper_env, capture_output=True, text=True,
+                ["bash", str(WRAPPER)], env=wrapper_env, capture_output=True, text=True, encoding="utf-8",
             )
             self.assertEqual(wrapper_check.returncode, 0, wrapper_check.stderr)
             self.assertIn("in sync", wrapper_check.stdout)
             pointer.write_text("stale pointer\n", encoding="utf-8")
             drift = subprocess.run(
-                ["bash", str(SCRIPT), "--check", str(linked)], env=env, capture_output=True, text=True,
+                ["bash", str(SCRIPT), "--check", str(linked)], env=env, capture_output=True, text=True, encoding="utf-8",
             )
             self.assertNotEqual(drift.returncode, 0)
             wrapper_drift = subprocess.run(
-                ["bash", str(WRAPPER)], env=wrapper_env, capture_output=True, text=True,
+                ["bash", str(WRAPPER)], env=wrapper_env, capture_output=True, text=True, encoding="utf-8",
             )
             self.assertNotEqual(wrapper_drift.returncode, 0, wrapper_drift.stderr)
             self.assertIn("DRIFT:", wrapper_drift.stderr)

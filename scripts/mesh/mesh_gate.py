@@ -11,7 +11,8 @@ def gossip_secret_configured(repo_root: Path) -> bool:
     """True when GOSSIP_SHARED_SECRET is set in env or .env.local (last wins)."""
     if os.environ.get("GOSSIP_SHARED_SECRET", "").strip():
         return True
-    mesh_dir = repo_root / "scripts" / "mesh"
+    # The helper sits beside this file; ``repo_root`` only says whose .env.local to read.
+    mesh_dir = Path(__file__).resolve().parent
     if str(mesh_dir) not in sys.path:
         sys.path.insert(0, str(mesh_dir))
     from dotenv_merge import read_dotenv_key

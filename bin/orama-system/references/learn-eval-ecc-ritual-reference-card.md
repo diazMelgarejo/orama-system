@@ -17,7 +17,7 @@
 
 | Step | Action | Artifact |
 | --- | --- | --- |
-| 1 | Close incident → append lesson | `.agent/memory/semantic/lessons.jsonl` + episodic row |
+| 1 | Close incident → record the lesson with Perpetua-Tools `.agent/tools/learn.py` | `.agent/memory/semantic/lessons.jsonl` + episodic row |
 | 2 | Write working doc with PR refs + evidence | `.agent/memory/working/<TOPIC>.md` |
 | 3 | Curate 2–4 instincts | `.claude/homunculus/instincts/inherited/<stack>-<date>.yaml` |
 | 4 | Import locally | `/instinct-import <yaml> --dry-run` then `--force` |
@@ -70,8 +70,10 @@ After `/learn-eval` verdict **Save** or **Absorb**:
 git pull origin main
 /instinct-import .claude/homunculus/instincts/inherited/<bundle-or-session>.yaml
 /instinct-status
-git add -A && git commit -m "chore(ecc): post-merge instinct import sync $(date +%Y-%m-%d)"
-git push origin main
+git switch -c <yyyy-mm-dd-NNN-ecc-sync>
+git add .claude/homunculus/instincts
+TZ=UTC0 git commit -m "chore(ecc): post-merge instinct import sync"
+git push -u origin HEAD && gh pr create --draft --fill   # push once; the operator merges
 ```
 
 See `bin/orama-system/skills/ecc-sync/SKILL.md`.

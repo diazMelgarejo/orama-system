@@ -26,7 +26,7 @@ allowed-tools: bash, file-operations
 
 ## Purpose
 
-Installs the full MCP orchestration stack defined in the canonical `bin/orama-system/mcp-orchestration/SKILL.md`:
+Installs the full MCP orchestration stack defined in the canonical `bin/orama-system/skills/mcp-orchestration/SKILL.md`:
 ai-cli-mcp (PID-tracked background workers), the registrations needed by Claude
 Code and the OpenClaw outbound registry, and Gemini only when the analyzer lane
 is explicitly requested. OpenRouter is the first-class default worker fallback
@@ -222,19 +222,18 @@ Output: Each command printed as "[dry-run] <cmd>" — nothing executed
 
 ## References
 
-- [`scripts/install-mcp-stack.sh`](../scripts/install-mcp-stack.sh) — the installer
-- [`MCP-INSTALL-PLAN.md`](../../../../MCP-INSTALL-PLAN.md) — full autoplan review with 16 decisions
-- [`skill-architecture-guide.md`](../references/skill-architecture-guide.md) — frontmatter spec
+- [`scripts/install-mcp-stack.sh`](../../scripts/install-mcp-stack.sh) — the installer
+- [`skill-architecture-guide.md`](../../references/skill-architecture-guide.md) — frontmatter spec
 
 ## code-review-graph + gbrain Installation
 
-See [`../references/first-run-install.md`](../references/first-run-install.md) §§ 0.4–0.5.1 for code-review-graph and gbrain. Run platform bootstrap first: [`../scripts/first-run-install.sh`](../scripts/first-run-install.sh). Embedding bootstrap: `scripts/setup-embeddings` ([`references/setup-embeddings.md`](references/setup-embeddings.md)).
+See [`../../references/first-run-install.md`](../../references/first-run-install.md) §§ 0.4–0.5.1 for code-review-graph and gbrain. Run platform bootstrap first: [`../../scripts/first-run-install.sh`](../../scripts/first-run-install.sh). Embedding bootstrap: `scripts/setup-embeddings` ([`references/setup-embeddings.md`](references/setup-embeddings.md)).
 
-**End-to-end path (bootstrap → graph → review):** [`../../docs/how-to/first-run-and-code-review.md`](../../docs/how-to/first-run-and-code-review.md)
+**End-to-end path (bootstrap → graph → review):** [`../../../../docs/how-to/first-run-and-code-review.md`](../../../../docs/how-to/first-run-and-code-review.md)
 
 **RAG parity (CLI + Desktop) — single enforcer:** RAG semantic search must be wired in BOTH the Claude Code CLI and the Claude Desktop app. Do NOT hand-edit configs per skill — run the canonical `python3 $REPO/scripts/ensure-rag-mcp.py [--apply]` (idempotent; checks/repairs gbrain + code-review-graph in both `claude mcp` and `claude_desktop_config.json`, absolute paths). `start.sh` runs it via `bootstrap-environment.sh`. Restart Claude Desktop after a first apply.
 
-**PR multi-lens review:** after MCP stack is up, use [`../skills/code-review/references/review-lenses-pr.md`](../skills/code-review/references/review-lenses-pr.md) with dispatch in [`../skills/code-review/references/orchestration-dispatch.md`](../skills/code-review/references/orchestration-dispatch.md) and [`~/.claude/skills/mcp-orchestration/SKILL.md`](~/.claude/skills/mcp-orchestration/SKILL.md) §5 (PR multi-lens code review).
+**PR multi-lens review:** after MCP stack is up, use [`../code-review/references/review-lenses-pr.md`](../code-review/references/review-lenses-pr.md) with dispatch in [`../code-review/references/orchestration-dispatch.md`](../code-review/references/orchestration-dispatch.md) and [`~/.claude/skills/mcp-orchestration/SKILL.md`](~/.claude/skills/mcp-orchestration/SKILL.md) §5 (PR multi-lens code review).
 
 ## Fork Self-Heal — keep our gstack/gbrain fixes applied across upgrades
 
@@ -244,7 +243,7 @@ data-loss guard, [garrytan/gstack#1827](https://github.com/garrytan/gstack/pull/
 an upgrade silently reverts it and the bug returns. The fork self-heal re-applies
 our patches after any upgrade, idempotently and fail-closed.
 
-- **Driver:** [`../../../scripts/fork-patches/apply-fork-patches.sh`](../../../scripts/fork-patches/apply-fork-patches.sh)
+- **Driver:** [`../../../../scripts/fork-patches/apply-fork-patches.sh`](../../../../scripts/fork-patches/apply-fork-patches.sh)
 - **Registry:** `scripts/fork-patches/patches/<id>.patch` + `<id>.meta` (TARGET, MARKERS, VERIFY). Drop a new pair in to register a fork patch.
 - **Detection-gated:** if the fix is already present (we patched it, or upstream merged it — `MARKERS` grep, or the patch reverse-applies), it is a **silent no-op**. It only does real work right after an upgrade clobbered the fix.
 - **Safe:** `git apply --check` → apply → `--3way` on line drift; **atomic** (never half-applies); on conflict/drift it warns LOUDLY and rolls back the patch's files (never a blind clobber that regresses other upstream changes); after applying it runs `VERIFY` (e.g. `bun test`) and rolls back on failure.
@@ -259,4 +258,4 @@ bash "$ORAMA_ROOT/scripts/fork-patches/apply-fork-patches.sh"
 **Retire a patch** once its upstream PR merges: delete its `.patch` + `.meta`
 (the `MARKERS` grep already makes it a no-op, so retirement is just cleanup).
 
-Embodies the **Fail-Closed Trust Boundary** principle ([`../../../docs/reference/multi-channel-steelman.md`](../../../docs/reference/multi-channel-steelman.md)): prove the action is safe before taking it; if you cannot prove it, do nothing.
+Embodies the **Fail-Closed Trust Boundary** principle ([`../../../../docs/reference/multi-channel-steelman.md`](../../../../docs/reference/multi-channel-steelman.md)): prove the action is safe before taking it; if you cannot prove it, do nothing.

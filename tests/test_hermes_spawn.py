@@ -55,6 +55,7 @@ def _run_spawn(
         env=merged,
         capture_output=True,
         text=True,
+        encoding="utf-8",  # the script prints emoji; Windows would decode them as cp1252
         timeout=timeout,
         check=False,
     )

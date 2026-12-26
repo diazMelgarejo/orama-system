@@ -16,7 +16,7 @@ import tempfile
 START = "<!-- oramaclaw:generated:start -->"
 END = "<!-- oramaclaw:generated:end -->"
 CANONICAL_WORKSPACE = Path.home() / ".openclaw" / "agents" / "cline-agent"
-MODEL = "openrouter/z-ai/glm-5.3-flash"
+MODEL = "openrouter/free"
 
 
 def parse_args() -> argparse.Namespace:
@@ -114,7 +114,7 @@ def main() -> None:
                     "## Cline Identity",
                     "- Name: Cline Agent",
                     "- Role: dedicated Cline CLI execution sub-agent",
-                    f"- Model: `{MODEL}` (mirrors Cline's `cline-pass/glm-5.3-flash`)",
+                    f"- Model: `{MODEL}` (Cline itself runs `cline-pass/glm-5.3-flash`)",
                     f"- Thinking: `{args.effort}`",
                 )
             ),
@@ -140,7 +140,7 @@ def main() -> None:
                     "- Use OpenClaw's `coding` tool profile.",
                     '- Exec: `cline "task" --json --auto-approve true -c <dir> -P cline-pass -m cline-pass/glm-5.3-flash`',
                     "- ACP: `openclaw acp client --server cline --server-args --acp --cwd <dir>`",
-                    "- MCP: `openclaw mcp serve` then `cline mcp install openclaw -- npx -y openclaw mcp serve`",
+                    "- MCP: `openclaw mcp serve` then register it in Cline with launch command `openclaw mcp serve`",
                     "- Treat remote writes, deployments, and public communication as approval-required operations.",
                 )
             ),

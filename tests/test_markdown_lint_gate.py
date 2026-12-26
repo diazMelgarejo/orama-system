@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -43,13 +44,26 @@ def git(repo: Path, *args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
 
 
+def link_directory(target: Path, link: Path) -> None:
+    """Symlink a directory, or junction it where Windows withholds the symlink privilege."""
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     """Create an isolated repository with the real local linter available."""
     (tmp_path / "scripts/git").mkdir(parents=True)
     shutil.copy(ROOT / "scripts/git/markdown_lint.py", tmp_path / "scripts/git")
     shutil.copy(ROOT / ".markdownlint-cli2.jsonc", tmp_path)
-    (tmp_path / "node_modules").symlink_to(ROOT / "node_modules", target_is_directory=True)
+    if (ROOT / "node_modules").is_dir():  # absent until installed; a junction needs a target
+        link_directory(ROOT / "node_modules", tmp_path / "node_modules")
     git(tmp_path, "init", "-q")
     git(tmp_path, "config", "user.email", "test@example.com")
     git(tmp_path, "config", "user.name", "Test")
@@ -65,7 +79,7 @@ def commit(repo: Path) -> str:
 
 def run(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """Run the Markdown gate and capture its output."""
-    return subprocess.run(["python3", "scripts/git/markdown_lint.py", *args], cwd=repo,
+    return subprocess.run([sys.executable, "scripts/git/markdown_lint.py", *args], cwd=repo,
                           text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
@@ -108,14 +122,16 @@ def test_zero_linter_count_fails_closed(repo: Path) -> None:
     """A linter reporting zero checked files cannot pass the gate."""
     (repo / "good.md").write_text("# Good\n")
     commit(repo)
-    (repo / "node_modules").unlink()
+    (repo / "node_modules").unlink(missing_ok=True)
     binary = repo / "node_modules/.bin/markdownlint-cli2"
     binary.parent.mkdir(parents=True)
     binary.write_text("#!/bin/sh\necho 'Linting: 0 file(s)'\n")
     os.chmod(binary, 0o755)
     package = repo / "node_modules/markdownlint-cli2/package.json"
     package.parent.mkdir()
-    package.write_text('{"version": "0.17.2"}')
+    package.write_text('{"version": "0.17.2", "bin": {"markdownlint-cli2": "entry.mjs"}}')
+    (package.parent / "entry.mjs").write_text("console.log('Linting: 0 file(s)');\n")  # Windows runs this
     result = run(repo, "debt")
     assert result.returncode != 0
+    assert "Linting: 0 file(s)" in result.stdout  # the fake ran, so the count was judged
     assert "expected 1 files" in result.stdout

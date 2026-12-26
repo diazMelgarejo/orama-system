@@ -1,9 +1,16 @@
 # 04 — Build Order (GPT Phase 1–4 + lift-from-v1 mapping)
 
-> **Repository standard:** everything executable lives under `/src`; no root-level `scripts`/`tests`/`tools`/`examples`; data output and produced binaries stay `.gitignore`d, never committed with secrets, personal paths, or SecOps material. Additive — see [`46-repository-standard.md`](46-repository-standard.md).
+> **Repository standard:** everything executable lives under `/src`; no root-level
+> `scripts`/`tests`/`tools`/`examples`; data output and produced binaries stay `.gitignore`d, never
+> committed with secrets, personal paths, or SecOps material. Additive — see
+> [`46-repository-standard.md`](46-repository-standard.md).
 > Implements D9 plus D16. Sequence: security foundation → primitives → graph
 > engine → HTTP surface → parity/security tests.
 > Lift battle-tested code from today's `orama-system` where it fits.
+>
+> **New repository:** also follow [78 - Engineering Baseline from
+> v1](78-engineering-baseline-from-v1.md), section 5
+> (proposal until the operator merges it).
 
 ---
 
@@ -24,7 +31,9 @@ platform features.
 
 ## Phase 0 — Repository Initialization ✅ DONE (2026-05-02)
 
-The 3 new repositories (\`agate\`, \`oramasys\`, \`perpetua-core\`) have been initialized under `<v2-workspace>/`. Initial code for state, LLM client, policy, and the MiniGraph engine has been committed.
+The 3 new repositories (\`agate\`, \`oramasys\`, \`perpetua-core\`) have been initialized under
+`<v2-workspace>/`. Initial code for state, LLM client, policy, and the MiniGraph engine has been
+committed.
 
 ---
 
@@ -51,12 +60,14 @@ Exit criteria:
 
 ## Phase 1 — Primitives Hardening (\`perpetua-core\`) ✅ DONE (2026-05-01)
 
-**Shipped:** \`oramasys/perpetua-core\` commit \`2f717f5\` — async \`GossipBus\` (aiosqlite), all 6 \`graph/plugins/\` implemented, 32 tests passing (Python 3.11+).
+**Shipped:** \`oramasys/perpetua-core\` commit \`2f717f5\` — async \`GossipBus\` (aiosqlite), all 6
+\`graph/plugins/\` implemented, 32 tests passing (Python 3.11+).
 See \`15-phase1-as-built.md\` for full module table and OQ resolutions.
 
 ## Phase 2 — Engine & Safety Integration (`perpetua-core/graph/`) — ✅ DONE (2026-05-17, RC-1)
 
 **Done (shipped in `2f717f5` + RC-1 `56f2a6d`):**
+
 - `GraphPlugin` protocol: all 6 plugins in `graph/plugins/`
 - Conditional edges (callable in `add_edge`)
 - HITL interrupts (duck-typed `Interrupt` exception)
@@ -71,6 +82,7 @@ See \`15-phase1-as-built.md\` for full module table and OQ resolutions.
 - Hypothesis property tests for engine invariants ✅ (RC-1, Task 15)
 
 **Not yet done (deferred to Phase 3 setup):**
+
 - Sentinel Node for SWARM misalignment monitoring
 
 Phase 2 is effectively complete. Branch `feat/salvage-plugins-rc1` at
@@ -99,6 +111,7 @@ v1.0 RC can be marked superseded for the kernel + glass-window scope (non-kernel
 modules continue to be carried forward separately).
 
 Acceptance:
+
 - `pytest oramasys/tests/test_parity.py` green against fixtures captured from
   v1.0 RC runs.
 - LM Studio LAN integration: same prompt routed through v2.0 graph hits the same
@@ -118,11 +131,14 @@ These gates are mandatory before Phase 4 is considered complete:
 | `test_*_works_from_unrelated_cwd` | `oramasys/tests/test_start_sh.py` | symlinks landing in caller's CWD instead of `$SCRIPT_DIR` |
 | **Multi-agent review pass** | CI pipeline step | run Codex or Gemini over kernel diff before merge; log new findings to LESSONS.md |
 
-See `11-idempotency-and-guard-patterns.md` §§2–4 for reference implementations and §6 for the 3-pass review pipeline design.
+See `11-idempotency-and-guard-patterns.md` §§2–4 for reference implementations and §6 for the 3-pass
+review pipeline design.
 
 ### Phase 4 mandatory accountability CI gates
 
-The following gates must be green before parity is declared and v2.0 is released. They verify the five-rule Human Accountability Framework is structurally enforced — not just documented (see `03-safety-v2.5.md` §Human Accountability Framework):
+The following gates must be green before parity is declared and v2.0 is released. They verify the
+five-rule Human Accountability Framework is structurally enforced — not just documented (see
+`03-safety-v2.5.md` §Human Accountability Framework):
 
 | Gate | Test | Rule enforced |
 |------|------|---------------|

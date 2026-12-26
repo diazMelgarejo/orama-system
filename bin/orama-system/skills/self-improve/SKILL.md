@@ -34,26 +34,6 @@ is in `docs/v2/56-anamnesis-runtime-memory-migration.md`.
 
 ---
 
-## Version Guard (run first)
-
-```python
-BUNDLED = '1.0.0'
-# Skip write if installed version is already newer
-def _ver(path):
-    import pathlib
-    for line in pathlib.Path(path).read_text().splitlines():
-        if line.strip().startswith("version:"):
-            return tuple(int(x) for x in line.split(":",1)[1].strip().strip('"\'').split("."))
-    return (0, 0, 0)
-
-skill_path = ".claude/skills/self-improve/SKILL.md"
-if _ver(skill_path) >= tuple(int(x) for x in BUNDLED.split(".")):
-    print(f"skip — already at {BUNDLED}")
-    exit(0)
-```
-
----
-
 ## Step 1 — Read Current Knowledge Base
 
 ```bash
@@ -156,14 +136,14 @@ Which? (A/B/C)
 
 ```bash
 # Capture through the stable controller, which delegates to PT learn.py.
-PERPETUA_TOOLS_ROOT=/path/to/Perpetua-Tools \
-  python bin/orama-system/scripts/capture_lesson.py --quick --pattern "[Pattern]"
+export PERPETUA_TOOLS_ROOT=/path/to/Perpetua-Tools
+python bin/orama-system/scripts/capture_lesson.py --quick --pattern "[Pattern]"
 
-# Stage and commit
-git add .agent/memory
-git commit -m "docs(lessons): crystallize session learnings [self-improve]
+# Stage and commit where the lesson was written, with a UTC date
+git -C "$PERPETUA_TOOLS_ROOT" add .agent/memory
+TZ=UTC0 git -C "$PERPETUA_TOOLS_ROOT" commit -m "docs(lessons): crystallize session learnings [self-improve]
 
-Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>"
+Co-Authored-By: <the agent that did the work>"
 
 # Never push automatically. Re-run the portable-memory guard after approval;
 # a human must approve any push unless an explicit policy override is configured.

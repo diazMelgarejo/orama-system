@@ -37,14 +37,14 @@ restarts via an `openclaw cron` job (`mac-orchestrator-pulse`), not a manual loo
   etc.) differs from what a raw JSON example might suggest and an invalid shape
   silently breaks the live gateway (see `lesson_67ddcb4837f2` in PT's semantic
   memory). Full cadence rationale + commands:
-  [`../../../../docs/how-to/openclaw-hermes-cross-harness-wiring.md`](../../../../docs/how-to/openclaw-hermes-cross-harness-wiring.md)
+  [`../../../../docs/how-to/openclaw-hermes-cross-harness-wiring.md`](../../../../../docs/how-to/openclaw-hermes-cross-harness-wiring.md)
   § 11.
 
 ## Universal Invocation Protocol
 
 Hermes and OpenClaw are co-equal harness adapters over one canonical skill corpus.
 All dispatch must normalize to the cross-harness contract in
-[`references/hermes-universal-invocation-protocol.md`](references/hermes-universal-invocation-protocol.md)
+[`references/hermes-universal-invocation-protocol.md`](hermes-universal-invocation-protocol.md)
 (harmonized with `openclaw-skills/references/universal-skill-protocol.md`).
 
 ### Core envelope (L3 intent — required)
@@ -133,7 +133,7 @@ Established 2026-07-22 during a frugality/privacy-gate + repo-hygiene
 close-out session — see `references/results/mac-2026-07-22-frugality-p3-
 and-repo-closeout-status.md` for a worked example of both mechanisms used
 together. **Step-by-step Hermes recipe:**
-[`references/update-all-agents-comms.md`](references/update-all-agents-comms.md).
+[`references/update-all-agents-comms.md`](update-all-agents-comms.md).
 Corollary: check the board while waiting on any background
 process (a push, a test run, another agent's job) — don't idle.
 
@@ -147,8 +147,8 @@ Thin local wrappers point at canonical command cards. Never cache full skill bod
 | `pt-orama-review` | `commands/pt-orama-review/SKILL.md` | Hermes / Codex | Findings-first review |
 | `pt-orama-delegate` | `commands/pt-orama-delegate/SKILL.md` | Hermes / AGY | Bounded delegation |
 | `pt-hardware-policy` | `commands/pt-hardware-policy/SKILL.md` | Hermes | `hardware-affinity-gate` edge |
-| `lan-peer-self-talk` | `commands/lan-peer-self-talk/SKILL.md` | Hermes | Mac↔Win LAN peer — [operator playbook](references/lan-peer-self-talk.md#operator-playbook) |
-| `windows-hermes-setup` | `commands/windows-hermes-setup/SKILL.md` | Hermes | Windows PATH, ECC doctor, partner CLI — [playbook](references/windows-hermes-setup.md) |
+| `lan-peer-self-talk` | `commands/lan-peer-self-talk/SKILL.md` | Hermes | Mac↔Win LAN peer — [operator playbook](lan-peer-self-talk.md#operator-playbook) |
+| `windows-hermes-setup` | `commands/windows-hermes-setup/SKILL.md` | Hermes | Windows PATH, ECC doctor, partner CLI — [playbook](windows-hermes-setup.md) |
 | `pt-orama-lesson-mining` | `commands/pt-orama-lesson-mining/SKILL.md` | Hermes / Codex | **Optional** — session insight graduation; not installed by default |
 | `hermes-harness` | `SKILL.md` (this file) | Hermes | Install / provider / import |
 | `local-inference` | `../local-inference/SKILL.md` | Hermes | Redirect stub |
@@ -190,13 +190,13 @@ Partner canaries: `python bin\orama-system\skills\hermes-harness\scripts\verify_
 ## Windows Bring-Up
 
 Canonical setup playbook (absorbed from Hermes self-improve `windows-hermes-setup`):
-[`references/windows-hermes-setup.md`](references/windows-hermes-setup.md).
+[`references/windows-hermes-setup.md`](windows-hermes-setup.md).
 Install thin wrapper:
 `python bin\orama-system\skills\hermes-harness\scripts\install_hermes_thin_skills.py --install`.
 
 **CRG on Windows:** `.cursor/mcp.json` must use `CRG_OPENAI_BASE_URL=http://localhost:1234/v1`
 (LM Studio, not Ollama `:11434`). Run `bash bin/orama-system/scripts/sync-cursor-mcp.sh` or see
-[`../code-review/references/crg-platform-endpoints.md`](../code-review/references/crg-platform-endpoints.md).
+[`../code-review/references/crg-platform-endpoints.md`](../../code-review/references/crg-platform-endpoints.md).
 
 Use PowerShell with explicit UTF-8 when writing files:
 
@@ -506,7 +506,7 @@ sanitized, and OpenClaw operations still route through `openclaw-skills`.
 ## Plan integration
 
 When synthesizing multiple plans into one canonical document, follow
-[`references/plan-integration.md`](references/plan-integration.md):
+[`references/plan-integration.md`](plan-integration.md):
 
 1. Read source plans, then target plan.
 2. Reframe missing absorption targets as no-ops; enrich canonical assets.

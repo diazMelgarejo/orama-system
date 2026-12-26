@@ -7,7 +7,7 @@
       "manager": "oramaclaw",
       "policy": "cooperative",
       "spec": {
-        "model": "openrouter/z-ai/glm-5.3-flash",
+        "model": "openrouter/free",
         "thinkingDefault": "auto",
         "clineCli": "command -v cline",
         "clineProvider": "cline-pass",

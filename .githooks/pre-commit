@@ -26,6 +26,16 @@ if [ -f "$ROOT/scripts/git/check_bash32_compat.py" ]; then
   python3 "$ROOT/scripts/git/check_bash32_compat.py" --staged || exit 1
 fi
 
+# Added-code gate: signatures this commit adds or edits are annotated, and added
+# echo/printf JSON holds no raw expansion (forward-only; same checker as CI).
+if [ -f "$ROOT/scripts/review/check_added_code.py" ]; then
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "ERROR: python3 required for the added-code pre-commit gate" >&2
+    exit 1
+  fi
+  python3 "$ROOT/scripts/review/check_added_code.py" --staged || exit 1
+fi
+
 # Fast-fail: private LAN IPs in tracked config (3080/5080 endpoints → env vars).
 if [ -f "$ROOT/scripts/hooks/no_committed_lan_topology.py" ]; then
   if ! command -v python3 >/dev/null 2>&1; then

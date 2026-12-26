@@ -174,7 +174,8 @@ the prompt also contained the exact requirements, so the effect cannot be separa
 
 ## Git, PR and push discipline
 
-One pull request per mutated repository; commit locally and push once, on the operator's word;
+One pull request per mutated repository; commit locally and push once, on the operator's word; the PR is a draft before
+the push, and replies use `@{{BotName}} We fixed this in commit {{SHA}}`;
 name files when staging (`git add -A` staged a generated file); a rejected hook means no commit;
 never push to learn whether the remote is ahead. Replies to a bot reviewer wait for the push and
 the operator's authorization, and cite the fixing commit.

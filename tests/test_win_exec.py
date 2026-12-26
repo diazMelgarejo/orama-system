@@ -468,6 +468,35 @@ def test_job_unavailable_still_runs_and_reports_unknown(monkeypatch):
     assert win_exec.terminate_tree(proc) == "unknown"
 
 
+@windows_only
+@pytest.mark.parametrize("failure", ["create", "assign"])
+def test_a_required_job_that_is_unavailable_never_lets_the_child_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: str,
+) -> None:
+    """With ``require_job`` the suspended child is killed before its first instruction."""
+    started = []
+    real_popen = subprocess.Popen
+
+    def spy(*a: Any, **kw: Any) -> subprocess.Popen[Any]:
+        """Popen wrapper that records every started process."""
+        started.append(real_popen(*a, **kw))
+        return started[-1]
+
+    monkeypatch.setattr(win_exec.subprocess, "Popen", spy)
+    if failure == "create":
+        monkeypatch.setattr(win_exec, "_create_kill_on_close_job", lambda: None)
+    else:
+        invalid_job = 0x7FFFFFF0  # no such handle, so the real assignment fails
+        monkeypatch.setattr(win_exec, "_create_kill_on_close_job", lambda: invalid_job)
+    resumed = []
+    monkeypatch.setattr(win_exec, "_nt_resume_process", lambda handle: resumed.append(handle) or 0)
+    ran = tmp_path / "ran"
+    with pytest.raises(win_exec.LaunchError, match="job"):
+        win_exec.launch_tree([sys.executable, "-c", f"open({str(ran)!r}, 'w')"], require_job=True)
+    assert not resumed and not ran.exists()
+    assert started and started[0].poll() is not None
+
+
 class _MockPosixProc:
     """Mock process object for POSIX tree-termination tests."""
 

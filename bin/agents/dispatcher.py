@@ -65,6 +65,7 @@ class BinaryRegistration:
 
     env_var: str
     command: str
+    windows_app: str = ""  # below %LOCALAPPDATA%, for a desktop app that is not on PATH
 
 
 BINARY_REGISTRY: Mapping[str, BinaryRegistration] = MappingProxyType({
@@ -75,7 +76,7 @@ BINARY_REGISTRY: Mapping[str, BinaryRegistration] = MappingProxyType({
     "claude": BinaryRegistration("CLAUDE_BIN", "claude"),
     "ollama": BinaryRegistration("OLLAMA_BIN", "ollama"),
     "windsurf": BinaryRegistration("WINDSURF_BIN", "windsurf"),
-    "cline": BinaryRegistration("CLINE_BIN", "cline"),
+    "cline": BinaryRegistration("CLINE_BIN", "cline", "Cline/cline-cli.exe"),
     "kimi": BinaryRegistration("KIMI_BIN", "kimi"),
     "hermes": BinaryRegistration("HERMES_BIN", "hermes"),
 })
@@ -88,7 +89,8 @@ def resolve_binary_path(binary_name: str, explicit_path: Optional[str] = None) -
     must then be absolute; a relative pathname is rejected, never resolved against
     the current directory. A bare name is looked up in absolute ``PATH`` entries
     only, as ``utils.win_exec.resolve_executable`` documents. A configured but
-    invalid override fails without falling back. Resolution is
+    invalid override fails without falling back. Without an override, a registered
+    Windows desktop app is tried when PATH has no usable command. Resolution is
     an availability check, not identity verification or permission to execute.
     No subprocess, shell interpolation, installation, or service start occurs.
     """
@@ -108,6 +110,12 @@ def resolve_binary_path(binary_name: str, explicit_path: Optional[str] = None) -
     try:
         return resolve_executable(candidate)
     except WinExecError as error:
+        local_appdata = os.environ.get("LOCALAPPDATA", "")
+        overridden = explicit_path is not None or entry.env_var in os.environ
+        if entry.windows_app and local_appdata and os.name == "nt" and not overridden:
+            desktop = Path(local_appdata) / entry.windows_app
+            if desktop.is_file():
+                return resolve_executable(str(desktop))
         raise ValueError(f"Agent executable rejected ({error}). {repair}") from error
 
 

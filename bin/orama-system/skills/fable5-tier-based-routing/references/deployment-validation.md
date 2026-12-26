@@ -69,12 +69,11 @@ pytest tests/test_frugality_router.py -v
 
 **Architecture Documentation:**
 
-- [`orama-system/docs/2026-05-14--UNIFIED-ABSORPTION-PLAN.md`](../../../../docs/2026-05-14--UNIFIED-ABSORPTION-PLAN.md) § 2 — tier routing architecture contract
-- [`orama-system/docs/v2/15-cost-guard-and-policy.md`](../../../../docs/v2/15-cost-guard-and-policy.md) — cost gate policy (archived)
+- [`orama-system/docs/2026-05-14--UNIFIED-ABSORPTION-PLAN.md`](../../../../../docs/2026-05-14--UNIFIED-ABSORPTION-PLAN.md) § 2 — tier routing architecture contract
 
 **Session Logs:**
 
-- [`orama-system/docs/LESSONS.md`](../../../../docs/LESSONS.md) — deployment incidents and tier fallback history
+- [`orama-system/docs/LESSONS.md`](../../../../../docs/LESSONS.md) — deployment incidents and tier fallback history
 - [`docs/LESSONS.md`](https://github.com/diazMelgarejo/Perpetua-Tools/blob/main/docs/LESSONS.md) — PT-specific observations
 
 ## Integration with CI/CD
@@ -144,12 +143,5 @@ class TestPrivacyCritical:
   - Daily budget alert at 80% (ALERT_RATIO)
 - **Verified examples:** All production examples tested against real code (2026-07-04)
 
-**IMPORTANT (2026-07-22 wiring-gap finding — see
-`docs/plans/2026-07-22-p4-skill-trimming-p3-frugality-wiring.md`):** this
-skill documents `frugality_router.py`'s design and API correctly, but as of
-2026-07-22 `resolve_route()` has **zero real callers** anywhere in
-`orchestrator/`. `ModelRegistry.route_task()` and
-`src/perpetua_tools/orchestrator.py`'s `/orchestrate` endpoint both do their
-own separate routing/privacy handling, neither of which calls into this
-module. Treat this skill as accurate documentation of a built-but-unwired
-system, not a description of what's enforced in production dispatch today.
+`resolve_route()` is reached through `orchestrator/gate.py`; which dispatch
+paths it enforces depends on the gate (check before relying on it).

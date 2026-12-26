@@ -335,7 +335,7 @@ a status field or a first glance is accurate):
   comment linking that review and, for fixed findings, the fix commit SHA. Keep direct replies
   for findings with inline threads.
   - **For fixed findings:** Reply directly in the GitHub inline comment thread with the exact
-    commit SHA: `@{BotName} we fixed this in commit {SHA}` (optionally append a brief description
+    commit SHA: `@{{BotName}} We fixed this in commit {{SHA}}` (optionally append a brief description
     of the verified fix or regression test proving it).
   - **Review-body-only findings:** If no inline thread exists, post a PR conversation comment
     linking to the review and including the fix commit SHA or an evidence-backed decline.
@@ -388,7 +388,7 @@ only ones touching files with a sibling copy elsewhere.
   across every file the shared change touched — not a description of
   what should now match, an actual `diff`/`diff -q` confirming it does.
 - **Fix both locally, push once per repo, to the existing open PR
-  branch on each side.** Do not close one PR and open a new one to
+  branch on each side.** Convert each to draft first (`gh pr ready <n> --undo`). Do not close one PR and open a new one to
   represent the same synchronized edit, and do not push incrementally
   in several small rounds when the fix is already fully known on both
   sides. Two PRs that represent one logical, bidirectionally-synchronized

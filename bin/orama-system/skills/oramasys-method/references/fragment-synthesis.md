@@ -1,7 +1,7 @@
 # Fragment Synthesis — when one failure produces several partial fixes
 
 **Companion to:** [integrative-merge.md](integrative-merge.md) (classification before resolution)
-and [post-review-micro-remediation.md](../../references/post-review-micro-remediation.md).
+and [post-review-micro-remediation.md](../../../references/post-review-micro-remediation.md).
 **Trigger:** the same real failure has produced two or more partial fixes on different branches,
 and a linear stack (base + fix A, then + fix B) would merely sequence the fragments instead of
 harmonizing them.

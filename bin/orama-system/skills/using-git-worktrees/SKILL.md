@@ -199,7 +199,7 @@ invisible on your machine but leak developer identity and break CI when committe
 | Rule enforced | What it catches | Correct form |
 | --------------- | ---------------- | -------------- |
 | `scan_openclaw_workstation_layout` | hardcoded machine-local OpenClaw tree path | `$OPENCLAW_ROOT` |
-| `scan_personal_paths` | `/Users/<name>/…` absolute paths | `~`, `$REPO_ROOT`, `<workspace>` |
+| `scan_personal_paths` | absolute home-directory paths | `~`, `$REPO_ROOT`, `<workspace>` |
 | `scan_bidi_controls` | Hidden Unicode direction controls | remove |
 | `scan_legacy_names` | Banned terms (coordinator, etc.) | correct term |
 
@@ -224,7 +224,7 @@ Integrating other agents' commits (merge commit only), unique-tag stashes, short
 ### Inference (GPU)
 
 - **Never POST directly to LM Studio or Ollama.** Always via PT.
-- Start PT on your offset port: `PT_PORT=$PT_PORT python -m perpetua_tools.server`
+- Start PT on your offset port: `python -m uvicorn orchestrator.fastapi_app:app --host localhost --port "$PT_PORT"` (from the Perpetua-Tools checkout)
 - Win LM Studio serializes heavy models automatically — no extra lock needed.
 
 ### CRG (graph.db)
@@ -258,21 +258,13 @@ but it is cheaper to avoid the collision than to fix it after.
 **Protocol — before adding any `docs/v2/NN-slug.md`:**
 
 ```bash
-# 1. Check the current highest ordinal on the target branch
-ls docs/v2/ | grep '^[0-9]' | sort -V | tail -3
-
-# 2. Read the "Next free slot" line in docs/v2/README.md
-grep "Next free slot" docs/v2/README.md
-
-# 3. Claim your number — update README.md FIRST, commit, THEN write the doc
-sed -i '' 's/Next free slot: `23-`/Next free slot: `24-`/' docs/v2/README.md
-git add docs/v2/README.md
-git commit -m "chore(docs/v2): reserve slot 23 for <slug>"
-# Now write 23-<slug>.md
+# 1. Highest ordinal on the target branch; claim highest + 1
+ls docs/v2/ | grep '^[0-9]' | sort -V | tail -1
+# 2. In the same PR, update the "Numbering" note in docs/v2/README.md
 ```
 
-**Rule:** The `README.md` "Next free slot" update is the reservation step. A git conflict on
-that line is the coordination signal — resolve it by taking the higher number.
+**Rule:** the "Numbering" note update is the reservation step. A git conflict on it is the
+coordination signal: take the higher number. `repo_hygiene.py` rejects duplicate ordinals.
 
 ---
 
@@ -332,7 +324,7 @@ cat .worktree-env
 | Symptom | Fix |
 | --------- | ----- |
 | `git fetch` fails: `bad object refs/heads/... 2` | `find .git/refs -name "* *"` then `git update-ref -d "refs/heads/<name>"` |
-| `git checkout` / `git stash` blocked | `find .git -name "*.lock" -delete` |
+| `git checkout` / `git stash` blocked | Check that no git process holds the lock (another agent may be committing); only then remove that one stale lock |
 | `.gbrain-source` missing in new worktree | `echo "<source-id>" > .gbrain-source` |
 | `git status` shows dozens of `* 2/` dirs | Bootstrap adds dedup `.gitignore`; also `rm -rf *\ 2/`. **Permanent fix — move the tree out of iCloud: see [[icloud-escape-move]].** |
 | Port collision with sibling worktree | Check `.worktree-env`; ENV_OFFSET must differ per worktree |

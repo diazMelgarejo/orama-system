@@ -60,6 +60,6 @@ git ls-files --eol platform/windows/gstack-brain-sync.cmd
 
 ## Cross-references
 
-- [`docs/wiki/08-git-hygiene-and-branching.md`](../../../../docs/wiki/08-git-hygiene-and-branching.md) § Windows batch file line endings
+- [`docs/wiki/08-git-hygiene-and-branching.md`](../../../../../docs/wiki/08-git-hygiene-and-branching.md) § Windows batch file line endings
 - [`hermes-harness/SKILL.md`](../../hermes-harness/SKILL.md) § Line Endings (CRLF)
-- [`.gitattributes`](../../../../.gitattributes)
+- [`.gitattributes`](../../../../../.gitattributes)

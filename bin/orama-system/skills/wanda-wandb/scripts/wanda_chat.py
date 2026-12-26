@@ -136,6 +136,8 @@ def main(argv: list[str] | None = None) -> int:
         _log_failure("tracing initialization", exc)
         return 1
     client = openai.OpenAI(
+        timeout=120,
+        max_retries=0,
         base_url="https://api.inference.wandb.ai/v1",
         api_key=key,
         project=project,

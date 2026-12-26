@@ -285,6 +285,9 @@ def run_isolated(
         raise ValueError("max_output_bytes must be a positive integer")
     root = Path(cwd).resolve()
     check_read_roots([root])
+    if not hasattr(os, "killpg"):
+        raise SandboxUnavailable(
+            "run_isolated needs POSIX process groups, which this platform lacks; refusing to run model-written code")
     use_sandbox = sandbox_available()
     if not use_sandbox and not allow_unsandboxed:
         raise SandboxUnavailable("no kernel sandbox available; refusing to run model-written code")

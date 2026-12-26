@@ -9,6 +9,8 @@ import signal
 import subprocess
 import time
 
+from . import win_tree
+
 TERMINATE_GRACE_S = 2.0
 
 
@@ -85,6 +87,9 @@ def terminate_proc(proc: subprocess.Popen, group: int | None = None) -> None:
     """
     if group is not None:
         terminate_group(proc, group)
+        return
+    if win_tree.in_job(proc):
+        win_tree.stop(proc, TERMINATE_GRACE_S)
         return
     try:
         proc.terminate()

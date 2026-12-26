@@ -37,8 +37,16 @@ REPLAY_RECORD = ROOT / "docs" / "security" / "glm52-clean-replay-record.md"
 # Shared helpers
 # ---------------------------------------------------------------------------
 
+def _write_forwarder(script: Path, target: str) -> None:
+    """Forward to *target* with a script, which needs no symlink privilege."""
+    script.write_text(
+        f'#!/bin/sh\nexec "{Path(target).as_posix()}" "$@"\n', encoding="utf-8", newline="\n"
+    )
+    script.chmod(script.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+
+
 def _make_fake_bin(tmp_path: Path, curl_sentinel: Path, curl_body: str | None = None) -> Path:
-    """Create a fake curl and expose jq on PATH without network access.
+    """Create a fake curl, and forward jq where installed, without network access.
 
     The fake curl records its full argv (including headers) to
     *curl_sentinel* -- purely for test assertions -- then exits 1 to
@@ -46,7 +54,8 @@ def _make_fake_bin(tmp_path: Path, curl_sentinel: Path, curl_body: str | None = 
     "unreachable" fallback path deterministically and without network I/O.
 
     When *curl_body* is given the fake curl instead prints it and exits 0 (a 2xx
-    reply). When available, jq is real so health tests exercise its selector and semantics.
+    reply). When available, jq is real so health tests exercise its selector and semantics;
+    without it the script falls back to Python.
     """
     fakebin = tmp_path / "fakebin"
     fakebin.mkdir(exist_ok=True)
@@ -57,24 +66,49 @@ def _make_fake_bin(tmp_path: Path, curl_sentinel: Path, curl_body: str | None = 
         body_file = tmp_path / "curl_body.json"
         body_file.write_text(curl_body, encoding="utf-8")
         curl_tail = f'cat "{body_file}"\nexit 0\n'
+    # LF only: a CR after "exit 0" makes the Windows shell fail the fake.
     curl.write_text(
         "#!/bin/sh\n"
         f'printf \'%s\\n\' "$*" >> "{curl_sentinel}"\n'
         + curl_tail,
         encoding="utf-8",
+        newline="\n",
     )
-    jq = fakebin / "jq"
     jq_path = shutil.which("jq")
-    if jq_path is None:
-        jq.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-        jq.chmod(jq.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
-    elif not jq.exists():
-        jq.symlink_to(jq_path)
+    if jq_path is not None:
+        _write_forwarder(fakebin / "jq", jq_path)
     curl.chmod(curl.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
     return fakebin
 
 
 _HEALTHY_BODY = '{"choices":[{"message":{"content":"ok"}}]}'
+
+
+def _run_without_jq(tmp_path: Path, fakebin: Path, python: str | None) -> subprocess.CompletedProcess:
+    """Run setup with a PATH that holds only the tools it needs, and no jq."""
+    bash = shutil.which("bash")
+    assert bash is not None
+    for tool in ("cat", "chmod", "mkdir"):
+        found = shutil.which(tool)
+        assert found is not None, tool
+        _write_forwarder(fakebin / tool, found)
+    for name in ("python3", "python"):
+        if python is None:  # shadow any interpreter the shell could still reach
+            (fakebin / name).write_text("#!/bin/sh\nexit 1\n", encoding="utf-8", newline="\n")
+            (fakebin / name).chmod(0o755)
+        else:
+            _write_forwarder(fakebin / name, python)
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    env = {
+        key: value for key, value in os.environ.items()
+        if key not in ("GLM52_PERSIST_SHELL_PROFILE", "OPENCLAW_MODELS_PROVIDERS_BIGMODEL_APIKEY")
+    }
+    env.update(HOME=str(home), USERPROFILE=str(home), PATH=str(fakebin), GLM52_API_KEY="test-key")
+    return subprocess.run(
+        [bash, str(SETUP_SCRIPT)], capture_output=True, text=True, encoding="utf-8",
+        env=env, stdin=subprocess.DEVNULL, timeout=30, check=False,
+    )
 
 
 def _run_setup(
@@ -110,12 +144,14 @@ def _run_setup(
     full_env.pop("GLM52_PERSIST_SHELL_PROFILE", None)
     full_env.update(env)
     full_env["HOME"] = str(home)
-    full_env["PATH"] = f"{fakebin}:{full_env.get('PATH', '')}"
+    full_env["USERPROFILE"] = str(home)  # what native Windows children call home
+    full_env["PATH"] = f"{fakebin}{os.pathsep}{full_env.get('PATH', '')}"
 
     result = subprocess.run(
         ["bash", str(SETUP_SCRIPT)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=full_env,
         stdin=subprocess.DEVNULL,
         timeout=30,
@@ -484,16 +520,14 @@ class TestSetupCompletion:
         assert (result.home / ".openclaw" / ".env.glm52").is_file()
         assert (result.home / ".openclaw" / "glm52-activate.sh").is_file()
 
-    @pytest.mark.skipif(shutil.which("jq") is None, reason="health validation requires jq")
-    def test_null_completion_is_reported_unreachable_not_healthy(self, tmp_path):
-        """A 2xx reply whose completion is null fails the health check (``jq -e``)."""
+    def test_null_completion_is_reported_unreachable_not_healthy(self, tmp_path: Path) -> None:
+        """A 2xx reply whose completion is null fails the health check."""
         body = '{"choices":[{"message":{"content":null}}]}'
         result = _run_setup(tmp_path, env={"GLM52_API_KEY": "k"}, curl_body=body)
         assert result.returncode != 0
         assert "unreachable" in result.stdout
         assert "healthy" not in result.stdout
 
-    @pytest.mark.skipif(shutil.which("jq") is None, reason="health validation requires jq")
     @pytest.mark.parametrize("body", [
         '{"choices":[]}',
         '{"choices":[{"message":{"content":""}}]}',
@@ -509,7 +543,6 @@ class TestSetupCompletion:
         assert "unreachable" in result.stdout
         assert "healthy" not in result.stdout
 
-    @pytest.mark.skipif(shutil.which("jq") is None, reason="health validation requires jq")
     def test_real_completion_is_reported_healthy(self, tmp_path):
         """A 2xx reply carrying a completion still prints the healthy line."""
         body = '{"choices":[{"message":{"content":"ok"}}]}'
@@ -517,6 +550,33 @@ class TestSetupCompletion:
         assert result.returncode == 0, result.stdout + result.stderr
         assert "glm-5.3-flash healthy" in result.stdout
         assert "unreachable" not in result.stdout
+
+    @pytest.mark.parametrize("content,healthy", [
+        ('"ok"', True),
+        ('"\\u597d"', True),
+        ('" "', False),
+        ("null", False),
+        ("42", False),
+    ])
+    def test_reply_is_checked_with_python_when_jq_is_absent(self, tmp_path: Path, content: str, healthy: bool) -> None:
+        """Without jq (Git for Windows has none) Python applies the same reply rule."""
+        body = '{"choices":[{"message":{"content":' + content + "}}]}"
+        fakebin = _make_fake_bin(tmp_path, tmp_path / "curl_calls.txt", body)
+        (fakebin / "jq").unlink(missing_ok=True)
+        result = _run_without_jq(tmp_path, fakebin, python=sys.executable)
+        assert (result.returncode == 0) is healthy, result.stdout + result.stderr
+        assert ("glm-5.3-flash healthy" in result.stdout) is healthy
+
+    def test_missing_jq_and_python_is_reported_and_sends_nothing(self, tmp_path: Path) -> None:
+        """With no way to check a reply, say so instead of blaming the endpoint."""
+        sentinel = tmp_path / "curl_calls.txt"
+        fakebin = _make_fake_bin(tmp_path, sentinel, _HEALTHY_BODY)
+        (fakebin / "jq").unlink(missing_ok=True)
+        result = _run_without_jq(tmp_path, fakebin, python=None)
+        assert result.returncode != 0
+        assert "jq or Python is required" in result.stderr
+        assert "unreachable" not in result.stdout
+        assert not sentinel.exists()
 
 
 # ===========================================================================

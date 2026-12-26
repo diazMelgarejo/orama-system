@@ -74,6 +74,26 @@ def install_gate(repo: Path) -> None:
         shutil.copy(ROOT / "scripts/git" / name, repo / "scripts/git" / name)
 
 
+def put(repo: Path, name: str, text: str) -> None:
+    """Write one fixture file; skip the test if Windows cannot hold a file with that name."""
+    if os.name == "nt" and re.search(r'[<>:"|?*\\\x00-\x1f]', name):
+        pytest.skip(f"Windows cannot create a file named {name!a}")
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def link(path: Path, target: str) -> None:
+    """Create a symlink; skip the test if this Windows account may not create one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.symlink_to(target)
+    except OSError as error:
+        if getattr(error, "winerror", None) == 1314:  # ERROR_PRIVILEGE_NOT_HELD
+            pytest.skip("this Windows account may not create symlinks")
+        raise
+
+
 def stage(tmp_path: Path, files: dict[str, str]) -> Path:
     """Create a repository with the gate script and a CI-like config, and stage ``files``."""
     repo = tmp_path / "repo"
@@ -86,9 +106,7 @@ def stage(tmp_path: Path, files: dict[str, str]) -> Path:
     git(repo, "add", ".markdownlint-cli2.jsonc")
     git(repo, "commit", "-qm", "base")
     for name, text in files.items():
-        path = repo / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        put(repo, name, text)
         git(repo, "add", "--", literal(name))
     return repo
 
@@ -132,23 +150,19 @@ def build(
     git(repo, "config", "user.name", "Test")
     files = {".markdownlint-cli2.jsonc": '{"config":{"default":true}}\n'} if base is None else base
     for name, text in files.items():
-        (repo / name).parent.mkdir(parents=True, exist_ok=True)
-        (repo / name).write_text(text, encoding="utf-8")
+        put(repo, name, text)
         git(repo, "add", "--", name)
     git(repo, "commit", "-qm", "base", "--allow-empty")
     for name, text in (staged or {}).items():
-        (repo / name).parent.mkdir(parents=True, exist_ok=True)
-        (repo / name).write_text(text, encoding="utf-8")
+        put(repo, name, text)
         git(repo, "add", "--", literal(name))
     for name, target in (links or {}).items():
-        (repo / name).parent.mkdir(parents=True, exist_ok=True)
-        (repo / name).symlink_to(target)
+        link(repo / name, target)
         git(repo, "add", "--", name)
     for name in remove:
         git(repo, "rm", "-q", "--", name)
     for name, text in (worktree or {}).items():
-        (repo / name).parent.mkdir(parents=True, exist_ok=True)
-        (repo / name).write_text(text, encoding="utf-8")
+        put(repo, name, text)
     return repo
 
 

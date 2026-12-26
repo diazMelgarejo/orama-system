@@ -3,8 +3,15 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
+
+
+def _argv(wrapper: Path, *args: str) -> list[str]:
+    """Run the wrapper directly; Windows cannot start a script, so name bash there."""
+    prefix = [shutil.which("bash") or "bash"] if os.name == "nt" else []
+    return [*prefix, str(wrapper), *args]
 
 
 def test_wrapper_pins_provider_model_and_effort(tmp_path: Path) -> None:
@@ -21,7 +28,7 @@ def test_wrapper_pins_provider_model_and_effort(tmp_path: Path) -> None:
         "bin/orama-system/skills/clinepass-deepseek-flash/scripts/run_clinepass_deepseek_flash.sh"
     )
     subprocess.run(
-        [str(wrapper), "--plan", "test prompt"],
+        _argv(wrapper, "--plan", "test prompt"),
         env={**os.environ, "CLINE_BIN": str(cli), "ARGS_FILE": str(args_file)},
         check=True,
     )
@@ -44,7 +51,7 @@ def test_wrapper_refuses_cli_without_provider_support(tmp_path: Path) -> None:
         "bin/orama-system/skills/clinepass-deepseek-flash/scripts/run_clinepass_deepseek_flash.sh"
     )
     result = subprocess.run(
-        [str(wrapper), "test prompt"],
+        _argv(wrapper, "test prompt"),
         env={**os.environ, "CLINE_BIN": str(cli), "MARKER": str(marker)},
         capture_output=True,
         text=True,
@@ -67,7 +74,7 @@ def test_wrapper_refuses_missing_medium_or_approval(tmp_path: Path) -> None:
         )
         cli.chmod(0o755)
         result = subprocess.run(
-            [str(wrapper), "test prompt"],
+            _argv(wrapper, "test prompt"),
             env={**os.environ, "CLINE_BIN": str(cli), "MARKER": str(marker), "HELP_TEXT": help_text},
             capture_output=True,
             text=True,

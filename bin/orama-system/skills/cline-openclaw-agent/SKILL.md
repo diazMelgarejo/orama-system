@@ -63,7 +63,7 @@ agent that uses the **ClinePass path as the better default** for coding tasks:
    `bin/orama-system/skills/glm52-fallback/` which provides:
    - Direct glm-5.3-flash API access via BigModel GLMs
    - Environment vars: `GLM52_API_KEY` and `GLM52_ENDPOINT`
-   - See [glm-5.3-flash fallback setup](../../../../skills/glm52-fallback/setup-glm52.sh) in the canonical root skill
+   - See [glm-5.3-flash fallback setup](../glm52-fallback/setup-glm52.sh) in the canonical root skill
 3. **Lightweight agent model: `openrouter/free`** (free auto-router) — used only
    for routing/triage/quick replies that don't need tool loops. This is the
    limited/restricted fallback, not the primary coding path.
@@ -88,7 +88,7 @@ for the full contract and the reasoning behind each decision.
 | Tool profile | `coding` |
 | Delegation allowlist | `agents.defaults.subagents.allowAgents` contains `cline-agent` |
 | Channel routing | None; invoke explicitly or delegate through the allowlist |
-| Cline CLI | `cline` v3.x on PATH (resolved via `command -v cline`) |
+| Cline CLI | the executable named by `CLINE_BIN` if set, else `cline` v3.x on PATH (resolved via `command -v cline`), or the Windows desktop app's `%LOCALAPPDATA%\Cline\cline-cli.exe`. The ACP bridge needs PATH |
 | Cline provider | `cline-pass` with model `cline-pass/glm-5.3-flash` (Cline Credits, `api.cline.bot`) |
 
 Use the current OpenClaw shape, not legacy fields:
@@ -131,7 +131,8 @@ bash scripts/bind_cline_backend.sh --effort medium
 The binder must:
 
 1. Resolve the running OpenClaw CLI through the repository resolver.
-2. Verify the `cline` CLI is installed (`command -v cline`); report `needs_cline`
+2. Verify the Cline CLI is present (`CLINE_BIN`, PATH or the desktop app); outside
+   `--dry-run` it first installs or updates the CLI from npm. Report `needs_cline`
    without modifying config if absent.
 3. Create the agent with `openclaw agents add` only when its id is absent.
 4. Refuse an existing `cline-agent` whose workspace differs from the canonical path.
@@ -261,7 +262,7 @@ coding model is `cline-pass/glm-5.3-flash` and the provider id is `cline-pass`.
 - [Exec one-shot](references/exec-one-shot.md)
 - [Hub daemon](references/hub-daemon.md)
 - [Provider auth](references/provider-auth.md)
-- [glm-5.3-flash Ultimate Fallback](../../../../skills/glm52-fallback/)
+- [glm-5.3-flash Ultimate Fallback](../glm52-fallback/)
 - [Codex OpenClaw Agent (sibling skill)](../codex-openclaw-agent/SKILL.md)
 - [OpenClaw new-agent skill](../openclaw-new-agent/SKILL.md)
 

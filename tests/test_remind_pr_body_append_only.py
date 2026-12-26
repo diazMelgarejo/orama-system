@@ -22,15 +22,17 @@ def test_reminder_defaults_cursor_agents_to_comments_and_names_grant_exception(
         "#!/usr/bin/env bash\n"
         "printf '%s\\n' '123 https://github.com/example/repo/pull/123 Draft title'\n",
         encoding="utf-8",
+        newline="\n",
     )
     fake_gh.chmod(0o755)
-    env = os.environ | {"PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    env = os.environ | {"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
 
     result = subprocess.run(
         ["bash", str(SCRIPT), "feature/comment-only"],
         cwd=ROOT,
         env=env,
         text=True,
+        encoding="utf-8",
         capture_output=True,
         check=False,
     )

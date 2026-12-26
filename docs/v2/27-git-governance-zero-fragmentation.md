@@ -1,6 +1,9 @@
 # 27 — Git Governance: One Source of Truth, Zero Fragmentation (org-wide)
 
-> **Repository standard:** everything executable lives under `/src`; no root-level `scripts`/`tests`/`tools`/`examples`; data output and produced binaries stay `.gitignore`d, never committed with secrets, personal paths, or SecOps material. Additive — see [`46-repository-standard.md`](46-repository-standard.md).
+> **Repository standard:** everything executable lives under `/src`; no root-level
+> `scripts`/`tests`/`tools`/`examples`; data output and produced binaries stay `.gitignore`d, never
+> committed with secrets, personal paths, or SecOps material. Additive — see
+> [`46-repository-standard.md`](46-repository-standard.md).
 > **Status:** active doctrine (2026-06-05). Companion: [`11-idempotency-and-guard-patterns.md`](11-idempotency-and-guard-patterns.md),
 > [`23-security-preconditions.md`](23-security-preconditions.md). Skill: [git-history-surgery](https://github.com/diazMelgarejo/orama-system/blob/main/bin/orama-system/skills/git-history-surgery/SKILL.md).
 > **Portable-memory invariant:** concrete forbidden identity, attribution, and
@@ -70,6 +73,9 @@ bash <new-repo-path>/scripts/git/verify-git-guards.sh                # asserts p
 Add the same two CLAUDE.md/AGENTS.md sections every repo carries: **History-rewrite & branch
 re-anchor** and **Attribution guards: single source of truth**. Both reference orama by GitHub
 URL so the canonical source is unambiguous.
+
+The guards are one part of a new repository's first commit;
+[doc 78](78-engineering-baseline-from-v1.md) section 5 lists the rest (proposal).
 
 ## Enforcement roadmap (so drift is caught, not just discouraged)
 

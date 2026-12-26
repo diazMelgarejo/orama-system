@@ -25,7 +25,7 @@ def verify(
     (work / "staged.z").write_bytes(b"".join(name.encode() + b"\0" for name in staged))
     paths = [item if item.startswith("/") else f"{snap.resolve()}/{item}" for item in processed]
     (work / "linted.z").write_bytes(b"".join(path.encode() + b"\0" for path in paths))
-    (work / "lint.out").write_text(lint_out, encoding="utf-8")
+    (work / "lint.out").write_bytes(lint_out.encode())  # the linter ends lines with "\n" everywhere
     if silent:
         (work / "no_progress").write_text("1", encoding="utf-8")
     if loaded:

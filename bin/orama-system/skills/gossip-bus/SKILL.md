@@ -61,7 +61,7 @@ validated in the same session by two concurrent agents; see
 **Inter-host only when the peer is a different machine.** The LAN peer
 channel is a state machine, not a single call:
 
-```
+```text
 WS_CONNECTING (5s timeout)
   -> WS_CONNECTED                       (heartbeat every 15s)
   -> fail x2 -> SSE_CONNECTING -> SSE_CONNECTED
@@ -167,6 +167,7 @@ Full operator playbook: `bin/orama-system/skills/hermes-harness/references/lan-p
 - Reassign authorship silently, spoof another agent's liveness/status, or turn
   review evidence into approval or authorization.
 - Hardcode LAN peer IPs or credentials in payloads.
+- Start Antigravity directly; post a job, dispatch it here and let it claim (dispatch again if stalled).
 - Treat `team_broadcast` as GossipBus, or treat portal acceptance as proof
   the peer stored the bytes.
 

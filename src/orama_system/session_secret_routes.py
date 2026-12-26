@@ -27,6 +27,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path as NamePath, Request
 from fastapi.responses import JSONResponse
 
 from orama_system.session_secrets import (
+    EnvNotRestoredError,
     SessionSecrets,
     SessionSecretsError,
     key_provider_from_environment,
@@ -56,6 +57,10 @@ _SET_REFUSED = (
 _SAVE_REFUSED = (
     "nothing was written: no key is set in this session, the target file already exists, the folder is not "
     "writable, or a value cannot be written to a .env file unchanged (for example both kinds of quote)"
+)
+_NOT_RESTORED = (
+    "the save did not finish and the previous .env could not be put back: it is kept as %s; "
+    "rename it to .env"
 )
 _UNREADABLE = "the session file cannot be opened with the current key; keys entered before a key change are lost"
 _TOO_MANY = "too many session key requests; wait a minute and try again"
@@ -184,6 +189,8 @@ async def save_session_secrets(request: Request) -> JSONResponse:
     root = _repo_root()
     try:
         path, kind = store.save(root / ".env", root / ".env.example")
+    except EnvNotRestoredError as exc:
+        raise HTTPException(status_code=409, detail=_NOT_RESTORED % exc.kept) from None
     except (SessionSecretsError, OSError):
         raise HTTPException(status_code=409, detail=_SAVE_REFUSED) from None
     return _no_store({"kind": kind, "file": path.name})

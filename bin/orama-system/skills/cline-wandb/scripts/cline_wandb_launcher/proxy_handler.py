@@ -5,6 +5,7 @@ import hmac
 import http.server
 import json
 import socket
+import time
 import urllib.parse
 import urllib.request
 from typing import Any
@@ -13,6 +14,9 @@ from .accounting import (UNACCOUNTED, BoundaryExceededError, clamp_output_caps, 
                          extract_json_completion_tokens, extract_sse_completion_tokens)
 from .proxy_server import PHASE_CLOSED, AccountingProxyServer
 from .upstream import fetch, hop_by_hop_names, is_identity_encoded, resolve_upstream_url
+
+MAX_DISCARDED_BODY = 1024 * 1024  # bytes of a refused request that are read and thrown away
+DISCARD_SECONDS = 2.0  # for all of them, so a refused client cannot hold its worker for long
 
 
 class AccountingProxyHandler(http.server.BaseHTTPRequestHandler):
@@ -45,6 +49,25 @@ class AccountingProxyHandler(http.server.BaseHTTPRequestHandler):
         """Send a compact JSON error response and close the connection."""
         self._send(status, [("Content-Type", "application/json")], err_bytes)
 
+    def _reject_unread(self, status: int, err_bytes: bytes) -> None:
+        """Refuse a request whose body was not read, then discard a bounded part of that body.
+
+        Closing with unread input resets the connection on Windows, and the client can lose the answer.
+        """
+        self._reject(status, err_bytes)
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            unread = min(int(self.headers.get("Content-Length", 0)), MAX_DISCARDED_BODY)
+            deadline = time.monotonic() + DISCARD_SECONDS
+            while unread > 0 and (left := deadline - time.monotonic()) > 0:
+                self.connection.settimeout(left)
+                chunk = self.rfile.read1(unread)  # one receive: read() would wait for every byte
+                if not chunk:
+                    break
+                unread -= len(chunk)
+        except (OSError, ValueError):
+            pass  # the client went away, stalled or sent a bad length: the refusal was already written
+
     def _fail_closed(self, cause: str, limit: int | None, actual: object, status: int, message: bytes) -> None:
         """Record the breach, terminate the child fail-closed, and reject the request."""
         with self.server.lock:
@@ -75,11 +98,11 @@ class AccountingProxyHandler(http.server.BaseHTTPRequestHandler):
 
     def _proxy_request(self) -> None:
         if not self._is_authorized():
-            self._reject(401, b'{"error": {"message": "missing or invalid launcher session credential"}}')
+            self._reject_unread(401, b'{"error": {"message": "missing or invalid launcher session credential"}}')
             return
         is_chat = self._is_chat_completions_route()
         if self.command == "POST" and not is_chat:
-            self._reject(403, b'{"error": {"message": "unsupported POST route refused fail-closed"}}')
+            self._reject_unread(403, b'{"error": {"message": "unsupported POST route refused fail-closed"}}')
             return
         content_len = int(self.headers.get("Content-Length", 0))
         body_bytes = self.rfile.read(content_len) if content_len > 0 else b""
@@ -198,6 +221,17 @@ class AccountingProxyHandler(http.server.BaseHTTPRequestHandler):
             self._reject(503, b'{"error": {"message": "proxy closed; dispatch refused"}}')
             return
         try:
+            reply = self._dispatch(body_bytes, chat_budget, is_streaming)
+        finally:
+            self.server.settle_dispatch()
+        if reply is not None:
+            self._relay(*reply)
+
+    def _dispatch(
+        self, body_bytes: bytes, chat_budget: int | None, is_streaming: bool
+    ) -> tuple[int, Any, bytes] | None:
+        """Send one claimed request and record its spend. None when the client was already answered."""
+        try:
             status, headers, body = fetch(self._build_upstream_request(body_bytes), self.server.timeout_ms)
         except Exception as exc:
             status = 504 if isinstance(exc, (TimeoutError, socket.timeout)) else 502
@@ -205,10 +239,10 @@ class AccountingProxyHandler(http.server.BaseHTTPRequestHandler):
                 self._reject_unaccounted(status, chat_budget)
             else:
                 self._reject(status, b'{"error": {"message": "upstream communication error"}}')
-            return
+            return None
         if chat_budget is None and 300 <= status < 400:
             self._reject(502, b'{"error": {"message": "upstream redirect refused"}}')
-            return
+            return None
         if chat_budget is not None and not self._settle_chat(status, headers, body, is_streaming, chat_budget):
-            return
-        self._relay(status, headers, body)
+            return None
+        return status, headers, body

@@ -11,6 +11,9 @@
 > **Standards applied:** [doc 46 — repository standard](../46-repository-standard.md) ·
 > [doc 47 — portable-memory invariant](../47-portable-memory-local-topology-invariant.md)
 
+> **Added 2026-12-25 (additive):** before Wave 1, read [doc 78](../78-engineering-baseline-from-v1.md)
+> (proposal). It extends the Wave 1 hygiene gate with the other first-commit checks.
+
 ---
 
 ## Governing constraints

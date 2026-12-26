@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from repo_hygiene_testlib import find_bash
 
 ROOT = Path(__file__).resolve().parents[1]
 LOADS = re.compile(r"/api/(generate|chat|embed|embeddings)|/api/v1/models/load|\blms\s+load\b|\bollama\s+run\b")
@@ -51,12 +52,12 @@ def test_without_the_gate_nothing_is_loaded(tmp_path: Path, script: str, name: s
     harness = f"""
 set -u
 _info() {{ echo "info $*"; }}; _warn() {{ echo "warn $*"; }}; log() {{ echo "log $*"; }}
-curl() {{ echo curl >> "{calls}"; }}; python3() {{ echo python >> "{calls}"; }}
-PT_DIR=""; PT_PYTHON=""; LOG_DIR="{tmp_path}"; PT_ROOT="{tmp_path}/absent"; unset PERPETUA_TOOLS_ROOT
+curl() {{ echo curl >> "{calls.as_posix()}"; }}; python3() {{ echo python >> "{calls.as_posix()}"; }}
+PT_DIR=""; PT_PYTHON=""; LOG_DIR="{tmp_path.as_posix()}"; PT_ROOT="{tmp_path.as_posix()}/absent"; unset PERPETUA_TOOLS_ROOT
 {_function(script, name)}
 {name} qwen3.5:9b-mlx; wait
 """
-    done = subprocess.run(["/bin/bash", "-c", harness], capture_output=True, text=True, check=True, timeout=20)
+    done = subprocess.run([find_bash(), "-c", harness], capture_output=True, text=True, check=True, timeout=20)
 
     assert "gate unavailable" in done.stdout
     assert not calls.exists()
@@ -74,12 +75,12 @@ def test_with_the_gate_the_load_is_requested_only_through_it(tmp_path: Path, scr
         f"import sys\nopen({str(calls)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n", encoding="utf-8")
     harness = f"""
 set -u
-_info() {{ :; }}; _warn() {{ :; }}; log() {{ :; }}; curl() {{ echo curl >> "{calls}"; }}
-PT_DIR="{tmp_path}/pt"; PT_PYTHON=""; LOG_DIR="{tmp_path}"; PT_ROOT="{tmp_path}/pt"; unset PERPETUA_TOOLS_ROOT
+_info() {{ :; }}; _warn() {{ :; }}; log() {{ :; }}; curl() {{ echo curl >> "{calls.as_posix()}"; }}
+PT_DIR="{tmp_path.as_posix()}/pt"; PT_PYTHON=""; LOG_DIR="{tmp_path.as_posix()}"; PT_ROOT="{tmp_path.as_posix()}/pt"; unset PERPETUA_TOOLS_ROOT
 {_function(script, name)}
 {name} qwen3.5:9b-mlx; wait
 """
-    subprocess.run(["/bin/bash", "-c", harness], capture_output=True, text=True, check=True, timeout=20)
+    subprocess.run([find_bash(), "-c", harness], capture_output=True, text=True, check=True, timeout=20)
 
     seen = calls.read_text(encoding="utf-8").splitlines()
     assert "ensure ollama qwen3.5:9b-mlx" in seen
@@ -98,11 +99,11 @@ def test_start_sets_the_three_limits_in_the_login_session(tmp_path: Path) -> Non
     calls = tmp_path / "calls"
     harness = f"""
 set -u
-_info() {{ :; }}; _warn() {{ :; }}; launchctl() {{ echo "$*" >> "{calls}"; }}
+_info() {{ :; }}; _warn() {{ :; }}; launchctl() {{ echo "$*" >> "{calls.as_posix()}"; }}
 {_function("start.sh", "_ollama_apply_limits")}
 _ollama_apply_limits; echo "$OLLAMA_MAX_LOADED_MODELS $OLLAMA_NUM_PARALLEL $OLLAMA_KEEP_ALIVE"
 """
-    done = subprocess.run(["/bin/bash", "-c", harness], capture_output=True, text=True, check=True, timeout=20)
+    done = subprocess.run([find_bash(), "-c", harness], capture_output=True, text=True, check=True, timeout=20)
 
     assert done.stdout.split() == ["1", "1", "5m"]
     assert calls.read_text(encoding="utf-8").splitlines() == [
@@ -118,11 +119,11 @@ def test_start_warns_when_the_running_server_lacks_the_limits(tmp_path: Path, re
     (module / "local_model_gate.py").write_text(f"print({report!r})\n", encoding="utf-8")
     harness = f"""
 set -u
-_info() {{ :; }}; _warn() {{ echo "WARN $*"; }}; PT_DIR="{tmp_path}/pt"; PT_PYTHON=""
+_info() {{ :; }}; _warn() {{ echo "WARN $*"; }}; PT_DIR="{tmp_path.as_posix()}/pt"; PT_PYTHON=""
 {_function("start.sh", "_ollama_check_limits")}
 _ollama_check_limits
 """
-    done = subprocess.run(["/bin/bash", "-c", harness], capture_output=True, text=True, check=True, timeout=20)
+    done = subprocess.run([find_bash(), "-c", harness], capture_output=True, text=True, check=True, timeout=20)
 
     assert ("reopen Ollama" in done.stdout) is warned
 

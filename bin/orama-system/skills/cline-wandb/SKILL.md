@@ -67,10 +67,9 @@ not invent a private operator identity.
 - Team/Project: `$DEEPSEEK_V4_FLASH_WANDB_PROJECT` (export via the canonical
   OpenClaw secrets layout; never hardcode a private entity/project literal
   in tracked files).
-  **Do not send this as an `OpenAI-Project` header or SDK `project=`
-  kwarg** — confirmed 2026-08-05 that doing so causes a `401
-  invalid_api_key` on an otherwise-valid key. Kept only for the Python/
-  `weave.init()` tracing path.
+  HISTORY: a `project=` value returned 401 on 2026-08-05; on 2026-11-13 this
+  variable worked and only a CoreWeave team/project string returned 401
+  ([working config](../cline-openclaw-agent/references/wandb-inference-working-config.md)).
 - Reasoning effort (operator rule, 2026-11-12): `medium`, else `high`, else
   `low`; never `xhigh` or `max`; always sent explicitly. Live on W&B today:
   `V4.1-Flash` and `V4.1-Flash-1017` reject `medium` (HTTP 400 "Invalid
@@ -143,7 +142,7 @@ confirmed identically across raw HTTP smoke tests, the official Python
 `openai` SDK, and the Cline CLI itself:
 
 1. **The `OpenAI-Project` header (curl) / `project=` kwarg (Python SDK)
-   breaks auth outright** — `401 invalid_api_key` — on an otherwise
+   breaks auth outright** (HISTORY, 2026-08-05; see Team/Project above) — `401 invalid_api_key` — on an otherwise
    valid key. Confirmed by omitting it entirely: `/v1/chat/completions`
    then returns a real completion. `/v1/models` (no project header at
    all) also succeeds with the same key, independently confirming this
@@ -262,7 +261,7 @@ export CLINE_COMMAND_PERMISSIONS='read,search,web_fetch'
 Read-only review (non-mutating):
 
 ```bash
-cline --json --thinking high \
+cline -P openai-compatible -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --auto-approve false --json --thinking high \
   -c "$CLINE_WANDB_WORKSPACE" \
   -t 300 \
   "Review this sanitized summary. Do not access files. Return risks and tests."
@@ -271,7 +270,7 @@ cline --json --thinking high \
 Plan-first review (non-mutating):
 
 ```bash
-cline -p --json --thinking high \
+cline -p -P openai-compatible -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --auto-approve false --json --thinking high \
   -c "$CLINE_WANDB_WORKSPACE" \
   -t 300 \
   "Create a concise implementation plan from this sanitized summary."
@@ -295,7 +294,7 @@ confirmation** to enable tool approval:
 
 ```bash
 export CLINE_COMMAND_PERMISSIONS='read,write,search,execute'
-cline --auto-approve true --json --thinking high \
+cline -P openai-compatible --auto-approve true --json --thinking high \
   -m deepseek-ai/DeepSeek-V4.1-Flash-1017 \
   -c "$REPO_ROOT" \
   -t 900 \

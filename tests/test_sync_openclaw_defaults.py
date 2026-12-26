@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
-import pty
 import re
 import select
 import subprocess
@@ -14,6 +14,13 @@ import time
 from pathlib import Path
 
 import pytest
+
+try:
+    import pty  # needs termios, which Windows does not have
+except ImportError:
+    pty = None
+
+needs_pty = pytest.mark.skipif(pty is None, reason="no pseudo-terminals on this platform (pty/termios)")
 
 ROOT = Path(__file__).resolve().parents[1]
 SYNC = ROOT / "scripts/sync-openclaw-defaults.py"
@@ -110,6 +117,7 @@ def test_apply_ignores_any_environment_bypass(tmp_path: Path) -> None:
     assert done.returncode == 3 and _digest(vend) == before
 
 
+@needs_pty
 def test_a_wrong_phrase_on_a_terminal_aborts_without_writing(tmp_path: Path) -> None:
     pt, vend = _fake_pt(tmp_path / "pt", updated="2026-12-01"), _vendored(tmp_path)
     before = _digest(vend)
@@ -118,6 +126,7 @@ def test_a_wrong_phrase_on_a_terminal_aborts_without_writing(tmp_path: Path) -> 
     assert _digest(vend) == before
 
 
+@needs_pty
 def test_the_right_phrase_on_a_terminal_writes_both_files_and_the_stamp_verifies(tmp_path: Path) -> None:
     pt, vend = _fake_pt(tmp_path / "pt", updated="2026-12-01"), _vendored(tmp_path)
     probe = _drive_on_a_terminal(["--apply", "--pt-root", str(pt), "--vendored-dir", str(vend)], "no")
@@ -128,6 +137,28 @@ def test_the_right_phrase_on_a_terminal_writes_both_files_and_the_stamp_verifies
     assert new["updated"] == "2026-12-01" and "_vendor" in new
     check = _run("--check", "--pt-root", str(pt), "--vendored-dir", str(vend))
     assert check.returncode == 0 and "in sync" in check.stdout
+
+
+def test_the_confirmed_write_keeps_lf_line_endings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The write path, in process so it also runs without pseudo-terminals: the terminal check is the only fake."""
+    spec = importlib.util.spec_from_file_location("sync_openclaw_defaults_under_test", SYNC)
+    sync = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sync)
+    pt, vend = _fake_pt(tmp_path / "pt", updated="2026-12-01"), _vendored(tmp_path)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+
+    def type_the_printed_phrase(_prompt: str = "") -> str:
+        return re.search(r"SYNC OPENCLAW DEFAULTS [0-9a-f]{8}", capsys.readouterr().out).group(0)
+
+    monkeypatch.setattr("builtins.input", type_the_printed_phrase)
+
+    assert sync.main(["--apply", "--pt-root", str(pt), "--vendored-dir", str(vend)]) == 0
+    for name in ("openclaw-defaults.json", "openclaw_defaults.py"):
+        assert b"\r" not in (vend / name).read_bytes(), name
+    assert sync.main(["--check", "--pt-root", str(pt), "--vendored-dir", str(vend)]) == 0
 
 
 def test_the_sync_script_has_no_yes_flag_and_no_force_flag() -> None:

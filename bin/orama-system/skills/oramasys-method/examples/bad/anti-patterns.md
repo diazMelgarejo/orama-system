@@ -15,7 +15,7 @@ Problem: calling gbrain, CRG, Brave, and Perplexity all at once "to be
 thorough."
 
 Fix: follow the frugality chain in
-[`../search-frugality.md`](../references/search-frugality.md) — stop at
+[`../search-frugality.md`](../../references/search-frugality.md) — stop at
 the first tool that answers.
 
 ## Trusting Visual Confirmation
@@ -32,7 +32,7 @@ Problem: resolving a merge conflict by picking one branch's version
 entirely, silently deleting the other branch's working content.
 
 Fix: classify the merge mode first via
-[`../integrative-merge.md`](../references/integrative-merge.md); synthesize,
+[`../integrative-merge.md`](../../references/integrative-merge.md); synthesize,
 never amputate.
 
 ## Assuming Which Tool a Same-Named Slash Command Means

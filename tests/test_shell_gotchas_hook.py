@@ -33,6 +33,15 @@ def test_rule_fixtures(rule_id: str, command: str, should_fire: bool, cwd: str) 
     assert (rule_id in _ids(command, cwd)) is should_fire, command
 
 
+@pytest.mark.parametrize("char", ["\u008f", "\\ud800"], ids=["undefined-in-cp1252", "lone-surrogate"])
+def test_hook_blocks_whatever_the_locale(char: str, cwd: str, tmp_path: Path) -> None:
+    """The payload is UTF-8 JSON: neither the locale nor a lone surrogate may turn a deny into a pass."""
+    payload = '{"tool_name": "Bash", "tool_input": {"command": "echo %s; git commit"}, "cwd": %s}' % (char, json.dumps(cwd))
+    env = {**_clean_env(), "SHELL_GOTCHAS_LOG": str(tmp_path / "log.jsonl"), "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252"}
+    result = subprocess.run([sys.executable, str(GOTCHAS)], input=payload.encode("utf-8"), capture_output=True, env=env)
+    assert result.returncode == 2, result.stderr
+
+
 SESSION_INCIDENTS = [
     ('for spec in "orama-system 525" "Perpetua-Tools 521"; do set -- $spec; echo $1; done', "zsh-set-unquoted"),
     ('F="$(ls tests | grep -iE \'identity|attribution\' | sed \'s|^|tests/|\' | tr \'\\n\' \' \')"; python3 -m pytest $F -q', "zsh-unquoted-list-var"),

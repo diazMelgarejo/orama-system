@@ -26,7 +26,7 @@ def load_repo_hygiene() -> ModuleType:
 
 
 def find_bash() -> str:
-    """Return a bash path from HERMES_GIT_BASH_PATH, PATH or Git Bash; AssertionError if none."""
+    """Return a bash path from HERMES_GIT_BASH_PATH, PATH, Git Bash or /bin/bash; AssertionError if none."""
     candidates: list[str | None] = [
         os.environ.get("HERMES_GIT_BASH_PATH"),
         shutil.which("bash"),
@@ -41,6 +41,8 @@ def find_bash() -> str:
                 )
             )
         )
+    if os.name != "nt":
+        candidates.append("/bin/bash")
     for candidate in candidates:
         if candidate and Path(candidate).is_file():
             return candidate

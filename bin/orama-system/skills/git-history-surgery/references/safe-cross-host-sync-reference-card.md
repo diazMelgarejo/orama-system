@@ -90,15 +90,15 @@ git commit -m "fix(windows): short summary
 
 Why: one sentence."
 
-# 6. Push
-git push origin main
+# 6. Push a topic branch (main is PR-only)
+git push -u origin HEAD:<topic-branch>
 git status --short --branch
 ```
 
-**Peer host** after push:
+**Peer host** after the push (after the operator merges, pull `main` instead):
 
 ```bash
-git pull --ff-only origin main
+git fetch origin && git switch <topic-branch>
 ```
 
 ---
@@ -127,7 +127,7 @@ git diff --stat
 # 5. Commit (use backtick-n for body paragraphs in PS)
 git add platform/windows/start.ps1
 git commit -m "fix(windows): short summary`n`nWhy: one sentence."
-git push origin main
+git push -u origin HEAD:<topic-branch>   # main is PR-only
 git status --short --branch
 ```
 
@@ -189,7 +189,7 @@ Hooks (once per clone): `bash scripts/git/install-local-hooks.sh`
 
 ## Related
 
-- [`docs/wiki/08-git-hygiene-and-branching.md`](../../../../docs/wiki/08-git-hygiene-and-branching.md) — stash-first discipline, identity, hygiene
+- [`docs/wiki/08-git-hygiene-and-branching.md`](../../../../../docs/wiki/08-git-hygiene-and-branching.md) — stash-first discipline, identity, hygiene
 - [`windows-powershell-runtime-bootstrap.md`](windows-powershell-runtime-bootstrap.md) — Git/Node PATH on Win
 - [`../SKILL.md`](../SKILL.md) — history surgery (distinct from this card)
 - [`stash-hooks-safeguard-reference-card.md`](stash-hooks-safeguard-reference-card.md) — hooks off before stash pop/apply; re-enable after

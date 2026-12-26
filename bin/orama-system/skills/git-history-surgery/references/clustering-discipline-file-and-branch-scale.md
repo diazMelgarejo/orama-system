@@ -96,5 +96,5 @@ identical clustering problem one level up:
 - [`post-rewrite-automation-reference-card.md`](post-rewrite-automation-reference-card.md)
   — the branch-scale tooling this discipline governs
 - [`../../../cidf/SKILL.md`](../../../cidf/SKILL.md) — the file-scale discipline this mirrors
-- [`multi-agent-collaboration-protocol.md`](multi-agent-collaboration-protocol.md)
+- [`multi-agent-collaboration-protocol.md`](../../../references/multi-agent-collaboration-protocol.md)
   — dispatch protocol this reference's difficulty-clustering nugget extends

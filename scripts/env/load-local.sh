@@ -15,18 +15,20 @@ _load_local_repo_root() {
     return 0
   fi
   local src="${BASH_SOURCE[0]:-$0}"
-  local d
+  local d child=""
   d="$(cd "$(dirname "$src")/../.." && pwd)"
   if [ -f "$d/.env.example" ] && [ -d "$d/bin/orama-system" ]; then
     printf '%s\n' "$d"
     return 0
   fi
   d="$(pwd)"
-  while [ "$d" != "/" ]; do
+  # Stop where dirname stops changing: "/" on POSIX, "C:" for a Windows drive path.
+  while [ "$d" != "/" ] && [ "$d" != "$child" ]; do
     if [ -f "$d/.env.example" ] && [ -d "$d/bin/orama-system" ]; then
       printf '%s\n' "$d"
       return 0
     fi
+    child="$d"
     d="$(dirname "$d")"
   done
   return 1

@@ -6,17 +6,13 @@
 > this doc detects and reuses what's present rather than reinstalling.
 > **Owner:** orama-system `bin/orama-system/skills/first-run-setup/`
 > **Canonical install path this doc wraps:** [`../../../references/first-run-install.md`](../../../references/first-run-install.md)
-> **Written from a real 2nd-Windows-node bring-up (RTX 3080), reused for the
-> 3rd node (RTX 5080, `192.168.8.153`, repo root
-> `%OPENCLAW_ROOT%`) — see § 10 for that node's worked example.**
 
 Give this single file to the new machine. Every command below is idempotent —
 safe to re-run after a partial failure, reboot, or interrupted download.
 
 **Path convention:** this doc uses `C:\code` as the example parent directory
 (§ 2). Any parent directory works — nothing below hardcodes it beyond that
-step. Known real deployments: `C:\code` (RTX 3080 node), `%OPENCLAW_ROOT%`
-(RTX 5080 node, § 10). macOS/Ollama nodes use `/code` as their equivalent
+step. macOS/Ollama nodes use `/code` as their equivalent
 parent — see the counterpart doc for Mac bring-up; the two are not
 interchangeable (Mac hard-requires Ollama, Windows hard-requires LM Studio,
 per § 0).
@@ -248,53 +244,11 @@ this hardware, or any step above that turned out to be stale. That's how
 this doc — and `first-run-install.sh` itself — gets better for the next
 Windows node instead of every machine rediscovering the same gaps.
 
-## 10. Worked example — 3rd node (RTX 5080, `192.168.8.153`)
+## 10. Further gotchas
 
-Real bring-up, 2026-07-08. Both repos were already cloned to
-`%OPENCLAW_ROOT%\{orama-system,Perpetua-Tools}` — step 2's
-`C:\code` is illustrative, not a hard requirement.
-
-**What was already present (frugal — reused, not reinstalled):**
-
-- GitHub Desktop (`%LOCALAPPDATA%\GitHubDesktop`) — has its own embedded Git,
-  but does **not** expose a reusable `node`/`npm`/`python` toolchain. It only
-  informed the "don't touch Git" decision — step 4's Node/Python are separate.
-- LM Studio at `C:\Program Files\LM Studio\` (space, not the hyphenated
-  `LM-Studio` the old script expected — see § 3's gotcha box), server already
-  running on `:1234`, models already downloaded and loaded including
-  `gemma-4-26b-a4b-it-nvfp4`, `gemma-4-26b-a4b-it`,
-  `text-embedding-nomic-embed-text-v1.5`, `text-embedding-qwen3-embedding-8b-i1`.
-  `LM Studio Server tab` confirmed reachable at both `http://localhost:1234`
-  and `http://${LM_STUDIO_LAN_HOST}:1234` (this machine's LAN IP from
-  `.local/lan-topology.json`, never commit literals).
-
-**What was missing and installed (frugal — only the gap, nothing reinstalled):**
-
-- Node: none on PATH at all → `winget install CoreyButler.NVMforWindows` →
-  `nvm install lts && nvm use newest` → Node v24.18.0 / npm 11.16.0 at
-  `C:\nvm4w\nodejs`.
-- Python: only the WindowsApps Store-redirect stub (not a real interpreter)
-  → `winget install Python.Python.3.13` → 3.13.14 at
-  `%LOCALAPPDATA%\Programs\Python\Python313`.
-- Git Bash PATH shims for both (see § 3 gotcha box) so
-  `first-run-install.sh status` sees them.
-
-**Fleet registration:** added as `win-rtx5080` in
-[`config/devices.yml`](https://github.com/diazMelgarejo/Perpetua-Tools/blob/main/config/devices.yml), mirroring the `win-rtx3080` entry's
-shape — `primary_backend: lm-studio`, `lan_ip: ${PRIVATE_LAN_IP}`, port 1234.
-Set `LM_STUDIO_WIN_ENDPOINTS` to the **resolved** URL
-`http://<LM_STUDIO_LAN_HOST>:1234` (User env var) as the static fallback —
-Windows does not expand `${...}` in User environment values. `install.sh` /
-`ensure_local_mesh_secrets.py` can populate this from `.env.local` after a live
-probe; per this file's header, always prefer discovery over a stale hardcoded IP.
-
-**5-minute coordination pulse (not the doc default):** this node's owner
-wanted peer-inbox polling every 5 minutes instead of the default 15:
-
-```powershell
-.\scripts\install_coord_pulse.ps1 -IntervalSec 300
-```
-
-Trade-off to log if this becomes the fleet norm: 3x the Task Scheduler wake
-frequency across every node. Fine for one box; reconsider before applying
-fleet-wide.
+- A `python` on PATH may be only the WindowsApps Store stub. Install a real Python and check that it
+  runs.
+- Set `LM_STUDIO_WIN_ENDPOINTS` to a resolved URL such as `http://localhost:1234`: Windows does not
+  expand `${...}` in user environment values. Prefer discovery over a fixed address.
+- `.\scripts\install_coord_pulse.ps1 -IntervalSec 300` polls the inbox every 5 minutes instead of
+  15, at three times the wake-ups.

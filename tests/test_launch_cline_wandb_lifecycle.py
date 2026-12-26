@@ -8,7 +8,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
-import stat
+import socket
 import subprocess
 import sys
 import textwrap
@@ -20,7 +20,7 @@ from typing import Any, Callable, Iterator
 
 import pytest
 
-from cline_wandb_fixtures import WAIT_S, Upstream, part
+from cline_wandb_fixtures import WAIT_S, Upstream, install_fake_cline, part
 from cline_wandb_fixtures import launcher as L
 
 TOKEN = "session-token-for-tests"
@@ -104,6 +104,94 @@ def test_unauthenticated_chat_is_refused_before_any_counter_changes(rig: RigFact
     r = rig()
     assert r.post(token=None)[0] == 401 and r.post(token="wrong")[0] == 401
     assert r.proxy.request_count == 0 and not r.up.hits and r.child.poll() is None
+
+
+@pytest.mark.parametrize("path,token,status", [
+    ("/v1/chat/completions", "wrong", b"401"), ("/v1/responses", None, b"403")])
+def test_a_refusal_reaches_a_client_that_is_still_sending(
+    rig: RigFactory, monkeypatch: pytest.MonkeyPatch, path: str, token: str | None, status: bytes
+) -> None:
+    """The refusal comes before the body is read, and stays readable after a late body."""
+    monkeypatch.setattr(part("proxy_handler"), "DISCARD_SECONDS", 60.0)  # so reading the body first would time out
+    r = rig()
+    token = token or r.proxy.session_token
+    head = f"POST {path} HTTP/1.0\r\nAuthorization: Bearer {token}\r\nContent-Length: 200000\r\n\r\n".encode()
+    with socket.create_connection(r.proxy.server_address[:2], timeout=WAIT_S) as client:
+        client.sendall(head)
+        answer = b""
+        while b"\r\n\r\n" not in answer:
+            chunk = client.recv(65536)
+            assert chunk, "the connection closed before the refusal arrived"
+            answer += chunk
+        client.sendall(b"x" * 200000)
+        while chunk := client.recv(65536):
+            answer += chunk
+    assert status in answer.split(b"\r\n", 1)[0]
+    assert r.proxy.request_count == 0 and not r.up.hits
+
+
+@pytest.mark.parametrize("trickles", [False, True], ids=["silent", "trickling"])
+def test_a_refused_client_cannot_hold_the_proxy(
+    rig: RigFactory, monkeypatch: pytest.MonkeyPatch, trickles: bool
+) -> None:
+    """The time for discarding a body is a total: sending a byte now and then does not extend it."""
+    monkeypatch.setattr(part("proxy_handler"), "DISCARD_SECONDS", 0.5)
+    r = rig()
+    stop = threading.Event()
+
+    def trickle(client: socket.socket) -> None:
+        while not stop.wait(0.1):
+            try:
+                client.sendall(b"x")
+            except OSError:
+                return
+
+    with socket.create_connection(r.proxy.server_address[:2], timeout=WAIT_S) as client:
+        client.sendall(b"POST /v1/chat/completions HTTP/1.0\r\nContent-Length: 200000\r\n\r\n")
+        sender = threading.Thread(target=trickle, args=(client,), daemon=True)
+        if trickles:
+            sender.start()
+        try:
+            assert client.recv(65536).startswith(b"HTTP/1.0 401")
+            assert r.proxy.stop_and_drain(timeout_s=3.0), "the refused client still held the proxy"
+        finally:
+            stop.set()
+            if trickles:
+                sender.join(WAIT_S)
+
+
+@pytest.mark.parametrize("finishes_late", [True, False], ids=["refused-late", "headers-never-end"])
+def test_a_connection_that_sent_nothing_upstream_does_not_fail_the_drain(
+    rig: RigFactory, monkeypatch: pytest.MonkeyPatch, finishes_late: bool
+) -> None:
+    """At the deadline only a dispatch with unsettled spend counts, not every open connection."""
+    monkeypatch.setattr(part("proxy_handler"), "DISCARD_SECONDS", 60.0)  # still discarding at the deadline
+    r = rig(child=False)
+    with socket.create_connection(r.proxy.server_address[:2], timeout=WAIT_S) as client:
+        client.sendall(b"POST /v1/chat/completions HTTP/1.0\r\n")
+        deadline = time.monotonic() + WAIT_S
+        while r.proxy._inflight_requests < 1 and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert r.proxy._inflight_requests == 1
+        if finishes_late:
+            client.sendall(b"Content-Length: 200000\r\n\r\n")
+            assert client.recv(65536).startswith(b"HTTP/1.0 401")
+        assert r.proxy.stop_and_drain(timeout_s=0.3) is True
+        assert r.proxy.phase == L.PHASE_CLOSED and r.proxy.claim_dispatch() is False
+    assert r.proxy.dispatches_claimed == 0 and not r.up.hits
+
+
+def test_a_dispatch_in_flight_beside_an_idle_connection_still_fails_the_drain(rig: RigFactory) -> None:
+    """The idle connection is ignored; the request whose cost is unknown is not."""
+    r = rig(child=False)
+    r.up.release.clear()
+    worker = threading.Thread(target=r.post)
+    worker.start()
+    assert r.up.arrived.wait(WAIT_S)
+    with socket.create_connection(r.proxy.server_address[:2], timeout=WAIT_S):
+        assert r.proxy.stop_and_drain(timeout_s=0.3) is False
+    r.up.release.set()
+    worker.join(WAIT_S)
 
 
 def test_chat_is_clamped_counted_and_uses_the_provider_key_upstream(rig: RigFactory) -> None:
@@ -211,9 +299,7 @@ def test_drain_blocks_on_admitted_work_then_reports_the_unaccounted_response(rig
 
 def _install_fake_cline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     marker = tmp_path / "seen.json"
-    script = tmp_path / "cline"
-    script.write_text(textwrap.dedent(f"""\
-        #!{sys.executable}
+    install_fake_cline(tmp_path, textwrap.dedent(f"""\
         import http.client, json, os, sys, urllib.parse
         argv = sys.argv
         cfg = argv[argv.index("--config") + 1]
@@ -227,7 +313,6 @@ def _install_fake_cline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
                                                       "key_in_env": {L.KEYVAR!r} in os.environ,
                                                       "key_in_env_values": {PROVIDER_KEY!r} in os.environ.values()}}))
         """))
-    script.chmod(script.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv(L.KEYVAR, PROVIDER_KEY)
     return marker
@@ -262,9 +347,7 @@ def test_main_exits_124_when_a_response_has_no_usage(tmp_path: Path, monkeypatch
 
 def _install_early_exit_cline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arrival: Path) -> None:
     """A fake `cline` that sends one request and exits 0 once the upstream reports its arrival."""
-    cline = tmp_path / "cline"
-    cline.write_text(textwrap.dedent(f"""\
-        #!{sys.executable}
+    install_fake_cline(tmp_path, textwrap.dedent(f"""\
         import http.client, json, os, sys, threading, time, urllib.parse
         argv = sys.argv
         cfg = argv[argv.index("--config") + 1]
@@ -284,7 +367,6 @@ def _install_early_exit_cline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, a
             os._exit(3)
         os._exit(0)
         """))
-    cline.chmod(cline.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv(L.KEYVAR, PROVIDER_KEY)
 
@@ -531,9 +613,7 @@ def test_a_reply_labelled_identity_is_accounted_as_usual(rig: RigFactory) -> Non
 
 
 def test_main_returns_cline_own_exit_code_when_nothing_else_decides(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    cline = tmp_path / "cline"
-    cline.write_text(f"#!{sys.executable}\nraise SystemExit(7)\n")
-    cline.chmod(cline.stat().st_mode | stat.S_IEXEC)
+    install_fake_cline(tmp_path, "raise SystemExit(7)\n")
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv(L.KEYVAR, PROVIDER_KEY)
     assert L.main(["--max-requests", "2", "--max-total-output", "50", "--", "task"]) == 7

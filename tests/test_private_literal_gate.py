@@ -172,10 +172,11 @@ def test_staged_scan_covers_a_type_change(tmp_path: Path, monkeypatch: pytest.Mo
     repo.mkdir()
     git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
     subprocess.run(["git", "init", "-q", str(repo)], check=True, env=_git_env())
-    (repo / "doc.md").symlink_to("elsewhere")
-    subprocess.run([*git, "add", "doc.md"], check=True, env=_git_env())
+    _symlink(repo, "doc.md", "elsewhere")
     subprocess.run([*git, "commit", "-q", "-m", "link"], check=True, env=_git_env())
     (repo / "doc.md").unlink()
+    # With core.symlinks=false a plain ``add`` would keep the symlink mode.
+    subprocess.run([*git, "rm", "-q", "--cached", "doc.md"], check=True, env=_git_env())
     (repo / "doc.md").write_text(f"{STEM}\n", encoding="utf-8")
     subprocess.run([*git, "add", "doc.md"], check=True, env=_git_env())
     status = subprocess.run([*git, "diff", "--cached", "--name-status"], capture_output=True, text=True, check=True, env=_git_env())
@@ -487,11 +488,46 @@ MALFORMED_REGISTRY = f'forbidden_attribution={STEM}\nverboten_word="{WORD}\n'
 # --- exemption list input --------------------------------------------------------------
 
 
+# Hides any ``orama-system`` directory above the temp folder (a developer's home may hold one),
+# which would otherwise win over OPENCLAW_ROOT.
+_NO_ANCESTOR_WORKSPACE = """
+import pathlib, runpy, sys
+is_dir = pathlib.Path.is_dir
+pathlib.Path.is_dir = lambda self, *a, **k: self.name != "orama-system" and is_dir(self, *a, **k)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
 def _cli(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """Run the gate CLI against ``repo`` with the fixture environment."""
     return subprocess.run(
-        [sys.executable, str(GATE), "--repo", str(repo), *args], capture_output=True, text=True, env=_git_env()
+        [sys.executable, "-c", _NO_ANCESTOR_WORKSPACE, str(GATE), "--repo", str(repo), *args],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", env=_git_env(),
     )
+
+
+def _index_entry(repo: Path, name: str, data: bytes, mode: str = "100644") -> None:
+    """Add ``name`` to the index with no worktree file, so any OS can hold the name or mode."""
+    oid = subprocess.run(
+        ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+        input=data, check=True, capture_output=True, env=_git_env(),
+    ).stdout.decode("ascii").strip()
+    # protectNTFS (on by default in Git for Windows) refuses such names in a new index entry.
+    _run_git(repo, "-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", f"{mode},{oid},{name}")
+
+
+def _stage_any_name(repo: Path, name: str, text: str) -> None:
+    """Write and stage ``name``; index only where this filesystem cannot hold that name."""
+    if not (os.sep == "\\" and "\\" in name):
+        try:
+            (repo / name).write_bytes(text.encode())
+        except OSError:
+            pass
+        else:
+            _run_git(repo, "add", "--", name)
+            return
+    _index_entry(repo, name, text.encode())
 
 
 @pytest.mark.parametrize("mode", ["--staged", "--tracked"])
@@ -520,13 +556,26 @@ def test_exempt_list_valid_but_empty_checks_all_owner_keys(
     assert "private verboten literal in doc.md:1" in result.stderr
 
 
+def _symlink(repo: Path, name: str, target: str) -> None:
+    """Stage ``name`` as a symlink to ``target``.
+
+    Without the privilege to create one, do what Git for Windows does with
+    ``core.symlinks=false``: the index says symlink, the worktree holds a plain file.
+    """
+    try:
+        (repo / name).symlink_to(target)
+    except OSError:
+        (repo / name).write_bytes(target.encode())
+        _index_entry(repo, name, target.encode("utf-8"), "120000")
+    else:
+        _run_git(repo, "add", "--", name)
+
+
 def _commit_exempt_variants(tmp_path: Path) -> Path:
     """Stage a symlink, a directory entry and a real file, each usable as an exempt-list path."""
     repo = _staged_repo(tmp_path, {"doc.md": "clean\n", "real.txt": "x.md\n", "adir/inner.txt": "x.md\n"})
-    (repo / "link.txt").symlink_to("real.txt")
-    _run_git(repo, "add", "--", "link.txt")
-    (repo / "dirlink").symlink_to("adir")
-    _run_git(repo, "add", "--", "dirlink")
+    _symlink(repo, "link.txt", "real.txt")
+    _symlink(repo, "dirlink", "adir")
     return repo
 
 
@@ -551,11 +600,11 @@ def test_exempt_list_rejects_unmerged_staged_entry(tmp_path: Path, monkeypatch: 
     repo = _staged_repo(tmp_path, {"doc.md": "clean\n"})
     blob = _run_git(repo, "hash-object", "-w", "--stdin", stdin="doc.md\n").stdout.strip()
     _run_git(repo, "update-index", "--force-remove", "--", "doc.md")
-    _run_git(
-        repo,
-        "update-index",
-        "--index-info",
-        stdin="".join(f"100644 {blob} {stage}\tconflicted.txt\n" for stage in (1, 2, 3)),
+    # Bytes: text mode would end each path with a carriage return on Windows.
+    subprocess.run(
+        ["git", "-C", str(repo), "update-index", "--index-info"],
+        input="".join(f"100644 {blob} {stage}\tconflicted.txt\n" for stage in (1, 2, 3)).encode("ascii"),
+        check=True, env=_git_env(),
     )
     result = _cli(repo, "--staged", "--identity-exempt-list", "conflicted.txt")
     assert result.returncode == 1
@@ -604,11 +653,13 @@ def test_staged_blobs_read_by_full_id_with_short_abbrev_and_unusual_names(
     repo = _staged_repo(tmp_path, {})
     _run_git(repo, "config", "core.abbrev", "4")
     for index, name in enumerate(UNUSUAL_NAMES):
-        (repo / name).write_text(f"{STEM} {index}\n", encoding="utf-8")
-        _run_git(repo, "add", "--", name)
+        if "\n" not in name:
+            _stage_any_name(repo, name, f"{STEM} {index}\n")
     for index in range(40):
         (repo / f"bulk{index}.txt").write_text(f"bulk {index}\n", encoding="utf-8")
     _run_git(repo, "add", "--", ".")
+    # After ``add .``, which would stage the deletion of an entry with no worktree file.
+    _stage_any_name(repo, "new\nline.md", f"{STEM} {UNUSUAL_NAMES.index('new' + chr(10) + 'line.md')}\n")
     blobs = dict(gate.staged_blobs(repo))
     assert set(UNUSUAL_NAMES) <= set(blobs)
     for index, name in enumerate(UNUSUAL_NAMES):
@@ -698,6 +749,26 @@ def test_redactor_labels_are_stable_and_unique(tmp_path: Path, monkeypatch: pyte
     )
 
 
+def test_names_sharing_a_file_are_found_with_one_look_at_each(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Names differing only in case are not compared pair by pair; distinct files stay distinct."""
+    word = "abcdefg"
+    names = ["".join(c.upper() if mask >> i & 1 else c for i, c in enumerate(word)) for mask in range(2 ** len(word))]
+    (tmp_path / word).write_text("x", encoding="utf-8")
+    for name in names:
+        if not (tmp_path / name).exists():
+            os.link(tmp_path / word, tmp_path / name)
+    looks: list[object] = []
+    real_stat = os.stat
+
+    def counted(path: object, *args: object, **kwargs: object) -> os.stat_result:
+        looks.append(path)
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(gate.os, "stat", counted)
+    assert gate._shared_worktree_files(tmp_path, [*names, "missing", "MISSING", "alone"]) == set(names)
+    assert len(looks) <= len(names) + 2
+
+
 def test_diagnostic_scrubbing_respects_full_casefold(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Branch diagnostics stay safe even when matching a token changes its Unicode length."""
     _registry(tmp_path, monkeypatch, "forbidden_attribution=zzStraße\n")
@@ -719,7 +790,8 @@ def test_redactor_escapes_control_characters(tmp_path: Path, monkeypatch: pytest
 def test_cli_escapes_control_characters_in_finding_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A staged path with a newline is reported on one line with the newline escaped."""
     _registry(tmp_path, monkeypatch)
-    repo = _staged_repo(tmp_path, {"new\nline.md": f"{WORD}\n"})
+    repo = _staged_repo(tmp_path, {})
+    _stage_any_name(repo, "new\nline.md", f"{WORD}\n")
     result = _cli(repo, "--staged")
     assert result.returncode == 1
     assert "private verboten literal in new\\nline.md:1" in result.stderr
@@ -772,10 +844,8 @@ def test_exempt_list_entries_with_windows_separators_fold_but_scanned_paths_do_n
 def test_cli_scans_a_literal_backslash_filename_but_exempts_the_real_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """End to end: docs/IDENTITY.md is exempt; the distinct file `docs\\IDENTITY.md` is reported."""
     _registry(tmp_path, monkeypatch, IDENTITY_REGISTRY)
-    repo = _staged_repo(
-        tmp_path,
-        {"docs/IDENTITY.md": "zzowner\n", "docs\\IDENTITY.md": "zzowner\n", "exempt.txt": "docs/IDENTITY.md\n"},
-    )
+    repo = _staged_repo(tmp_path, {"docs/IDENTITY.md": "zzowner\n", "exempt.txt": "docs/IDENTITY.md\n"})
+    _stage_any_name(repo, "docs\\IDENTITY.md", "zzowner\n")
     for mode in ("--staged", "--tracked"):
         proc = _cli(repo, mode, "--identity-exempt-list", "exempt.txt")
         assert proc.returncode == 1, mode
@@ -785,3 +855,57 @@ def test_cli_scans_a_literal_backslash_filename_but_exempts_the_real_path(tmp_pa
     solo.mkdir()
     only_real = _staged_repo(solo, {"docs/IDENTITY.md": "zzowner\n", "exempt.txt": "docs/IDENTITY.md\n"})
     assert _cli(only_real, "--staged", "--identity-exempt-list", "exempt.txt").returncode == 0
+
+
+# --- tracked content the worktree cannot give ------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["a>b.md", 'say "x".md', "trailing.md.", "nul.md", "\u65e5.md"])
+def test_tracked_reads_the_index_when_the_worktree_has_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """A tracked name with no file of its own is scanned from the index, never skipped."""
+    _registry(tmp_path, monkeypatch)
+    repo = _staged_repo(tmp_path, {"trailing.md": "clean\n"})
+    _index_entry(repo, name, f"{WORD}\n".encode())
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
+    result = _cli(repo, "--tracked")
+    assert result.returncode == 1, result.stderr
+    assert "private verboten literal in " in result.stderr and "Traceback" not in result.stderr
+
+
+def test_tracked_scans_both_names_that_differ_only_in_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Where two tracked names share one worktree file, each is read from the index."""
+    _registry(tmp_path, monkeypatch)
+    repo = _staged_repo(tmp_path, {"Doc.md": "clean\n"})
+    _index_entry(repo, "doc.md", f"{WORD}\n".encode())
+    result = _cli(repo, "--tracked")
+    assert result.returncode == 1, result.stderr
+    assert "private verboten literal in doc.md:1" in result.stderr
+
+
+def test_tracked_rejects_an_exempt_list_the_index_records_as_a_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``core.symlinks=false`` checks a symlink out as a plain file; it is still no list."""
+    _registry(tmp_path, monkeypatch, IDENTITY_REGISTRY)
+    repo = _staged_repo(tmp_path, {"doc.md": "clean\n"})
+    (repo / "link.txt").write_bytes(b"doc.md")
+    _index_entry(repo, "link.txt", b"doc.md", "120000")
+    with pytest.raises(RuntimeError, match="symlink"):
+        gate.load_identity_exempt_list(repo, "link.txt", staged=False)
+
+
+@pytest.mark.parametrize("mode", ["--staged", "--tracked"])
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"])
+def test_wide_text_with_a_byte_order_mark_is_scanned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str, mode: str
+) -> None:
+    """Text as Windows PowerShell 5.1 writes it is not mistaken for a binary file."""
+    _registry(tmp_path, monkeypatch)
+    repo = _staged_repo(tmp_path, {})
+    (repo / "wide.txt").write_bytes(f"\ufeffclean\r\n{WORD}\r\n".encode(encoding))
+    _run_git(repo, "add", "--", "wide.txt")
+    result = _cli(repo, mode)
+    assert result.returncode == 1, result.stderr
+    assert "private verboten literal in wide.txt:2" in result.stderr

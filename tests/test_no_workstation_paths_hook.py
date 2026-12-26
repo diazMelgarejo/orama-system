@@ -1,6 +1,7 @@
 """Exercise the write hook against new paths and repository ignore rules."""
 
 import json
+import os
 import runpy
 from pathlib import Path
 import subprocess
@@ -41,7 +42,14 @@ def test_hook_normalizes_git_root_symlink(tmp_path: Path, monkeypatch: pytest.Mo
     repo = tmp_path / "repo"
     repo.mkdir()
     alias = tmp_path / "repo-alias"
-    alias.symlink_to(repo, target_is_directory=True)
+    try:
+        alias.symlink_to(repo, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        import _winapi  # a junction aliases a directory without the symlink privilege
+
+        _winapi.CreateJunction(str(repo), str(alias))
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     hook = runpy.run_path(str(HOOK))
     original_run = subprocess.run
@@ -56,3 +64,25 @@ def test_hook_normalizes_git_root_symlink(tmp_path: Path, monkeypatch: pytest.Mo
     assert hook["repository_target"](str(alias / "nested" / "config.txt")) == (
         str(repo.resolve()), "nested/config.txt"
     )
+
+
+def _run_bytes(payload: bytes, where: Path) -> subprocess.CompletedProcess[bytes]:
+    """Run the hook on raw stdin under a legacy locale."""
+    env = {**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252"}
+    return subprocess.run([sys.executable, str(HOOK)], cwd=where, input=payload, capture_output=True, env=env)
+
+
+@pytest.mark.unit
+def test_hook_reads_utf8_under_a_legacy_locale(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    content = "\u008f /Users/" + "Example/config"
+    payload = json.dumps({"tool_input": {"file_path": "config.txt", "content": content}}, ensure_ascii=False)
+    result = _run_bytes(payload.encode("utf-8"), tmp_path)
+    assert result.returncode == 2, result.stderr
+
+
+@pytest.mark.unit
+def test_hook_warns_but_does_not_block_on_unreadable_input(tmp_path: Path) -> None:
+    result = _run_bytes(b"not json", tmp_path)
+    assert result.returncode == 1
+    assert b"did not check this write" in result.stderr

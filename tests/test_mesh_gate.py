@@ -17,7 +17,11 @@ class MeshGateModule(Protocol):
 
 
 @pytest.fixture
-def gate_mod() -> MeshGateModule:
+def gate_mod(monkeypatch: pytest.MonkeyPatch) -> MeshGateModule:
+    # Another test may already have put scripts/mesh on the path: the gate has to find its own helper.
+    mesh = str(MESH_GATE.parent)
+    monkeypatch.setattr(sys, "path", [entry for entry in sys.path if entry != mesh])
+    monkeypatch.delitem(sys.modules, "dotenv_merge", raising=False)
     spec = importlib.util.spec_from_file_location("mesh_gate", MESH_GATE)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)

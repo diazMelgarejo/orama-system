@@ -42,6 +42,7 @@ class AccountingProxyServer(http.server.ThreadingHTTPServer):
         self._inflight_requests = 0
         self._phase = PHASE_RUNNING
         self.dispatches_claimed = 0
+        self._dispatches_unsettled = 0
         self.dispatches_claimed_at_close: int | None = None
         self.session_token = session_token
         self.upstream_key = upstream_key
@@ -93,7 +94,13 @@ class AccountingProxyServer(http.server.ThreadingHTTPServer):
             if self._phase == PHASE_CLOSED:
                 return False
             self.dispatches_claimed += 1
+            self._dispatches_unsettled += 1
             return True
+
+    def settle_dispatch(self) -> None:
+        """End one claimed dispatch: its spend, or its breach, is recorded."""
+        with self.lock:
+            self._dispatches_unsettled -= 1
 
     def _decrement_inflight(self) -> None:
         with self.lock:
@@ -105,7 +112,8 @@ class AccountingProxyServer(http.server.ThreadingHTTPServer):
         """Stop accepting, shut down the accept loop, and drain admitted handlers.
 
         On timeout the phase becomes CLOSED under the lock, so a worker still queued behind
-        chat_gate is refused instead of starting a new upstream dispatch.
+        chat_gate is refused instead of starting a new upstream dispatch. False only if a claimed
+        dispatch is unsettled then: a connection that claimed none has spent nothing and can spend nothing.
         """
         with self.lock:
             self._phase = PHASE_DRAINING
@@ -115,7 +123,7 @@ class AccountingProxyServer(http.server.ThreadingHTTPServer):
             if not drained:
                 self._phase = PHASE_CLOSED
                 self.dispatches_claimed_at_close = self.dispatches_claimed
-            return drained
+            return drained or self._dispatches_unsettled == 0
 
     def set_child_proc(self, proc: subprocess.Popen, process_group: int | None = None) -> None:
         with self.lock:

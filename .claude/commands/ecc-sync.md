@@ -15,7 +15,7 @@ git pull origin main
 
 Then in Claude Code:
 
-```
+```text
 /instinct-import .claude/homunculus/instincts/inherited/orama-system-instincts.yaml
 /instinct-status
 ```
@@ -23,9 +23,10 @@ Then in Claude Code:
 Then commit:
 
 ```bash
-git add -A
-git commit -m "chore(ecc): post-merge instinct import sync $(date +%Y-%m-%d)"
-git push origin main
+git switch -c <yyyy-mm-dd-NNN-ecc-sync>
+git add .claude/homunculus/instincts
+TZ=UTC0 git commit -m "chore(ecc): post-merge instinct import sync"
+git push -u origin HEAD && gh pr create --draft --fill   # push once; the operator merges
 ```
 
 ## Related

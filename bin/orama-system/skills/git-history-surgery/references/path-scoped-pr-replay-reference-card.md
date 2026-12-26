@@ -32,7 +32,7 @@ duplicate bundle adds and GitHub `mergeStateStatus: DIRTY`.
 | Repo | Agent PR base |
 |------|----------------|
 | periscope | `merged` |
-| AlphaClaw | `feature/MacOS-post-install` |
+| AlphaClaw | `clean/macos-26` |
 | orama-system, Perpetua-Tools | `main` |
 
 Never replay onto periscope `main` — it is the upstream mirror only.
@@ -60,7 +60,7 @@ Replace `<BASE>`, `<BRANCH>`, and `<PATHS…>` for your repo. Set
 
 ```bash
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-BASE=merged                    # or main / feature/MacOS-post-install
+BASE=merged                    # or main / clean/macos-26
 BRANCH=ecc-tools/periscope-…   # PR head branch
 FUSION_SOURCE="${FUSION_SOURCE:?set to the durable reviewed fusion source}"
 REPLAY_PARENT="$(mktemp -d "${TMPDIR:-/tmp}/pr-replay.XXXXXX")"
@@ -207,4 +207,4 @@ workspaces, paths, doxxing). See AFRP failure-modes §8; periscope
 - [`fresh-main-integrity-diff-claygo.md`](../../using-git-worktrees/references/fresh-main-integrity-diff-claygo.md) — Protocol B/C unique-path discovery
 - [`integrative-merge.md`](../../oramasys-method/references/integrative-merge.md) — synthesize mode for dual-generator inputs
 - [`periscope-ecc/SKILL.md`](../../periscope-ecc/SKILL.md) — ECC mirror verifier + dependency instinct pair policy
-- [`docs/reference/periscope-cursor-repo-rules.md`](../../../../docs/reference/periscope-cursor-repo-rules.md) — periscope branch model
+- [`docs/reference/periscope-cursor-repo-rules.md`](../../../../../docs/reference/periscope-cursor-repo-rules.md) — periscope branch model
