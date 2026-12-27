@@ -255,3 +255,24 @@ def test_a_link_that_cannot_be_read_is_never_reported_as_clean(tmp_path: Path) -
 
     assert result.returncode == 1 and "OK:" not in result.stdout
     assert "cannot read tracked link: gone.md" in result.stderr
+
+
+@pytest.mark.parametrize("kind", ["file", "link", "unreadable link"])
+def test_a_name_that_holds_a_token_is_not_printed(tmp_path: Path, kind: str) -> None:
+    """The output reaches public CI logs, so a finding must not repeat the token."""
+    repo, patterns, home = _init_fixture_repo(tmp_path)
+    patterns.write_text("other-value\nreal-banned-value\n", encoding="utf-8")
+    name = "about-Real-Banned-Value.md"
+    if kind == "file":
+        (repo / name).write_text("real-banned-value\n", encoding="utf-8")
+        subprocess.run(["git", "add", name], cwd=repo, check=True)
+    elif kind == "link":
+        _index_link(repo, name, "real-banned-value/x.md")
+    else:
+        entry = f"120000,{'1' * 40},{name}"
+        subprocess.run(["git", "update-index", "--add", "--cacheinfo", entry], cwd=repo, check=True)
+
+    result = _run_scan(repo, patterns, home)
+
+    assert result.returncode == 1 and "name withheld" in result.stderr
+    assert "real-banned-value" not in (result.stdout + result.stderr).lower()
