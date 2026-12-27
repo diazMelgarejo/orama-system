@@ -23,7 +23,7 @@ else: BLOCK (forked / sibling innovations absent from canonical)
 
 | Surface | When |
 | ------- | ---- |
-| `sync-attribution-guard-scripts.sh` | Runs checker `--workspace` before sync (unless `GUARD_SYNC_SKIP_DIVERGENCE_CHECK=1`) |
+| `sync-attribution-guard-scripts.sh` | Runs checker `--workspace`, then on the exact target against the checkout it copies from (unless `GUARD_SYNC_SKIP_DIVERGENCE_CHECK=1`) |
 | `.githooks/pre-push` | Outgoing commits touch manifest paths: orama checks parity only; a mirror repo runs this check on itself |
 | Agent manual | Before any harmonization wave |
 

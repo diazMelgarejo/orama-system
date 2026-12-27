@@ -226,3 +226,101 @@ def test_append_snippet_rejects_dangling_symlink_dest(tmp_path: Path) -> None:
     assert "not a regular file" in result.stderr
     assert dest.is_symlink()
     assert dest.readlink() == nowhere
+
+
+GUARD_FILE = "scripts/git/audit_engine.py"
+SYNC_TOOLS = (
+    "guard-sync-manifest.sh",
+    "resolve_sibling_git_repo.sh",
+    "check-guard-sync-divergence.sh",
+    "sync-attribution-guard-scripts.sh",
+)
+
+
+def _commit(repo: Path, files: dict[str, bytes], message: str) -> None:
+    """Write and commit ``files`` in ``repo`` with a fixed identity."""
+    for rel, content in files.items():
+        dest = repo / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(content)
+        if dest.suffix == ".sh":
+            dest.chmod(0o755)  # the sync refuses a checker that is not executable
+    identity = ["-c", "user.name=Tester", "-c", "user.email=tester@example.com"]
+    subprocess.run(["git", "add", "--", *files], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", *identity, "commit", "-m", message], cwd=repo, check=True, capture_output=True)
+
+
+def _repo_with_sync_tools(repo: Path, *versions: bytes, canonical: bool = False) -> None:
+    """Create a checkout that can run the sync, with one commit per guard file version."""
+    _init_git_repo(repo)
+    tools = {f"scripts/git/{name}": (SCRIPT.parent / name).read_bytes() for name in SYNC_TOOLS}
+    if canonical:
+        tools["bin/orama-system/SKILL.md"] = b"marker\n"
+    _commit(repo, tools, "tools")
+    for number, version in enumerate(versions, 1):
+        _commit(repo, {GUARD_FILE: version}, f"v{number}")
+
+
+def _sync(source: Path, target: Path, **extra: str) -> subprocess.CompletedProcess[str]:
+    """Run ``source``'s own sync script on ``target``, with the source's parent as workspace."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GUARD_SYNC_", "GIT_"))}
+    env.update(WORKSPACE_ROOT=str(source.parent), **extra)
+    return subprocess.run(
+        ["bash", str(source / "scripts/git/sync-attribution-guard-scripts.sh"), str(target)],
+        cwd=source, capture_output=True, text=True, encoding="utf-8", env=env, check=False,
+    )
+
+
+def test_sync_refuses_a_diverged_target_outside_the_workspace(tmp_path: Path) -> None:
+    """The workspace scan cannot see this target, so the target itself must be checked."""
+    canon, target = tmp_path / "ws/orama-system", tmp_path / "elsewhere/downstream"
+    _repo_with_sync_tools(canon, b"# v1\n", b"# v2\n", canonical=True)
+    _init_git_repo(target)
+    _commit(target, {GUARD_FILE: b"# local improvement\n"}, "local")
+
+    result = _sync(canon, target)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "GUARD_SYNC_E_DIVERGENCE" in result.stderr
+    assert (target / GUARD_FILE).read_bytes() == b"# local improvement\n"
+    assert not (target / "scripts/git/guard-sync-manifest.sh").exists(), "nothing may be written"
+
+
+def test_sync_upgrades_a_lagging_target_outside_the_workspace(tmp_path: Path) -> None:
+    """A copy that canonical history already holds is still replaced."""
+    canon, target = tmp_path / "ws/orama-system", tmp_path / "elsewhere/downstream"
+    _repo_with_sync_tools(canon, b"# v1\n", b"# v2\n", canonical=True)
+    _init_git_repo(target)
+    _commit(target, {GUARD_FILE: b"# v1\n"}, "old copy")
+
+    result = _sync(canon, target)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (target / GUARD_FILE).read_bytes() == b"# v2\n"
+
+
+def test_sync_from_a_downstream_copy_never_replaces_newer_canonical_files(tmp_path: Path) -> None:
+    """The check compares with the checkout that is copied from, so canonical is not exempt."""
+    canon, downstream = tmp_path / "ws/orama-system", tmp_path / "ws/downstream"
+    _repo_with_sync_tools(canon, b"# v1\n", b"# v2\n", canonical=True)
+    _repo_with_sync_tools(downstream, b"# v1\n")
+
+    result = _sync(downstream, canon)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "GUARD_SYNC_E_DIVERGENCE" in result.stderr
+    assert (canon / GUARD_FILE).read_bytes() == b"# v2\n"
+
+
+def test_dirty_target_outside_the_workspace_keeps_its_skip_status(tmp_path: Path) -> None:
+    """Startup callers rely on exit 2 for uncommitted work, not on a divergence failure."""
+    canon, target = tmp_path / "ws/orama-system", tmp_path / "elsewhere/downstream"
+    _repo_with_sync_tools(canon, b"# v1\n", canonical=True)
+    _init_git_repo(target)
+    _commit(target, {GUARD_FILE: b"# v1\n"}, "copy")
+    (target / GUARD_FILE).write_bytes(b"# uncommitted\n")
+
+    result = _sync(canon, target, GUARD_SYNC_ON_DIRTY="skip")
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert (target / GUARD_FILE).read_bytes() == b"# uncommitted\n"
