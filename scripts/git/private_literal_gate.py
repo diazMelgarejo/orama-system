@@ -42,7 +42,7 @@ Keys and matching:
 CLI::
 
     private_literal_gate.py --staged    # full staged blob of every staged path
-    private_literal_gate.py --tracked   # git ls-files (CI): worktree bytes, else the index blob; shared files both
+    private_literal_gate.py --tracked   # git ls-files (CI): worktree bytes, else the index blob; shared files both; link text
     private_literal_gate.py --status    # registry status only
     private_literal_gate.py --staged --identity-exempt-list FILE   # also check owner identity
 
@@ -713,9 +713,10 @@ def _shared_worktree_files(root: Path, paths: Iterable[str]) -> set[str]:
 
 
 def tracked_blobs(root: Path, show: Show = escape_path) -> Iterable[tuple[str, bytes]]:
-    """Yield (path, bytes) for every ``git ls-files`` path except gitlinks and symlinks.
+    """Yield (path, bytes) for every ``git ls-files`` path except gitlinks.
 
-    The bytes are the worktree file's. When the worktree cannot give that path a file (a name
+    The bytes are the worktree file's; a symlink gives its target text from the index, and is
+    never followed. When the worktree cannot give that path a file (a name
     the filesystem cannot hold, a missing or replaced file), the index blob is read instead,
     so no tracked content is silently skipped. Names sharing one worktree file yield that
     file and then their own index blob (unless the bytes are equal), so a path can come more
@@ -742,8 +743,6 @@ def tracked_blobs(root: Path, show: Show = escape_path) -> Iterable[tuple[str, b
         target = root / path
         alone = path not in shared
         if not (os.name == "nt" and _WINDOWS_UNSAFE_NAME.search(path)):
-            if alone and mode == "120000" and os.path.islink(target):
-                continue
             if os.path.isfile(target) and not os.path.islink(target):
                 if path not in from_worktree:  # an unmerged path has several entries; read it once
                     try:

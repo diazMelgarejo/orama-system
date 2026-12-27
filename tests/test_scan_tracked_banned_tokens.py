@@ -220,3 +220,38 @@ def test_fails_loudly_when_a_search_tool_is_missing(tmp_path: Path, missing: str
     )
     assert f"'{missing}'" in result.stderr
     assert "OK: no banned tokens" not in result.stdout
+
+
+def _index_link(repo: Path, name: str, target: str) -> None:
+    """Track ``name`` as a symbolic link in the index; this needs no right to create one."""
+    blob = subprocess.run(
+        ["git", "hash-object", "-w", "--stdin"], cwd=repo, input=target.encode(), capture_output=True, check=True
+    ).stdout.decode().strip()
+    subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"120000,{blob},{name}"], cwd=repo, check=True)
+
+
+def test_scans_the_target_text_of_a_symbolic_link(tmp_path: Path) -> None:
+    """The text is tracked content, also where the link points at a folder or at nothing."""
+    repo, patterns, home = _init_fixture_repo(tmp_path)
+    patterns.write_text("other-value\nreal-banned-value\n", encoding="utf-8")
+    _index_link(repo, "a clean.md", "elsewhere/x.md")
+    _index_link(repo, "sub/bad link.md", "../first\nREAL-banned-value/x.md")
+    _index_link(repo, "z-clean.md", "elsewhere/y.md")
+
+    result = _run_scan(repo, patterns, home)
+
+    assert result.returncode == 1, result.stdout
+    assert result.stderr.splitlines() == ["ERROR: banned token in tracked link: sub/bad link.md"]
+
+
+def test_a_link_that_cannot_be_read_is_never_reported_as_clean(tmp_path: Path) -> None:
+    """A missing object leaves the text unchecked, so the scan must fail."""
+    repo, patterns, home = _init_fixture_repo(tmp_path)
+    patterns.write_text("real-banned-value\n", encoding="utf-8")
+    entry = f"120000,{'1' * 40},gone.md"
+    subprocess.run(["git", "update-index", "--add", "--cacheinfo", entry], cwd=repo, check=True)
+
+    result = _run_scan(repo, patterns, home)
+
+    assert result.returncode == 1 and "OK:" not in result.stdout
+    assert "cannot read tracked link: gone.md" in result.stderr
