@@ -456,7 +456,8 @@ only in the gitignored local registry (`OPENCLAW_VERBOTEN_LITERALS`, else
 
 - `scripts/git/commit-clean.sh` runs `private_literal_gate.py --staged` before `git write-tree`.
   It scans the full staged blob of every staged path, so a literal staged and then removed from
-  the worktree is still refused. CI uses `--tracked` through `scripts/review/repo_hygiene.py`.
+  the worktree is still refused. CI uses the same matching rules through `scripts/review/repo_hygiene.py`.
+  The target text of a tracked symbolic link is checked too; the link is not followed for it.
 - `forbidden_attribution` is a case-insensitive substring; `verboten_word` is a case-insensitive
   whole word. Reports are `path:line` and never print the value.
 - Registry grammar, one `key=value` per line:
