@@ -243,6 +243,8 @@ def _commit(repo: Path, files: dict[str, bytes], message: str) -> None:
         dest = repo / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(content)
+        if dest.suffix == ".sh":
+            dest.chmod(0o755)  # the sync refuses a checker that is not executable
     identity = ["-c", "user.name=Tester", "-c", "user.email=tester@example.com"]
     subprocess.run(["git", "add", "--", *files], cwd=repo, check=True, capture_output=True)
     subprocess.run(["git", *identity, "commit", "-m", message], cwd=repo, check=True, capture_output=True)
