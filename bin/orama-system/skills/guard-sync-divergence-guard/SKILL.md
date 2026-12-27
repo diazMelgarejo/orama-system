@@ -46,6 +46,9 @@ WORKSPACE_ROOT="${WORKSPACE_ROOT:-$REPO_ROOT/..}" \
   bash scripts/git/check-guard-sync-divergence.sh --workspace
 ```
 
+The sync script runs this scan, then checks its exact target as well, because a target can lie
+outside the workspace. To check one repo yourself, pass its path instead of `--workspace`.
+
 | Exit | Meaning |
 | ---- | ------- |
 | 0 | Safe to sync |
