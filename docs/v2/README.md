@@ -92,6 +92,10 @@ LangChain/LangGraph existing ecosystem).
 | **D26** | Provisional Anamnesis migration | PT `.agent` remains the v1 development-memory authority. The stable capture frontend delegates there now; a private, configurable runtime backend is deferred to tentative `oramasys/anamnesis`, with automatic push disabled by default (2026-08-25 — see `56-anamnesis-runtime-memory-migration.md`) |
 | **D27** | Observability and monitorability | [Doc 55](55-oramasys-agent-observability-contract-adr.md) governs observability: recording and reconstructing operation through telemetry and privacy transport. [Doc 60](60-phylax-monitorability-design-spec.md) governs monitorability: evaluating evidence sufficiency and inference classes, and defining safety decision authority. |
 
+**D1 clarification (2027-01-01, operator):** v1 and v2 run in parallel until v2 reaches feature parity.
+Reaching parity or migrating to v2 does not stop, remove or degrade any v1 function. Retiring a v1
+function would need its own explicit operator decision. Read "superseded" in D1 in that sense.
+
 Full rationale and the Perplexity/GPT/Gemini/Grok evidence behind each decision is in [`00-context-and-decisions.md`](./00-context-and-decisions.md).
 
 ---

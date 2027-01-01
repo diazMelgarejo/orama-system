@@ -10,7 +10,9 @@
 > **Repository standard:** everything executable lives under `/src`; no root-level
 > `scripts`/`tests`/`tools`/`examples`; data output and produced binaries stay `.gitignore`d, never
 > committed with secrets, personal paths, or SecOps material. Additive — see
-> [`46-repository-standard.md`](46-repository-standard.md). **Status:** Proposed — gate doc. MUST be
+> [`46-repository-standard.md`](46-repository-standard.md). **Status:** Approved by the operator on
+> 2027-01-01, as amended in [Revision 2027-01-01](#revision-2027-01-01); it was Proposed until then.
+> Gate doc. MUST be
 > approved BEFORE any v2 runtime build (the live Fable 5 routing/caching/batching work in
 > Perpetua-Tools). **Canonical home:** This file is the single source of truth —
 > `orama-system/docs/v2/30-multi-llm-router-caching-batching-decorator.md`. The
@@ -29,6 +31,99 @@
 > **Identifier map:** This decision = **D17** (registry) = `orama docs/v2/30` (canonical) =
 > `PT ADR-002` (generated pointer). Cite **D17** in prose; never cite ADR-002 as the decision
 > number.
+
+---
+
+## Revision 2027-01-01
+
+The operator approved this decision on 2027-01-01: "both D17 and D18 are approved and work starts in
+parallel now". This section is the amended design. Where older text below differs, this section
+wins. Line numbers cited below date from 2026-06-15 and are stale; follow the symbol names.
+
+### Where it sits
+
+Inside `OrchestrationSupervisor._guarded_worker`, through `DispatchGuard.execute`
+(`orchestrator/dispatch_guard.py`), not around `_dispatch`. Backend, model, endpoint and memory
+context are only known there. `DispatchGuard` was added in November 2026, after this document, and
+its authorization must always run first. A wrapper around `_dispatch` would have answered before the
+policy check.
+
+### What a hit means
+
+A dispatch claim never expires, and an identical dispatch raises `DuplicateDispatch`. So a replay
+has one exact meaning. Return the stored answer instead of raising only when all of these hold:
+
+1. authorization passed;
+2. the same dispatch is already claimed, with state `succeeded`;
+3. a stored answer exists.
+
+An expired, purged or missing answer leaves today's behaviour: `DuplicateDispatch`. The same applies
+to any error while reading the cache. The cache never releases, renews or creates a claim, and never
+causes a second provider call. Intentional new work still uses a new `dispatch_scope`.
+
+`execute` does not expose a claim's state today, so phase 1 adds that to its duplicate branch.
+
+### Key
+
+An HMAC over the claim fingerprint (`DispatchRequest.fingerprint`) plus the settings that the claim
+leaves out: constraints, role, lane, and every routed metadata value that can change output. Volatile
+ids and endpoints are left out. Sessions are therefore separated by `dispatch_scope`, as claims are,
+not by session id. The key secret is random per process, because phase 1 is in memory only. The
+stable Keychain salt of section 3.3 applies only to a later persistent store.
+
+Memory context added to the prompt is not in the key. Every finished job adds to memory, so a key
+with that context would almost never match twice. The claim ignores it too, and the only alternative
+to a replay is `DuplicateDispatch`. A replay therefore means "what this same dispatch answered", not
+"what a new call would answer now".
+
+### Redaction
+
+Section 3.3's redact-then-key order would give two requests that differ only in a secret the same
+key. Amended rule: if redaction would change the caller's request or the answer, don't cache it. A
+secret that memory adds to the prompt matters only if it reaches the answer, and that is checked.
+
+### Spending
+
+No second gate and no `gate()` method. `orchestrator/spend_gate.py` (`SpendGate`) is already the
+single gate in front of every paid request. A replay spends nothing and records nothing. This
+replaces section 5's `gate(spec)` and the post-call `record_spend(model_id, tokens_in, tokens_out,
+cost_usd)`; the real `CostGuard.record_spend` takes one amount. Usage reporting stays with the
+provider clients.
+
+Follow-up for other documents, which are still Proposed and are not changed here:
+
+- [D20](37-manifest-cost-tiering-pattern.md) depends on the old shape: its `gate(spec)` method, the
+  four-argument `record_spend`, the decorator `__call__` as the sole call site, the injected
+  `CostGuard`, and its typed deny errors raised from that gate.
+- [D21](38-helicone-proxy-caching-pattern.md) also assumes the decorator, the `gate()` read path, a
+  required salt variable at startup, and fail-open fall-through to `_dispatch`. It must be checked
+  against this section before it is approved.
+
+### Limits and exclusions
+
+- Off by default; switched on by setting.
+- A per-backend allowlist; the default is the four local HTTP backends. A replay repeats the answer
+  the same dispatch already got, so it makes no claim of determinism and the per-provider flag of
+  section 3.1 is not needed for it.
+- A time limit, a maximum size of 2 MiB per answer, and a bounded number of entries.
+- Purge by key, by model, or everything.
+- Never cached: skill envelopes, failures, truncated or streamed-aborted results, privacy-critical
+  requests, and `echo`. The local model workers do not report why generation stopped today, so an
+  answer cut off by a token limit can be replayed; it is the answer the first caller got.
+- Routing metadata (`routed_to_windows`, `windows_endpoint`) is stripped from the stored answer.
+  `_dispatch` still adds its own flags from the current call.
+- The replayed result carries a marker, so a hit is visible in the audit events.
+
+### Phases
+
+Phase 1 is this in-process replay, in the module `orchestrator/result_cache.py`. The separate
+`perpetua.core` package is not created in phase 1. Batching, a persistent store, new provider
+clients and dynamic thresholds each remain separate work that needs its own approval.
+
+### v1 and v2
+
+This is a v1 (Perpetua-Tools) change. v2 gets its own implementation. v1's keeps working after v2
+reaches feature parity.
 
 ---
 
@@ -59,6 +154,10 @@ This doc binds the shape of `MultiLLMRouter` before the first line is written, a
 ---
 
 ## 2 — The decision (Decorator over `_dispatch`, never a parallel router)
+
+> **Amended 2027-01-01:** the placement, the read-through wrapper, batching, the target package and
+> the code sketch in this section are replaced by the [revision](#revision-2027-01-01). "Never a
+> parallel router" and the table of concerns the cache must not re-implement still bind.
 
 **Decision:** `MultiLLMRouter` is built as a **caching/batching decorator that wraps the existing
 dispatch seam** `OrchestrationSupervisor._dispatch` (`orchestrator/supervisor.py:534`). It is
@@ -135,6 +234,10 @@ class MultiLLMRouter:
 ---
 
 ## 3 — Cache correctness and safety (binding)
+
+> **Amended 2027-01-01:** phase 1 changes 3.2 (key), 3.3 (redaction and salt), 3.4 (substrate and
+> module) and 3.5: a read error never calls the provider, it leaves `DuplicateDispatch`. Session and
+> tenant separation comes from `dispatch_scope`. See the [revision](#revision-2027-01-01).
 
 The cache is the new runtime state this ADR introduces, so its safety rules are binding, not
 advisory.
@@ -226,6 +329,9 @@ before caching and before returning a cache hit.
 
 ## 4 — Provider matrix (Anthropic is NOT OpenAI-compatible)
 
+> **Amended 2027-01-01:** new provider clients are not part of phase 1 and need their own approval.
+> The matrix is kept for that work.
+
 The reference code routes everything through `AsyncOpenAI(base_url="https://api.anthropic.com")`.
 That is **wrong for Anthropic** and MUST be corrected before any v2 code. The provider-client
 selection lives **inside `_dispatch`** (`self._inner`), not in the decorator.
@@ -250,6 +356,10 @@ Grok's reference contains model-ID errors. These MUST be corrected before any v2
 ---
 
 ## 5 — Cost and budget (default-deny, fail-closed)
+
+> **Amended 2027-01-01:** this section is replaced. There is no `gate()` method and no second gate;
+> `SpendGate` is the single spend gate, and a replay spends and records nothing. The text below is
+> history.
 
 Cost/escalation routing rules and the Fable budget belong in **`orchestrator/cost_guard.py`**
 (extended, not forked), with `model_registry.py` dynamic thresholding as the locus for any dynamic
@@ -279,6 +389,10 @@ path, via the decorator — it does not bolt cost logic onto individual workers.
 ---
 
 ## 6 — Supervisor invariants this design MUST inherit (not loosen)
+
+> **Amended 2027-01-01:** every invariant still binds. The class gate on a hit is `DispatchGuard`'s
+> authorization, which runs before any replay. There is no cost gate or `_class_gate_ok` in the
+> cache.
 
 Because the decorator wraps the supervisor's dispatch seam, it inherits the supervisor contract as
 it exists in `orchestrator/supervisor.py` today. Symbols below are the **real dispatch-path
@@ -329,6 +443,10 @@ with verified ones). None of the following may be weakened:
 
 ## 7 — Consequences
 
+> **Amended 2027-01-01:** phase 1 adds no dependency and no cost control; spend control already
+> exists in `SpendGate`. The cache is not on the path of a first dispatch except to store its
+> answer.
+
 ### Positive
 
 - One router, not two: routing/affinity/Win-probe logic stays in exactly one place. No drift, no DRY
@@ -354,6 +472,9 @@ with verified ones). None of the following may be weakened:
 ---
 
 ## 8 — Alternatives rejected
+
+> **Amended 2027-01-01:** the cache now sits in `_guarded_worker`, which is still one chokepoint for
+> all workers, so the reason against wrapping individual workers still holds.
 
 - **Parallel `MultiLLMRouter` (a second router).** _Rejected — DRY violation._ `worker_registry` +
   `model_registry` + `backend_resolver` already route; a parallel router duplicates route order,
@@ -382,6 +503,9 @@ with verified ones). None of the following may be weakened:
 ---
 
 ## 9 — Open questions (Q1..Q4)
+
+> **Amended 2027-01-01:** Q4 is superseded: no `CostGuard` is wired into the dispatch path by this
+> decision. Batching (Q1) is later work.
 
 The repo idiom: each open question carries a "best guess" line.
 
@@ -419,6 +543,11 @@ into the central decision registry [`00-context-and-decisions.md`](00-context-an
 row).
 
 ### D17 — MultiLLMRouter is a caching/batching decorator over `_dispatch`, L2-only (2026-06-15)
+
+> **Approved 2027-01-01, amended:** the text below is the 2026-06-15 wording. The implementation is
+> the [revision](#revision-2027-01-01): a replay inside `_guarded_worker`, in
+> `orchestrator/result_cache.py`, with no `gate()` method. L2 only and never a parallel router are
+> unchanged.
 
 **Decision:** `MultiLLMRouter` (greenfield, `perpetua.core.multi_llm_router`) is a caching/batching
 **decorator** wrapping `OrchestrationSupervisor._dispatch` (`supervisor.py:534`) in Perpetua-Tools
@@ -467,21 +596,18 @@ ADRs (§9).
 - [`ADR-001-three-repo-adapter-architecture.md`](https://github.com/diazMelgarejo/Perpetua-Tools/blob/main/docs/adr/ADR-001-three-repo-adapter-architecture.md)
   — three-repo adapter architecture and the L2 (Perpetua-Tools, runtime/stateful) vs. L3 (orama,
   methodology/stateless) layer boundary this decorator inherits.
-- `orchestrator/supervisor.py` — the dispatch seam (`_dispatch:534`) and the verified invariants
-  this decorator inherits: `submit_job:268` (depth `:276` / threads `:282`), `_run_worker:384`
-  (checkpoint-before-cancel `:428/429`), `_prepare_spec_for_inference:722` (dispatch-path call
-  `:616`, Win-leg call `:592`), Win pre-emption block `575–611` — route-provenance keys
-  (`routed_to_windows`, `windows_endpoint`) are injected **only at `:607`** (the Windows-success
-  return); line `:567` is the skill-envelope return (`{status: "ok", skill_envelope: ...}`) with
-  **no** route-provenance keys and is a **non-cacheable leg** (see §3.7); affinity via
-  `check_affinity`/`HardwareAffinityError` (`:29`, `:432`); `_MAX_RESULT_BYTES = 2 MiB` at `:410`.
-- `orchestrator/backend_resolver.py:24` — `_MIRROR_BACKENDS` mirror-exclusion (CLI path; caller
-  `src/perpetua_tools/agent_launcher.py:611`), explicitly **not** on the dispatch path.
-- `orchestrator/cost_guard.py` — guard to be extended: `can_spend:66`, `record_spend:74`,
-  `snapshot:80`, `set_budget:87` (HTTP-only construction at `fastapi_app.py:134`); `gate()` added by
-  this ADR.
-- `orchestrator/model_registry.py:173` — `route_task` (HTTP `/orchestrate` only), and the locus for
-  ClawRouter-style dynamic thresholding (§9).
+- `orchestrator/supervisor.py` — `OrchestrationSupervisor`: `submit_job` (`MAX_DEPTH`,
+  `MAX_THREADS`), `_run_worker` (checkpoint before cancel, `HardwareAffinityError`, the 2 MiB result
+  cap), `_dispatch` (skill-envelope return, Windows pre-emption and its route flags),
+  `_guarded_worker` (the cache seam since 2027-01-01) and `_prepare_spec_for_inference`.
+- `orchestrator/dispatch_guard.py` — `DispatchGuard.execute`, `DispatchRequest`,
+  `DuplicateDispatch`.
+- `orchestrator/spend_gate.py` — `SpendGate`, the single gate for paid requests.
+- `orchestrator/backend_resolver.py` — `_MIRROR_BACKENDS` mirror exclusion; **not** on the dispatch
+  path.
+- `orchestrator/cost_guard.py` — `CostGuard`, the shared budget store used by `SpendGate`.
+- `orchestrator/model_registry.py` — `ModelRegistry.route_task`, and the locus for ClawRouter-style
+  dynamic thresholding (§9).
 
 > **Paths note:** repo-relative in-repo links and GitHub URLs only — never absolute workstation
 > paths (CI `scripts/review/repo_hygiene.py`; CIDF LINT-006).
@@ -490,6 +616,7 @@ ADRs (§9).
 
 _Generated: 2026-06-15 — Synthesized against the live Perpetua-Tools dispatch seam
 (`orchestrator/supervisor.py:534`) and the verified supervisor/cost-guard symbols cited inline.
+Revised 2027-01-01.
 Canonical home: `orama-system/docs/v2/30-…` (this file); the `Perpetua-Tools/docs/adr/ADR-002-…`
 file is a generated pointer synced from here. Cross-refs `14/27/29/00` are orama docs/v2 siblings;
 the L2/L3 boundary doc is Perpetua-Tools `ADR-001`._

@@ -9,6 +9,7 @@
 > and 37. Later decisions such as D22 (doc 40) and D23 (doc 45) are recorded in
 > their originating documents, not here. See
 > [reconciliation](architecture-status-2026-11-06.md).
+> **2027-01-01:** the operator approved D17 and D18. D19 and D20 stay Proposed.
 >
 > **Repository standard:** everything executable lives under `/src`; no root-level
 > `scripts`/`tests`/`tools`/`examples`; data output and produced binaries stay
@@ -113,6 +114,10 @@ actionable.
 
 The four files describe a v2 distinct enough that retrofitting today's `orama-system` would muddy
 both. We build new repos from scratch; v1 keeps shipping at v1.x; v2 supersedes only once stable.
+
+**Clarification 2027-01-01 (operator):** v1 and v2 run in parallel until v2 reaches feature parity.
+Reaching parity or migrating to v2 does not stop, remove or degrade any v1 function. Retiring a v1
+function would need its own explicit operator decision.
 
 ### D2 — `perpetua-core` + `oramasys`
 
@@ -297,6 +302,12 @@ See [`24-security-first-platform.md`](24-security-first-platform.md).
 
 ### D17 — MultiLLMRouter is a caching/batching decorator over `_dispatch`, L2-only (2026-06-15)
 
+**Status:** approved 2027-01-01, as amended. The operator: "both D17 and D18 are approved and work
+starts in parallel now". The amended design replays a stored answer inside `_guarded_worker`, behind
+`DispatchGuard`, with no `gate()` method; it replaces the seam, package, redaction order and cost
+text below, which are the 2026-06-15 wording. See [doc 30, Revision
+2027-01-01](30-multi-llm-router-caching-batching-decorator.md#revision-2027-01-01).
+
 **Decision**: The greenfield `MultiLLMRouter` (`perpetua.core.multi_llm_router`,
 Perpetua-Tools) is a caching/batching **decorator** wrapping
 `OrchestrationSupervisor._dispatch` (`orchestrator/supervisor.py:534`) — never a
@@ -314,6 +325,8 @@ guard extends `cost_guard.py` with a fail-closed `gate()`; the Anthropic leg use
 [`30-multi-llm-router-caching-batching-decorator.md`](30-multi-llm-router-caching-batching-decorator.md).
 
 ### D18 — Langfuse trace-tree is a methodology annotation layer in orama, not a service (2026-06-17)
+
+**Status:** approved 2027-01-01, in parallel with D17.
 
 Emulate Langfuse's trace-tree pattern as an additive JSONL annotation layer
 (`trace_session.py`) alongside the lesson-capture frontend. Never a Langfuse

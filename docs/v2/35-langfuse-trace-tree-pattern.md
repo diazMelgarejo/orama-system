@@ -5,7 +5,8 @@
 > `.gitignore`d, never committed with secrets, personal paths, or SecOps material.
 > Additive — see [`46-repository-standard.md`](46-repository-standard.md).
 > **Canonical home:** `orama-system/docs/v2/35-langfuse-trace-tree-pattern.md`
-> **Status:** Proposed — persistence references are partially superseded by
+> **Status:** Approved by the operator on 2027-01-01 (was Proposed): "both D17 and D18 are approved
+> and work starts in parallel now". Persistence references are partially superseded by
 > [`56-anamnesis-runtime-memory-migration.md`](56-anamnesis-runtime-memory-migration.md).
 > **Locks decision:** D18
 
@@ -46,9 +47,9 @@ no Langfuse dependency, no runtime state in PT (L2).
   (file write error, schema validation error, missing gitignore), it emits a `WARNING` to stderr but
   does **not** raise or block the caller. A non-zero exit from `trace_session.py` is a warning
   condition only.
-- Not implementable before D17 is approved: the trace schema receives route-context from the D17
-  §3.7 route-provenance stripping normalization (`:607` return). **D18 implementation is blocked
-  until D17 is approved.**
+- History: as first written, D18 was blocked until D17 was approved, because the trace schema was to
+  receive route context from D17 §3.7's route-provenance stripping. That gate was met on 2027-01-01.
+  The schema below carries no route fields, so D17 and D18 can proceed in parallel.
 
 **Form:** A thin wrapper / helper (`orama-system/bin/orama-system/scripts/trace_session.py`)
 that produces structured JSONL trace records alongside existing LESSONS.md entries.
@@ -73,11 +74,20 @@ as richer input for pattern extraction.
 > from the real `_inner` result and calls `CostGuard.record_spend(model_id, tokens_in,
 > tokens_out, cost_usd)` (D20). This is the canonical home for token/cost data in PT (L2).
 >
+> **Amended 2027-01-01:** the paragraph above is history.
+> [D17](30-multi-llm-router-caching-batching-decorator.md#revision-2027-01-01) no longer extracts
+> usage or calls `record_spend`; usage reporting stays with the provider clients. These traces still
+> carry no token or cost data.
+>
 > **v2.1 path (future ADR):** If trace spans need token/cost annotation, PT L2 may forward
 > the recorded values to `trace_session.py` as optional caller-supplied metadata after each
 > dispatch — orama stores what L2 gives it, never computes it. This requires its own ADR.
 
 Output location: `docs/distill-fable-5/traces/<session-slug>.jsonl`.
+
+**Settled 2027-01-01:** a lesson span has one name, `lesson`, and carries `lesson_id`. There is no
+commit flag for traces, because they may hold prompt content. The Perpetua-Tools router's own traces
+stay in a different place (under its `.state/` directory); this tool does not read or write them.
 
 > **REQUIRED pre-condition:** `.gitignore` entries `docs/distill-fable-5/traces/` and
 > `docs/distill-fable-5/runs/` **MUST be committed** before this implementation begins and before
@@ -91,7 +101,7 @@ Output location: `docs/distill-fable-5/traces/<session-slug>.jsonl`.
 
 | Existing hook | Change |
 | -------------- | -------- |
-| `capture_lesson.py --review` | The controller reads PT's rendered semantic view in development; it does not emit trace JSON. A `trace_id` field belongs in neither the frontend nor rendered lesson view. Instead, `trace_session.py` writes a companion `lesson_ref` span entry with session slug and timestamp. |
+| `capture_lesson.py --review` | The controller reads PT's rendered semantic view in development; it does not emit trace JSON. A `trace_id` field belongs in neither the frontend nor rendered lesson view. Instead, `trace_session.py` writes a companion `lesson` span entry with `lesson_id`, session slug and timestamp (amended 2027-01-01; first written as `lesson_ref`). |
 | `distill_session.py --input` | Accepts optional `--trace <file.jsonl>`; enriches extracted lessons with span context |
 | `LESSONS.md` | No change — flat chronological format preserved; trace file is a companion, not a replacement |
 
@@ -144,6 +154,7 @@ purposes; PT never reads or writes them.
   Recommend: CLI first (consistent with existing scripts), importable in v2.1.
 - **Q2:** Gitignore traces by default or commit them? Recommend: gitignore by default
   with explicit `--commit-trace` flag for audit sessions.
+  **Settled 2027-01-01:** gitignored, and no commit flag.
 
 ---
 
@@ -160,8 +171,8 @@ this file.
 
 ## 10. Cross-references
 
-- D17: `30-multi-llm-router-caching-batching-decorator.md` (the L2 router that produces token/cost
-  data trace_session.py consumes)
+- D17: `30-multi-llm-router-caching-batching-decorator.md` (first described here as the source of
+  token/cost data; since 2027-01-01 neither records it nor feeds `trace_session.py`)
 - `docs/distill-fable-5/implementation-plan.md` — Group B [1]
 - `bin/orama-system/scripts/capture_lesson.py` — existing lesson hook (additive integration point)
 - `bin/orama-system/scripts/distill_session.py` — primary consumer of trace enrichment
