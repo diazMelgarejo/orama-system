@@ -202,17 +202,27 @@ valid leaf will mean "this transport reached an authorised host", nothing more. 
 
 ## 8. Consumer boundary rule
 
-- Crypto verification belongs to Phylax, which owns signing, the public-key registry and
-  revocation state and exposes a verify-only interface; the serving process "must not load a
-  seed, P5 secret, or issuer-write capability". `[R71]`
+- **Scope: v1 and v2 are separate regimes.** This design covers v1 only. Perpetua-Tools verifies
+  operator-portal assertions and owns the credential registry and revocation state; orama-system,
+  which serves the portal, consumes that verifier. In v2, Phylax owns signature verification, with
+  its own public-key registry and revocation state. Neither regime imports the other's verifier,
+  shares its keys or state, or accepts its proofs or arming records. The seed-free serving rule of
+  doc 71 is adopted for v1 by analogy: the serving process "must not load a seed, P5 secret, or
+  issuer-write capability". `[P]` `[R71]`
+- **Parallel running (operator, 2027-01-01).** v1 and v2 run in parallel until v2 reaches feature
+  parity. Reaching parity or migrating to v2 does not stop, remove or degrade any v1 function.
+  Retiring a v1 function would need its own explicit operator decision. `[P]`
+- No passkey (WebAuthn) verifier exists yet in either regime. `[P]`
 - orama-system gets an injected verifier port only:
   `verify(assertion, expectation) -> Verified | Rejected | Unavailable`, deny by default and
-  fail closed. Doc 62's consumer rule has the same shape: a consumer "MUST NOT maintain a
-  permanent independent endpoint-security implementation", and "There is no silent
-  direct-network fallback ... Failure to obtain a valid Telos result is fail-closed." `[R62]` `[P]`
+  fail closed. Doc 62 says "A v2 consumer MUST NOT maintain a permanent independent
+  endpoint-security implementation." It applies here by analogy, as does its rule that there is no
+  silent direct-network fallback and that failure to obtain a valid Telos result is fail-closed.
+  `[R62]` `[P]`
 - `Unavailable` is a refusal, never an assumption of success and never a trigger for a local
-  re-implementation. One verifier of record per surface: Perpetua-Tools verifies its own
-  portal, orama consumes the port for its own surfaces. No third implementation. `[P]` `[R62]`
+  re-implementation. One verifier of record per surface: Perpetua-Tools is the v1 verifier of
+  record, and orama consumes the port for its own v1 surfaces. No second v1 implementation. `[P]`
+  `[R62]`
 
 ## 9. Threat model: a same-user local agent
 
