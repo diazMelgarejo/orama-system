@@ -275,3 +275,62 @@ def test_nonzero_hook_exit_fails_the_run_closed(tmp_path, monkeypatch):
 
     assert excinfo.value.code not in (0, None), \
         "a non-zero hook exit must fail the run closed (non-zero process exit)"
+
+
+# ── D18: optional --trace enrichment ──────────────────────────────────────────
+
+_TRACE_MESSAGES = [
+    {"role": "user", "content": "go"},
+    {"role": "assistant", "content": "Lesson: always verify the written bytes."},
+]
+
+
+def _lesson_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *extra: str, name: str = "run") -> bytes:
+    distill = _import_distill()
+    _install_subprocess_spy(monkeypatch, distill)
+    export = tmp_path / "s.json"
+    export.write_text(json.dumps(_TRACE_MESSAGES), encoding="utf-8")
+    out_dir = tmp_path / name
+    assert distill.main(["--input", str(export), "--output-dir", str(out_dir), *extra]) == 0
+    (run_dir,) = out_dir.iterdir()
+    return (run_dir / "lessons.extracted.json").read_bytes()
+
+
+def test_without_trace_flag_lessons_are_byte_identical(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    golden = json.dumps([{
+        "pattern": "lesson",
+        "insight": "always verify the written bytes",
+        "source_turn": 1,
+        "confidence": "heuristic",
+    }], indent=2).encode("utf-8")
+    assert _lesson_bytes(tmp_path, monkeypatch) == golden
+
+
+def test_trace_enriches_matching_lesson_and_skips_bad_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    root = {"trace_id": "r", "root": True, "session_id": "s1", "model": "m-x", "tags": ["t"]}
+    rows = [
+        root,
+        {"trace_id": "g", "parent_id": "r", "span": "generation", "label": "plan"},
+        {"trace_id": "l", "parent_id": "r", "span": "lesson", "label": "cat",
+         "body": "Always verify the written bytes before reporting", "lesson_id": "L-1"},
+    ]
+    trace = tmp_path / "t.jsonl"
+    trace.write_text(
+        "not json secret-text\n[1]\n" + "".join(json.dumps(r) + "\n" for r in rows),
+        encoding="utf-8",
+    )
+    (lesson,) = json.loads(_lesson_bytes(tmp_path, monkeypatch, "--trace", str(trace)))
+    assert lesson["trace_context"] == [{
+        "trace_id": "l", "parent_id": "r", "label": "cat", "lesson_id": "L-1",
+        "session_id": "s1", "model": "m-x", "tags": ["t"], "steps": ["plan"],
+    }]
+    err = capsys.readouterr().err
+    assert err.count("WARNING") == 2 and "secret-text" not in err
+
+
+def test_missing_trace_file_warns_and_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    plain = _lesson_bytes(tmp_path, monkeypatch)
+    traced = _lesson_bytes(
+        tmp_path, monkeypatch, "--trace", str(tmp_path / "absent.jsonl"), name="run2")
+    assert traced == plain
+    assert "WARNING" in capsys.readouterr().err

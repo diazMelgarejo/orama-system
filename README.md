@@ -80,6 +80,7 @@ orama-system/
 │   ├── scripts/                    ← Automation tools
 │   │   ├── verify_before_done.py   ← Pre-completion verification
 │   │   ├── capture_lesson.py       ← Self-improvement loop
+│   │   ├── trace_session.py        ← Optional session trace notes (D18)
 │   │   └── create_task_plan.sh     ← Task plan generator
 │   └── templates/                  ← Reusable task / lesson templates
 │

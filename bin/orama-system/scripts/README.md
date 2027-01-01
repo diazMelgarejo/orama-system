@@ -82,6 +82,26 @@ Generates a `tasks/todo.md` template for a new task. Run before any non-trivial 
 
 ---
 
+## `trace_session.py` (D18)
+
+Optional notes about a session, kept as a tree: one root, its steps and its lessons. They are
+written to `docs/distill-fable-5/traces/`, which git ignores.
+
+```bash
+ID=$(python trace_session.py start --session my-task)
+python trace_session.py generation --session my-task --parent "$ID" --label plan
+python trace_session.py lesson --session my-task --parent "$ID" --label testing --body "what was learned"
+python trace_session.py end --session my-task --parent "$ID"
+
+# Add that context to the lessons taken from a transcript
+python distill_session.py --input session.json --trace ../../../docs/distill-fable-5/traces/my-task.jsonl
+```
+
+A failure prints a warning and never stops the caller. Redaction matches known patterns only, so
+treat the files as private. Design: `docs/v2/35-langfuse-trace-tree-pattern.md`.
+
+---
+
 ## Requirements
 
 - Python 3.8+

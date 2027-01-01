@@ -26,6 +26,7 @@ chk_f bin/orama-system/references/content-insertion-framework.md
 chk_f bin/orama-system/references/skill-architecture-guide.md
 chk_f bin/orama-system/scripts/verify_before_done.py
 chk_f bin/orama-system/scripts/capture_lesson.py
+chk_f bin/orama-system/scripts/trace_session.py
 chk_f bin/orama-system/scripts/create_task_plan.sh
 chk_f bin/orama-system/templates/task-plan.md
 chk_f bin/orama-system/templates/lessons-log.md

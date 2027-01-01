@@ -199,6 +199,79 @@ def _extract_lessons(messages: list[dict]) -> list[dict]:
     return lessons
 
 
+# ─── Optional trace enrichment (D18) ─────────────────────────────────────────
+
+_MIN_OVERLAP = 12  # shorter texts must match exactly, not as a substring
+
+
+def _warn_trace(message: str) -> None:
+    print(f"WARNING: --trace: {message}", file=sys.stderr)
+
+
+def _read_trace(trace_path: Path) -> list[dict]:
+    """Read trace JSONL, skipping (never echoing) lines that are not objects."""
+    rows: list[dict] = []
+    try:
+        lines = trace_path.read_bytes().split(b"\n")
+    except OSError as exc:
+        _warn_trace(f"cannot read trace file ({exc.strerror}); continuing without it")
+        return rows
+    for number, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line.decode("utf-8"))
+        except (ValueError, RecursionError):
+            row = None
+        if isinstance(row, dict):
+            rows.append(row)
+        else:
+            _warn_trace(f"skipped malformed line {number}")
+    return rows
+
+
+def _enrich_with_trace(lessons: list[dict], trace_path: Path) -> None:
+    """Add "trace_context" to lessons whose text matches a lesson span body."""
+    rows = _read_trace(trace_path)
+    if not rows:
+        return
+    try:
+        from trace_session import redact  # span bodies were stored redacted
+    except ImportError:
+        _warn_trace("trace_session.py not found; continuing without it")
+        return
+
+    def norm(value: object) -> str:
+        return " ".join(str(value).lower().split())
+
+    roots: dict[str, dict] = {}
+    steps: dict[str, list] = {}
+    for row in rows:
+        if row.get("root") is True:
+            roots.setdefault(str(row.get("trace_id")), {}).update(row)
+        elif row.get("span") == "generation":
+            steps.setdefault(str(row.get("parent_id")), []).append(row.get("label"))
+
+    for lesson in lessons:
+        insight = norm(redact(lesson["insight"]))
+        context = []
+        for row in rows:
+            if row.get("span") != "lesson":
+                continue
+            body = norm(row.get("body", ""))
+            short, long = sorted((insight, body), key=len)
+            if not short or (short != long and (len(short) < _MIN_OVERLAP or short not in long)):
+                continue
+            parent = str(row.get("parent_id"))
+            root = roots.get(parent, {})
+            entry = {k: row[k] for k in ("trace_id", "parent_id", "label", "lesson_id") if k in row}
+            entry.update({k: root[k] for k in ("session_id", "model", "tags") if k in root})
+            entry["steps"] = steps.get(parent, [])
+            context.append(entry)
+        if context:
+            lesson["trace_context"] = context
+
+
 # ─── Artifact stub generators (Stage 4: Masterful Execution) ─────────────────
 
 def _extract_yaml_blocks(messages: list[dict], keyword: str) -> str:
@@ -336,6 +409,11 @@ def main(argv=None) -> int:
         metavar="DIR",
         help=f"Output base directory (default: docs/distill-fable-5/runs/)",
     )
+    ap.add_argument(
+        "--trace",
+        metavar="FILE",
+        help="Optional trace_session.py JSONL; adds span context to extracted lessons",
+    )
     args = ap.parse_args(argv)
 
     input_path = Path(args.input).resolve()
@@ -359,6 +437,8 @@ def main(argv=None) -> int:
 
     # Stage 2: Ruthless Refinement — extract lessons (heuristic, no model calls)
     lessons = _extract_lessons(messages)
+    if args.trace:
+        _enrich_with_trace(lessons, Path(args.trace))
     (run_dir / "lessons.extracted.json").write_text(
         json.dumps(lessons, indent=2),
         encoding="utf-8",
