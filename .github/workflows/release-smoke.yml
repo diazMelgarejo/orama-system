@@ -1,0 +1,73 @@
+name: Release smoke (no model test)
+
+# Install on a clean runner and check the v1.1 contracts. This workflow calls no model,
+# local or cloud, and needs no secret. Real model calls are checked by hand on each
+# machine; a green run here says nothing about them.
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: ["**"]
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+permissions:
+  contents: read
+
+jobs:
+  release-smoke:
+    name: Install and routing (does not test a model)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve the pinned Perpetua-Tools commit
+        id: pt
+        run: |
+          ref=$(<.github/pt-dispatch-test-ref)
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid PT pin" >&2; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout Perpetua-Tools (for the version comparison)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: diazMelgarejo/Perpetua-Tools
+          ref: ${{ steps.pt.outputs.ref }}
+          path: .ci/pt-release
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.11"
+
+      - name: Run install.sh with no flags
+        run: |
+          bash install.sh
+          test -f "$HOME/.claude/skills/orama-system/SKILL.md"
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install -e ".[test]" aiosqlite
+
+      - name: MCP config files match their source
+        run: bash bin/orama-system/scripts/sync-cursor-mcp.sh --check
+
+      - name: Sub-skill, MCP source, offline and routing tests
+        env:
+          ORAMA_RELEASE_PT_ROOT: ${{ github.workspace }}/.ci/pt-release
+        run: |
+          python -m pytest -q -rs \
+            tests/test_sub_skill_contract.py \
+            tests/test_mcp_source_sync.py \
+            tests/test_offline_switch.py \
+            tests/test_release_smoke.py
+
+      - name: State what was not tested
+        run: |
+          echo "No model was called. Install, contracts and routing only." >> "$GITHUB_STEP_SUMMARY"
