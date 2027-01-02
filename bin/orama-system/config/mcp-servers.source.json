@@ -1,0 +1,66 @@
+{
+  "_comment": "Single source for the files listed in 'files'. Edit here, then run: bash bin/orama-system/scripts/sync-cursor-mcp.sh --generate. A file's definition is 'definition' merged with its 'overrides' entry.",
+  "files": [
+    ".mcp.json",
+    ".cursor/mcp.json",
+    "bin/orama-system/config/mcp.json",
+    "bin/orama-system/config/cursor-mcp.stack.json",
+    "bin/orama-system/config/cursor-mcp.stack.readonly.json"
+  ],
+  "servers": {
+    "exa": {
+      "files": [".mcp.json", ".cursor/mcp.json"],
+      "definition": {
+        "command": "bash",
+        "args": ["-c", "if [ -f \"$PWD/scripts/exa/exa-mcp-wrapper.sh\" ]; then exec \"$PWD/scripts/exa/exa-mcp-wrapper.sh\"; fi; W=\"$(bash \"$PWD/scripts/exa/resolve-orama-root.sh\" 2>/dev/null)\"; exec \"$W/scripts/exa/exa-mcp-wrapper.sh\""]
+      },
+      "overrides": {
+        ".mcp.json": { "env": {} }
+      }
+    },
+    "code-review-graph": {
+      "files": [
+        ".cursor/mcp.json",
+        "bin/orama-system/config/cursor-mcp.stack.json",
+        "bin/orama-system/config/cursor-mcp.stack.readonly.json"
+      ],
+      "definition": {
+        "command": "uvx",
+        "args": ["code-review-graph", "serve"],
+        "env": {
+          "CRG_OPENAI_API_KEY": "ollama",
+          "CRG_OPENAI_BASE_URL": "http://localhost:11434/v1",
+          "CRG_OPENAI_MODEL": "bge-m3",
+          "CRG_OPENAI_DIMENSION": "1024",
+          "CRG_ACCEPT_CLOUD_EGRESS": "1"
+        }
+      },
+      "overrides": {
+        ".cursor/mcp.json": { "env": { "PYTHON": "python3" } }
+      }
+    },
+    "oramasys": {
+      "files": [".cursor/mcp.json", "bin/orama-system/config/mcp.json"],
+      "definition": {
+        "command": "python",
+        "args": ["bin/mcp_servers/openclaw_mcp_server.py"],
+        "id": "mcp/oramasys"
+      }
+    },
+    "chrome-devtools": {
+      "files": [".cursor/mcp.json"],
+      "definition": {
+        "command": "npx",
+        "args": ["-y", "chrome-devtools-mcp@latest"]
+      }
+    },
+    "ai-cli-mcp": {
+      "files": ["bin/orama-system/config/cursor-mcp.stack.json"],
+      "definition": {
+        "command": "npx",
+        "args": ["-y", "ai-cli-mcp@2.22.0"],
+        "env": { "MCP_CLAUDE_DEBUG": "false" }
+      }
+    }
+  }
+}
