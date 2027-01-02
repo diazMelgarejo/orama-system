@@ -37,6 +37,7 @@ Options:
   --force            Reinstall pinned core package and refresh registrations.
   --include-gemini   Include the optional/deprecated Gemini analyzer lane.
   --mirror-skills    Mirror canonical skills to installed harness directories.
+                     (The Cursor step rewrites the tracked .cursor/mcp.json with host values.)
   --core-only        Stop after ai-cli-mcp core readiness.
   --verify           Probe only; do not repair package/client registrations.
   --non-interactive  Compatibility flag; provider authorization is never automated.
@@ -246,6 +247,9 @@ if [ -f "$_SYNC_CURSOR" ]; then
   if $VERIFY_ONLY; then
     _skip "Cursor sync mutation skipped in --verify mode"
   else
+    _cursor_mcp="$(. "$_SCRIPT_DIR/lib/openclaw-env.sh" && resolve_orama_cursor_mcp_json)" \
+      || _cursor_mcp=".cursor/mcp.json in the orama-system checkout"
+    _warn "This rewrites the tracked file $_cursor_mcp with values for this host. Review it and do not commit them."
     _run "bash \"$_SYNC_CURSOR\""
     _ok "Cursor project MCP: code-review-graph + ai-cli-mcp"
   fi
