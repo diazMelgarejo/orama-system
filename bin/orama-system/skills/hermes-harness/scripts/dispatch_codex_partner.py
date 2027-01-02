@@ -140,6 +140,10 @@ def main(argv: list[str] | None = None) -> int:
         print("command=" + subprocess.list2cmdline(cmd))
         return 0
 
+    if os.environ.get("ORAMASYS_OFFLINE") == "1":
+        print("ORAMASYS_OFFLINE=1: Codex is a cloud service; not started", file=sys.stderr)
+        return 2
+
     try:
         completed = subprocess.run(
             cmd,

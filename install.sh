@@ -12,6 +12,7 @@
 #   bash install.sh --project     # install to ./.claude/skills/ instead of global
 #   bash install.sh --with-test-deps  # also install Python deps for pytest/PoCs
 #   bash install.sh --with-agent-scripts  # also bootstrap steipete/agent-scripts (opt-in)
+#   bash install.sh --multi-agent --mcp-stack --openclaw --skills  # opt-in, local checkout only
 #   bash install.sh --uninstall   # remove the skill
 
 set -euo pipefail
@@ -42,6 +43,19 @@ INSTALL_DIR="$HOME/.claude/skills/$SKILL_NAME"
 MODE="global"
 WITH_TEST_DEPS=0
 
+# Opt-in sub-installers. The order here is the order they run in.
+WITH_MULTI_AGENT=0
+WITH_MCP_STACK=0
+WITH_OPENCLAW=0
+WITH_SKILLS=0
+MULTI_AGENT_SCRIPT="scripts/install-multi-agent.sh"
+# Two paths are named install-mcp-stack.sh. scripts/install-mcp-stack.sh is only a symlink to this one:
+# a checkout without symlink support holds its target path as text, and run through the link the script
+# looks for sync-cursor-mcp.sh in scripts/ and skips the Cursor step.
+MCP_STACK_SCRIPT="bin/orama-system/scripts/install-mcp-stack.sh"
+OPENCLAW_SCRIPT="scripts/install-openclaw-skills.sh"
+SKILLS_SCRIPT="scripts/install-skills.sh"
+
 # ─── Argument parsing ────────────────────────────────────────────────────────
 for arg in "$@"; do
   case $arg in
@@ -64,13 +78,25 @@ for arg in "$@"; do
     --with-agent-scripts)
       WITH_AGENT_SCRIPTS=1
       ;;
+    --multi-agent) WITH_MULTI_AGENT=1 ;;
+    --mcp-stack)   WITH_MCP_STACK=1 ;;
+    --openclaw)    WITH_OPENCLAW=1 ;;
+    --skills)      WITH_SKILLS=1 ;;
     --help|-h)
-      echo "Usage: install.sh [--project] [--with-test-deps] [--with-agent-scripts] [--uninstall]"
+      echo "Usage: install.sh [--project] [--with-test-deps] [--with-agent-scripts]"
+      echo "                  [--multi-agent] [--mcp-stack] [--openclaw] [--skills] [--uninstall]"
       echo "  --project   Install to ./.claude/skills/ (project-local)"
       echo "  --with-test-deps  Install runtime/test deps for pytest and FastAPI PoCs"
       echo "  --with-agent-scripts  Clone steipete/agent-scripts into ~/.agent-scripts"
       echo "                        and point ~/Projects/agent-scripts at that clone"
       echo "  --uninstall Remove the ultrathink skill"
+      echo "Opt-in sub-installers (need a local checkout, not curl | bash):"
+      echo "  --multi-agent  Run $MULTI_AGENT_SCRIPT"
+      echo "  --mcp-stack    Run $MCP_STACK_SCRIPT"
+      echo "                 (scripts/install-mcp-stack.sh is a symlink to it, so the real file is run)"
+      echo "                 Rewrites this checkout's tracked .cursor/mcp.json with host values"
+      echo "  --openclaw     Run $OPENCLAW_SCRIPT"
+      echo "  --skills       Run $SKILLS_SCRIPT"
       exit 0
       ;;
   esac
@@ -80,6 +106,20 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || echo ". ")"
 LOCAL_SOURCE="$SCRIPT_DIR/$SKILL_SOURCE"
 TMPDIR=""
+
+# ─── Sub-installer preflight (before anything is changed) ────────────────────
+SUB_INSTALLERS=()
+if [[ "$WITH_MULTI_AGENT" == "1" ]]; then SUB_INSTALLERS+=("$MULTI_AGENT_SCRIPT"); fi
+if [[ "$WITH_MCP_STACK" == "1" ]]; then SUB_INSTALLERS+=("$MCP_STACK_SCRIPT"); fi
+if [[ "$WITH_OPENCLAW" == "1" ]]; then SUB_INSTALLERS+=("$OPENCLAW_SCRIPT"); fi
+if [[ "$WITH_SKILLS" == "1" ]]; then SUB_INSTALLERS+=("$SKILLS_SCRIPT"); fi
+for sub_installer in ${SUB_INSTALLERS[@]+"${SUB_INSTALLERS[@]}"}; do
+  # Piped from curl there is no script file, and SCRIPT_DIR would be whatever folder the caller is in.
+  if [[ ! -f "${BASH_SOURCE[0]:-}" || ! -f "$SCRIPT_DIR/$sub_installer" ]]; then
+    echo "Error: $sub_installer needs a local checkout. Clone $REPO_URL and run: bash install.sh with the same flags." >&2
+    exit 1
+  fi
+done
 
 echo ""
 echo -e "${BOLD}🚀 The ὅραμα System — Harness Install${RESET}"
@@ -350,3 +390,13 @@ else
   echo -e "  ${RED}Installation failed — SKILL.md not found${RESET}"
   exit 1
 fi
+
+# ─── Opt-in sub-installers ───────────────────────────────────────────────────
+for sub_installer in ${SUB_INSTALLERS[@]+"${SUB_INSTALLERS[@]}"}; do
+  info "Running $sub_installer ..."
+  # From the checkout: the Cursor sync finds its repository from the working directory.
+  if ! (cd "$SCRIPT_DIR" && bash "$SCRIPT_DIR/$sub_installer"); then
+    echo -e "  ${RED}Error: $sub_installer failed${RESET}" >&2
+    exit 1
+  fi
+done

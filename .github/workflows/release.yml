@@ -19,6 +19,11 @@ jobs:
     permissions:
       contents: write   # required: create GitHub release + upload assets
     steps:
+      - name: Check the tag name
+        # The name becomes a file name and an upload pattern below, so only plain
+        # characters pass. Scripts read it from the environment, never from the source.
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9A-Za-z._-]+$ ]] || { echo "Unsupported tag name" >&2; exit 1; }
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -44,9 +49,9 @@ jobs:
       - name: Create ZIP
         run: |
           cd ..
-          zip -r orama-system-${{ github.ref_name }}.zip orama-system/ \
+          zip -r "orama-system-$GITHUB_REF_NAME.zip" orama-system/ \
             --exclude "*/\.*" --exclude "*/__pycache__/*"
-          mv orama-system-${{ github.ref_name }}.zip orama-system/
+          mv "orama-system-$GITHUB_REF_NAME.zip" orama-system/
       - uses: softprops/action-gh-release@v2
         with:
           files: orama-system-${{ github.ref_name }}.zip

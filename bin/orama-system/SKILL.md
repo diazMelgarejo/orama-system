@@ -23,44 +23,61 @@ triggers:
   - oramasys
 sub_skills:
   - path: afrp/SKILL.md
+    load: always
     trigger: "Query is non-trivial, audience-dependent, or open-ended (Type B/C/D)"
   - path: cidf/SKILL.md
+    load: always
     trigger: "Any content insertion, file write, paste, upload, or scripted output"
-  - path: gstack/SKILL.md
-    trigger: "/browse, /qa, /ship, /review, /investigate, gbrain, web browsing, QA, deploy, design review, gstack skills, canary, benchmark"
+  - path: gstack-gbrain/SKILL.md
+    load: always
+    trigger: "/browse, /qa, /ship, /review, /investigate, gbrain, web browsing, QA, deploy, design review, gstack skills, canary, benchmark, fix gbrain, resync gbrain, gbrain sync failed, prepared statement does not exist, CONNECTION_CLOSED supabase pooler, No database URL, GBRAIN_DATABASE_URL, gbrain doctor failures, createVersion failed, autopilot wedged, gbrain after history rewrite, gbrain list empty, gbrain prepare false, gbrain source pin"
   - path: skills/skillify/SKILL.md
+    load: trigger
     trigger: "create a skill, new skill, /skillify, add sub-skill, build a skill, make a skill"
   - path: skills/agent-coordination-heartbeat/SKILL.md
+    load: trigger
     trigger: "heartbeat monitoring, agent liveness, dead agent detection, cleanup stale claims, heartbeat dashboard, agent coordination heartbeat, heartbeat pulse, heartbeat kill"
   - path: skills/kimi-agent/SKILL.md
+    load: trigger
     trigger: "kimi, kimi code, kimi cli, fan out to kimi, moonshot kimi"
   - path: skills/mcp-install/SKILL.md
+    load: trigger
     trigger: "install mcp stack, setup gemini mcp, register ai-cli, mcp orchestration setup, install mcp tools, run install-mcp-stack.sh, mcp install"
   - path: skills/mcp-orchestration/SKILL.md
+    load: trigger
     trigger: "mcp orchestration, connect mcp tools to openclaw, gemini large context, ai-cli-mcp, background agents, dispatch parallel ai cli, openclaw mcp, SKILL.md claude skills, mcp json tool setup"
   - path: skills/codex-mcp-debugging/SKILL.md
+    load: trigger
     trigger: "codex mcp debugging, codex mcp list failed, invalid transport, bearer_token_env_var, stdio vs http transport, exa mcp wrapper, github mcp codex config"
   - path: skills/first-run-setup/SKILL.md
+    load: trigger
     trigger: "first-run install, bootstrap orama, setup new machine, first run, §0 checklist, first-run-install.sh"
   - path: skills/code-review/SKILL.md
+    load: trigger
     trigger: "code review, review the code, blast-radius, code-review-graph, detect_changes, get_review_context, semantic_search_nodes, code-reviewer, multi-lens PR review, /review, recursive code review, post-review micro-remediation, review remediation, finding matrix"
   - path: skills/openclaw-skills/SKILL.md
+    load: trigger
     trigger: "openclaw config, /openclaw-new-agent, /openclaw-add-channel, /openclaw-add-cron, /openclaw-dream-setup, /openclaw-add-script, /openclaw-add-secret, /openclaw-status, /openclaw-restart, /openclaw-stow, spawn openclaw, recursive openclaw spawn, openclaw secrets pipeline, new openclaw agent, openclaw orchestration, jobs.json, dream routine, the nine skills"
   - path: skills/openclaw-skills/codex-openclaw-agent/SKILL.md
+    load: trigger
     trigger: "codex openclaw agent, codex-agent, GPT-5.5 sub-agent, native Codex provider, create Codex workspace, reconcile Codex agent, openai-codex auth"
   - path: skills/hermes-harness/SKILL.md
+    load: trigger
     trigger: "hermes setup, hermes onboarding, nous portal, hermes openclaw migration, ecc harness, cross-harness, install codex cli on windows, hermes coding partner"
   - path: skills/shell-hygiene/SKILL.md
+    load: trigger
     trigger: "sleep && cmd, sleep chain, wait for background task, poll output file, wait for npm install, wait for claude update, run_in_background polling, until loop, how to wait for a process"
   - path: skills/git-history-surgery/SKILL.md
+    load: trigger
     trigger: "expunge git history, remove secret from history, rewrite author, scrub commits, branches 600 behind, orphaned branch after rewrite, re-anchor branch to main, reconcile branches after force-push, recover deleted branch, byte-identical common ancestor, branches all became the same, git history rewrite recovery, branches lost common ancestor, MERGE_HEAD, pre-push blocked, empty PR after merge, no-commit merge"
   - path: skills/git-pending-push-guard/SKILL.md
+    load: trigger
     trigger: "MERGE_HEAD, CHERRY_PICK_HEAD, REVERT_HEAD, pre-push blocked, empty PR after merge, no-commit merge, pending git operation, GIT_PUSH_E_PENDING"
   - path: skills/guard-sync-divergence-guard/SKILL.md
+    load: trigger
     trigger: "guard sync, sync-attribution-guard-scripts, verify-guard-parity drift, sibling ahead of canonical, anti-clobber sync, GUARD_SYNC_E_DIVERGENCE, promote upstream before sync, check-guard-sync-divergence"
-  - path: gstack/SKILL.md
-    trigger: "fix gbrain, resync gbrain, gbrain sync failed, prepared statement does not exist, CONNECTION_CLOSED supabase pooler, No database URL, GBRAIN_DATABASE_URL, gbrain doctor failures, createVersion failed, autopilot wedged, gbrain after history rewrite, gbrain list empty, gbrain prepare false, gbrain source pin"
   - path: skills/metaresearcher/SKILL.md
+    load: trigger
     trigger: "metaresearch outer seat, biafra, level 2 mechanism research, dual-mode outer loop"
 ---
 <!-- wandb-inference-working-config -->

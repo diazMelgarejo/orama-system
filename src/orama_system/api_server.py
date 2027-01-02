@@ -34,7 +34,9 @@ from utils.control_plane_auth import (
     redact_runtime_section,
 )
 from utils.model_endpoint_url import ModelEndpointPolicyError, validate_model_endpoint_url
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator, Field
+from pydantic import (
+    BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, field_validator, model_serializer, model_validator,
+)
 import httpx
 from orama_system.pt_pipeline_client import (
     CONTROL_PLANE_DEPTH_HEADER,
@@ -147,6 +149,19 @@ _EP = {
 }
 
 
+def _allowed_offline(endpoint: dict) -> bool:
+    """True for a backend that stays on this machine or LAN (an unconfigured URL contacts nothing)."""
+    if endpoint.get("tier") == "cloud":
+        return False
+    if not endpoint["url"]:
+        return True
+    try:
+        validate_model_endpoint_url(endpoint["url"], allow_public=False)
+    except ModelEndpointPolicyError:
+        return False
+    return True
+
+
 class BackendRouter:
     """
     Resolves the ordered backend dispatch list for a single request.
@@ -187,7 +202,17 @@ class BackendRouter:
                 self.priority = BackendPriority.LOCAL
 
     def ordered_endpoints(self) -> list[dict]:
-        """Return backend list in dispatch order, most-preferred first."""
+        """Return backend list in dispatch order, most-preferred first.
+
+        ORAMASYS_OFFLINE=1 drops the cloud tier and any configured URL that is not local.
+        """
+        ordered = self._priority_order()
+        if os.getenv("ORAMASYS_OFFLINE") != "1":
+            return ordered
+        return [ep for ep in ordered if _allowed_offline(ep)]
+
+    def _priority_order(self) -> list[dict]:
+        """The dispatch order before the offline rule."""
         is_code = self.task_type == "code"
 
         # Explicit override: priority token dictates first endpoint
@@ -622,6 +647,12 @@ class OramasysRequest(BaseModel):
         return self
 
 
+class PipelineStep(BaseModel):
+    """One PT pipeline stage that ran, and the model that served it."""
+    name:  str
+    model: str
+
+
 class OramasysResponse(BaseModel):
     """
     POST /oramasys response.
@@ -638,6 +669,20 @@ class OramasysResponse(BaseModel):
     session_id:       Optional[str] = Field(default=None)
     nodes_visited:    list[str] = Field(default_factory=list)
     retry_count:      int = Field(default=0)
+    pipeline_steps:   Optional[list[PipelineStep]] = Field(default=None)
+    requested_tokens: Optional[int] = Field(
+        default=None, description="PT's total requested tokens for the whole pipeline run"
+    )
+
+    @model_serializer(mode="wrap")
+    # No return annotation: Pydantic would publish it as the reply schema and hide every field.
+    def omit_absent_pipeline_fields(self, handler: SerializerFunctionWrapHandler):  # noqa: ANN201
+        """Keep the reply unchanged when no pipeline stage ran."""
+        data = handler(self)
+        for key in ("pipeline_steps", "requested_tokens"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
 
 
 # Backward-compatible aliases for one v1.x release.
@@ -847,7 +892,8 @@ async def run_oramasys(req: OramasysRequest, http_request: Request) -> OramasysR
     
     # Resolve backend dispatch order: request field > env var > platform-default
     backend_router = BackendRouter(override=req.backend_priority, task_type=req.task_type)
-    backend_attempted = backend_router.ordered_endpoints()[0]["name"]
+    # Offline, every configured backend can be refused.
+    backend_attempted = next((ep["name"] for ep in backend_router.ordered_endpoints()), "none")
 
     logger.info(
         "task_id=%s depth=%s model=%s backend=%s",
@@ -856,6 +902,8 @@ async def run_oramasys(req: OramasysRequest, http_request: Request) -> OramasysR
 
     prompt = f"Applying {reasoning_depth}-depth reasoning for task: {req.task_description}"
     pipeline_replay = False
+    pipeline_steps = None
+    requested_tokens = None
     if req.pipeline_trace_id and req.pipeline_idempotency_key:
         try:
             pipeline_result = await PTPipelineClient().run(
@@ -879,6 +927,10 @@ async def run_oramasys(req: OramasysRequest, http_request: Request) -> OramasysR
         result = pipeline_result.output
         pipeline_replay = getattr(pipeline_result, "replay", False)
         selected_models = dict(pipeline_result.models_used)
+        if selected_models:
+            # PT keys models_used by stage name, in execution order; a replay carries none.
+            pipeline_steps = [PipelineStep(name=name, model=used) for name, used in selected_models.items()]
+            requested_tokens = getattr(pipeline_result, "requested_tokens", None)
         model = selected_models.get("generate") or next(
             reversed(selected_models.values()),
             model,
@@ -897,6 +949,8 @@ async def run_oramasys(req: OramasysRequest, http_request: Request) -> OramasysR
         reasoning_depth=reasoning_depth,
         session_id=req.session_id,
         nodes_visited=["oramasys_node"],
+        pipeline_steps=pipeline_steps,
+        requested_tokens=requested_tokens,
         metadata={
             "mapped_optimize_for": mapped_optimize_for,
             "mapping_source": mapping_source,

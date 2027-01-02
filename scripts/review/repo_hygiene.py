@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
@@ -23,6 +24,9 @@ if str(_GIT_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_GIT_SCRIPTS))
 import audit_engine  # noqa: E402
 import private_literal_gate  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import stale_plan_check  # noqa: E402
 
 
 def repo_relative(path: Path, root: Path) -> str:
@@ -1889,6 +1893,61 @@ def report_status(
     return warnings
 
 
+def scan_link_targets(
+    root: Path,
+    *,
+    redactor: private_literal_gate.PathRedactor | None = None,
+    registry: private_literal_gate.Registry | None = None,
+) -> list[str]:
+    """Check the target text of every tracked symbolic link like the content of a file.
+
+    The content scans open a path, which follows a link: they read the file behind it, or
+    nothing for a folder or a dangling link, and never the text that the link publishes. Each
+    text is read from the index and given to the same scans as a plain file, the form in which
+    Git for Windows checks a link out. A link that cannot be read is an error.
+    """
+    if registry is None:
+        registry = private_literal_gate.load_registry(root)
+    redactor = redactor or private_literal_gate.PathRedactor(registry)
+    listing = run_git_bytes(root, "ls-files", "--stage", "-z")
+    if listing.returncode != 0:
+        return ["tracked links cannot be scanned: git ls-files failed"]
+    errors: list[str] = []
+    for record in filter(None, listing.stdout.split(b"\0")):
+        meta, _, raw_name = record.partition(b"\t")
+        mode, oid, _stage = meta.decode("ascii").split()
+        if mode != "120000":
+            continue
+        rel = _decode_git_name(raw_name)
+        blob = run_git_bytes(root, "cat-file", "blob", oid)
+        # Any byte is allowed in a target; the scans pass over a file that is not text.
+        text = blob.stdout.replace(b"\0", b"?").decode("utf-8", "replace").encode("utf-8")
+        with tempfile.TemporaryDirectory() as folder:
+            copy = Path(folder) / rel
+            try:
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                copy.write_bytes(text)
+                readable = blob.returncode == 0 and copy.is_file() and copy.read_bytes() == text
+            except (OSError, ValueError):
+                readable = False
+            if not readable:
+                errors.append(f"tracked link cannot be scanned: {redactor.show(rel)}")
+                continue
+            for scan in (
+                scan_forbidden_identity,
+                scan_personal_paths,
+                scan_openclaw_workstation_layout,
+                scan_bidi_controls,
+                scan_mojibake,
+                scan_tracked_secrets,
+            ):
+                errors.extend(scan(Path(folder), [rel], redactor=redactor))
+            errors.extend(
+                scan_private_verboten_literals(Path(folder), [rel], redactor=redactor, registry=registry)
+            )
+    return errors
+
+
 def main() -> int:
     """Run every hygiene check against the repository and return the exit code."""
     parser = argparse.ArgumentParser(description="Repo hygiene guard for orama-system salvage work")
@@ -1935,6 +1994,9 @@ def main() -> int:
     errors.extend(scan_bidi_controls(root, files, redactor=redactor))
     errors.extend(scan_mojibake(root, files, redactor=redactor))
     errors.extend(scan_tracked_secrets(root, files, redactor=redactor))
+    link_errors = scan_link_targets(root, redactor=redactor, registry=registry)
+    # Where a link is checked out as a plain file, the scans above already reported it.
+    errors.extend(error for error in link_errors if error not in errors)
     try:
         staged = staged_tracked_files(root)
     except RuntimeError as exc:
@@ -1984,6 +2046,12 @@ def main() -> int:
         )
     )
     warnings = check_markdown_size_warnings(root, files, redactor=redactor)
+    stale_warnings, stale_note = stale_plan_check.check_stale_plans(
+        root, args.address_diff_base, args.address_diff_head, redactor=redactor
+    )
+    warnings = [*warnings, *stale_warnings]
+    if stale_note:
+        print(f"INFO: {stale_note}")
     active_legacy, historical_legacy = classify_legacy_name_refs(root, files)
 
     try:

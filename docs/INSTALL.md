@@ -25,6 +25,28 @@ cd your-project/
 bash /path/to/orama-system/install.sh --project
 ```
 
+### Opt-in extras (local checkout only)
+
+Add any of these flags to Option B or C. They do not work with the piped install.
+
+```bash
+bash install.sh --multi-agent --mcp-stack --openclaw --skills
+```
+
+| Flag | Runs |
+| ---- | ---- |
+| `--multi-agent` | `scripts/install-multi-agent.sh` |
+| `--mcp-stack` | `bin/orama-system/scripts/install-mcp-stack.sh` |
+| `--openclaw` | `scripts/install-openclaw-skills.sh` |
+| `--skills` | `scripts/install-skills.sh` |
+
+`scripts/install-mcp-stack.sh` is a symlink to the `bin/orama-system/scripts/` file, so the
+installer runs the real file. A failing sub-installer makes `install.sh` fail.
+
+**`--mcp-stack` changes a tracked file.** It rewrites `.cursor/mcp.json` in this checkout with
+values for this host (Python path, embedding URL). Review it with `git diff` and do not commit
+those values. `sync-cursor-mcp.sh --check` reports the file as drifted while they are there.
+
 ### Option D: Manual install
 
 ```bash

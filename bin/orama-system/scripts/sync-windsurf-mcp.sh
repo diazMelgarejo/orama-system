@@ -9,6 +9,9 @@
 # no local API key needed, same pattern already proven for Claude Code's own
 # config. CRG uses the same Ollama/bge-m3 embedding wiring as Cursor.
 #
+# ORAMASYS_OFFLINE=1 leaves the hosted (https) servers out, and removes them from
+# the target when they are unchanged from the stack.
+#
 # Platform: patches CRG_OPENAI_BASE_URL at sync — macOS/Linux :11434, Windows :1234
 #
 # Usage:
@@ -27,7 +30,7 @@ for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=true ;;
     -h|--help)
-      sed -n '2,16p' "$0"
+      sed -n '2,19p' "$0"
       exit 0
       ;;
     *)
@@ -64,6 +67,20 @@ _build_stack_json() {
       .mcpServers["code-review-graph"].env.PYTHON = $py
     ' "$tmp" > "${tmp}.py" && mv "${tmp}.py" "$tmp"
   fi
+  if [ "${ORAMASYS_OFFLINE:-}" = "1" ]; then
+    jq '.mcpServers |= with_entries(select(any(.value.args[]?; startswith("https://")) | not))' \
+      "$tmp" > "${tmp}.off" && mv "${tmp}.off" "$tmp"
+  fi
+}
+
+# Offline: drop hosted servers an earlier sync wrote, only while identical to the stack's
+# (the next online sync restores them). An edited entry is kept and named.
+_drop_hosted() {
+  jq -s '
+    .[1].mcpServers as $s |
+    reduce ($s | to_entries[] | select(any(.value.args[]?; startswith("https://")))) as $e
+      (.[0]; if .mcpServers[$e.key] == $e.value then del(.mcpServers[$e.key]) else . end)
+  ' "$1" "$STACK_JSON"
 }
 
 # Merge stack servers into target; preserve unrelated servers already in target.
@@ -107,6 +124,13 @@ fi
 mkdir -p "$(dirname "$TARGET_MCP")"
 _merge_into "$TARGET_MCP" "$stack_tmp" > "${TARGET_MCP}.sync-windsurf.tmp"
 jq empty "${TARGET_MCP}.sync-windsurf.tmp"
+if [ "${ORAMASYS_OFFLINE:-}" = "1" ]; then
+  _drop_hosted "${TARGET_MCP}.sync-windsurf.tmp" > "${TARGET_MCP}.sync-windsurf.off"
+  mv "${TARGET_MCP}.sync-windsurf.off" "${TARGET_MCP}.sync-windsurf.tmp"
+  _log "offline: hosted servers left out"
+  jq -r '.mcpServers | to_entries[] | select(any(.value.args[]?; startswith("https://"))) | .key' \
+    "${TARGET_MCP}.sync-windsurf.tmp" | sed 's/^/  WARNING: still hosted (not from the stack): /'
+fi
 mv "${TARGET_MCP}.sync-windsurf.tmp" "$TARGET_MCP"
 rm -f "$stack_tmp"
 _log "✓ → $TARGET_MCP"

@@ -545,6 +545,9 @@ def live_cycle(
             "launched": False, "called_launcher": False, **extra,
         }
 
+    if os.environ.get("ORAMASYS_OFFLINE") == "1":
+        return refuse("offline", stop=True)  # the live model is in the cloud
+
     try:
         pinned_digest = contracts.read_pin(pin_path) if pin_path is not None else None
     except (ValueError, OSError, TypeError):

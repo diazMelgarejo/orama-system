@@ -1,6 +1,54 @@
 <!-- lint-ignore LINT-013 -->
 # Changelog
 
+## [Unreleased] — v1.1 closure
+
+With no new flag or setting, behavior is unchanged except for the checks and fixes below.
+
+### Added
+
+- `ORAMASYS_OFFLINE=1` (exactly `1`) blocks these cloud paths before a process or request starts:
+  the Exa CLI, MCP wrapper, daemon and setup; OpenRouter setup and model verification; the BigModel
+  (`setup-glm52.sh`) setup; the `--resolve` and `--verify-effort` checks of
+  `switch-cline-provider.sh`; Wanda; the Cline W&B launcher; Biafra live cycles; the Codex, Gemini
+  and Cursor launchers in `scripts/spawn_agents.py` and the Hermes partner scripts; the
+  AutoResearcher's ClinePass cloud tier; and the `cloud` backend of the orama API, with any
+  configured backend URL that is not loopback or private LAN. The `spawn_agents.py` local workers
+  refuse a public endpoint URL, even with `ALLOW_PUBLIC_MODEL_ENDPOINTS=1`. Local workers,
+  dry runs and subcommands such as status and stop keep working.
+- `orama-offline-mode` prints the line that turns the switch on or off, shows its state, and lists
+  the hosted MCP entries. With the switch set, the Kimi and Windsurf MCP sync scripts leave hosted
+  servers out, keep edited entries, and name those still hosted.
+- Subagent reports to Perpetua-Tools, off by default (`ORAMA_SUBAGENT_REPORTING=1`):
+  `scripts/spawn_agents.py` sends names, a tier, estimated token counts and a status for each
+  finished worker, never a prompt, output or path. The cost is sent as 0. A failed report never
+  fails the work.
+- The `/oramasys` reply carries `pipeline_steps` (name and model) and `requested_tokens` (one total
+  for the run) after an approved pipeline run. Both are absent otherwise, and on a replay.
+- One MCP server list, `bin/orama-system/config/mcp-servers.source.json`, with `--generate` and
+  `--check` modes in `sync-cursor-mcp.sh`.
+- `install.sh` opt-in flags `--multi-agent`, `--mcp-stack`, `--openclaw` and `--skills`, from a local
+  checkout only. The separate scripts are kept.
+- `repo_hygiene.py` warns, without failing, when a plan changed in a pull request cites a missing
+  path that is not marked `(new)`.
+- A release smoke workflow: `install.sh`, the MCP source check, the sub-skill, MCP and offline
+  tests, both routes, and the version against the pinned Perpetua-Tools commit. It calls no model.
+
+### Fixed
+
+- `scripts/spawn_agents.py` starts Codex with `exec --sandbox workspace-write`: current Codex rejects
+  the old `--full-auto` option.
+- `scripts/install-multi-agent.sh` works from the repository root again, names the `oramasys` MCP server
+  file, and a second run updates the installed network in place.
+- `install-mcp-stack.sh` warns before its Cursor step rewrites the tracked `.cursor/mcp.json` with
+  host values.
+
+### Changed
+
+- Sub-skills: the two `gstack` entries are merged into `gstack-gbrain`; it, `afrp` and `cidf` are marked
+  `load: always`, and the other 16 `load: trigger`. This records intent; no code loads skills from
+  the list.
+
 ## [Unreleased] — Sites MCP prompt workspace
 
 - Security: our clients never put the bearer in a URL; `/ws/portal-peer` refuses

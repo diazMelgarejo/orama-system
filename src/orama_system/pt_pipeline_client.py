@@ -28,6 +28,7 @@ class PTPipelineResult:
     output: str
     models_used: Mapping[str, str]
     replay: bool = False
+    requested_tokens: int | None = None
 
 
 @lru_cache(maxsize=16)
@@ -45,6 +46,33 @@ def _load_routing_config(config_path: str) -> dict:
     if not isinstance(recipes, dict) or not recipes:
         raise PTPipelineError("PT pipeline recipe mapping is missing")
     return raw
+
+
+def resolve_pt_base_url(config: Mapping | None = None) -> str:
+    """Return PT's validated base URL; raise when no trusted address is configured.
+
+    Callers send a control-plane bearer token there, so plain HTTP is accepted only on loopback
+    and public hosts are refused. Without ``config`` the default routing file supplies the URL.
+    """
+    configured_base = (
+        os.getenv("ORAMASYS_PT_PIPELINE_BASE_URL", "").strip()
+        or os.getenv("PT_PIPELINE_BASE_URL", "").strip()
+    )
+    if not configured_base:
+        if config is None:
+            config = _load_routing_config(str(DEFAULT_CONFIG.resolve()))
+        configured_base = str(config.get("pt_base_url", "")).strip()
+    try:
+        # require_tls_for_non_loopback keeps the documented http://localhost default valid while
+        # refusing plain HTTP to any private-network (non-loopback) base URL, so the token is
+        # never sent in cleartext across a LAN segment.
+        return validate_model_endpoint_url(
+            configured_base,
+            allow_public=False,
+            require_tls_for_non_loopback=True,
+        )
+    except ModelEndpointPolicyError as exc:
+        raise PTPipelineError("trusted PT pipeline endpoint is invalid") from exc
 
 
 class PTPipelineClient:
@@ -72,26 +100,7 @@ class PTPipelineClient:
         recipe = str(recipes.get(task_type, "")).strip()
         if not recipe or not recipe.replace("_", "").replace("-", "").isalnum():
             raise PTPipelineError("No guarded PT pipeline recipe is configured")
-        configured_base = (
-            os.getenv("ORAMASYS_PT_PIPELINE_BASE_URL", "").strip()
-            or os.getenv("PT_PIPELINE_BASE_URL", "").strip()
-            or str(self._config.get("pt_base_url", "")).strip()
-        )
-        try:
-            # This client sends a control-plane bearer token on every call
-            # (see auth_headers() in run()); require_tls_for_non_loopback
-            # keeps the documented http://localhost default valid while
-            # refusing plain HTTP to any private-network (non-loopback)
-            # base URL, so that token is never sent in cleartext across a
-            # LAN segment.
-            base = validate_model_endpoint_url(
-                configured_base,
-                allow_public=False,
-                require_tls_for_non_loopback=True,
-            )
-        except ModelEndpointPolicyError as exc:
-            raise PTPipelineError("trusted PT pipeline endpoint is invalid") from exc
-        return f"{base}/pipelines/{recipe}/run"
+        return f"{resolve_pt_base_url(self._config)}/pipelines/{recipe}/run"
 
     async def run(
         self,
@@ -127,6 +136,9 @@ class PTPipelineClient:
         output = body.get("output") if isinstance(body, dict) else None
         models_used = body.get("models_used") if isinstance(body, dict) else None
         replay = body.get("replay") is True if isinstance(body, dict) else False
+        requested_tokens = body.get("requested_tokens") if isinstance(body, dict) else None
+        if type(requested_tokens) is not int or requested_tokens < 0:
+            requested_tokens = None
         if (
             not isinstance(output, str)
             or (not replay and not output.strip())
@@ -141,4 +153,5 @@ class PTPipelineClient:
                 if str(stage).strip() and str(model).strip()
             },
             replay=replay,
+            requested_tokens=requested_tokens,
         )

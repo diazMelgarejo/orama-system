@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# orama-offline-mode — switch for ORAMASYS_OFFLINE
+#
+# A script cannot change the shell that started it, so "on" and "off" print the
+# line for that shell to evaluate. Nothing is written to profiles or .env files.
+#
+# Usage:
+#   eval "$(bash bin/orama-system/scripts/orama-offline-mode on)"
+#   eval "$(bash bin/orama-system/scripts/orama-offline-mode off)"
+#   bash bin/orama-system/scripts/orama-offline-mode status   # as this process sees it
+#   bash bin/orama-system/scripts/orama-offline-mode list     # hosted MCP entries in the stacks
+#
+# Only the exact value 1 means offline. A JSON config cannot read the variable:
+# re-run sync-kimi-mcp.sh / sync-windsurf-mcp.sh with it set to leave hosted
+# entries out, and again without it to restore them.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+case "${1:-status}" in
+  on) echo "export ORAMASYS_OFFLINE=1" ;;
+  off) echo "unset ORAMASYS_OFFLINE" ;;
+  status)
+    if [ "${ORAMASYS_OFFLINE:-}" = "1" ]; then
+      echo "offline mode: on"
+    else
+      echo "offline mode: off"
+    fi
+    ;;
+  list)
+    # Reads the one-line "args" of each server in the tracked stacks; needs no jq.
+    for stack in kimi-mcp.stack.json windsurf-mcp.stack.json; do
+      awk -v file="$stack" '
+        /^    "[^"]+": *\{/ { split($0, part, "\""); name = part[2] }
+        /"args":.*"https:\/\// { print file ": " name }
+      ' "$SCRIPT_DIR/../config/$stack"
+    done
+    ;;
+  -h|--help) sed -n '2,17p' "$0" ;;
+  *)
+    echo "Unknown arg: $1 (see --help)" >&2
+    exit 2
+    ;;
+esac

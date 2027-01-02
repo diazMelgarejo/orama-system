@@ -1,6 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
+if [ "${ORAMASYS_OFFLINE:-}" = "1" ]; then
+  echo "ORAMASYS_OFFLINE=1: BigModel is a cloud service; setup not run." >&2
+  exit 1
+fi
+
 printf '%s\n' "Configuring glm-5.3-flash BigModel fallback for OpenClaw agents..."
 
 # 1. Require the API key from env — fail fast instead of prompting

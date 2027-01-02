@@ -151,6 +151,8 @@ def launcher_boundary_problem(max_requests: object, max_total_output: object) ->
 def main(argv: Sequence[str] | None = None) -> int:
     """Run cline against a throwaway config and return its exit code."""
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    if os.environ.get("ORAMASYS_OFFLINE") == "1":
+        raise SystemExit("ERROR: ORAMASYS_OFFLINE=1: W&B Inference is a cloud service; refusing to start Cline")
     boundary_problem = launcher_boundary_problem(args.max_requests, args.max_total_output)
     if boundary_problem is not None:
         raise SystemExit(f"ERROR: {boundary_problem}; refusing to start Cline")

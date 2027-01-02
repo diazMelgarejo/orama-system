@@ -301,5 +301,12 @@ class ExaMuxDaemon:
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
+def _refuse_when_offline() -> None:
+    """Stop before the backend (npx, then the Exa API) starts when ORAMASYS_OFFLINE=1."""
+    if os.environ.get("ORAMASYS_OFFLINE") == "1":
+        sys.exit("ORAMASYS_OFFLINE=1: Exa MCP is a cloud service; daemon not started.")
+
+
 if __name__ == "__main__":
+    _refuse_when_offline()
     asyncio.run(ExaMuxDaemon().run())

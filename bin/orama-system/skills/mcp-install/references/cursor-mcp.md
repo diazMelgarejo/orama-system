@@ -10,6 +10,19 @@
 | `~/.cursor/mcp.json` | User-global config (legacy home for `ai-cli-mcp` only) |
 | `OpenClaw/.mcp.json` | Claude Code / OpenClaw hub (CRG only; not Cursor) |
 
+## Editing the tracked MCP files
+
+`bin/orama-system/config/mcp-servers.source.json` lists each server once, with the
+tracked files that include it. Do not edit those files by hand:
+
+```bash
+bash bin/orama-system/scripts/sync-cursor-mcp.sh --generate  # rewrite files from the source
+bash bin/orama-system/scripts/sync-cursor-mcp.sh --check     # exit 1 on drift, writes nothing
+```
+
+A plain sync patches `.cursor/mcp.json` with host values, so `--check` reports that file
+as drifted afterwards on a host whose values differ. Do not commit those values.
+
 ## Sync (idempotent)
 
 `sync-cursor-mcp.sh` patches `CRG_OPENAI_BASE_URL` for the host OS at sync time

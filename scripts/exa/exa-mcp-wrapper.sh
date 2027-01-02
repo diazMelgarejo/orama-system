@@ -19,6 +19,11 @@ SOCKET_PATH="${HOME}/.openclaw/run/exa-mcp.sock"
 PID_PATH="${HOME}/.openclaw/run/exa-mcp.pid"
 DAEMON="${SCRIPT_DIR}/exa-mcp-daemon.py"
 
+if [[ "${ORAMASYS_OFFLINE:-}" == "1" ]]; then
+  printf '{"jsonrpc":"2.0","error":{"code":-32000,"message":"ORAMASYS_OFFLINE=1: Exa MCP is a cloud service; not started"},"id":null}\n' >&2
+  exit 1
+fi
+
 # ---------------------------------------------------------------------------
 # 1. Resolve EXA_API_KEY (shared by both daemon and this bridge)
 # ---------------------------------------------------------------------------

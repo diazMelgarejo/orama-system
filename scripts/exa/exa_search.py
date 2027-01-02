@@ -69,6 +69,8 @@ def _resolve_api_key() -> str:
 # ---------------------------------------------------------------------------
 
 def exa_client():
+    if os.environ.get("ORAMASYS_OFFLINE") == "1":
+        sys.exit("ORAMASYS_OFFLINE=1: Exa search is a cloud call; not sent.")
     try:
         from exa_py import Exa  # type: ignore[import]
     except ImportError:

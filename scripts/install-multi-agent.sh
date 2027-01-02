@@ -10,7 +10,7 @@ ok()   { echo -e "  ${GREEN}✓${RESET} $1"; }
 warn() { echo -e "  ${YELLOW}⚠${RESET}  $1"; }
 info() { echo -e "  ${BLUE}→${RESET} $1"; }
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 AGENTS_SRC="$REPO_ROOT/bin/agents"
 
 echo -e "${BOLD}🚀 ultrathink Multi-Agent Network Installer${RESET}"
@@ -19,12 +19,16 @@ echo ""
 
 # ── 1. .claude/agents/  (Claude Code native — THIS is the right path) ─────────
 # These are the files Claude Code reads when spawning subagents.
-# Already committed in the repo at .claude/agents/ultrathink-*.md
-ok ".claude/agents/ultrathink-*.md  (committed in repo — Claude Code native subagents)"
+# Already committed in the repo at .claude/agents/orama-*.md
+ok ".claude/agents/orama-*.md  (committed in repo — Claude Code native subagents)"
 echo "     Files present:"
-for f in "$REPO_ROOT/.claude/agents"/ultrathink-*.md; do
+found=0
+for f in "$REPO_ROOT/.claude/agents"/orama-*.md; do
+  [ -e "$f" ] || continue
   echo "       $(basename "$f")"
+  found=1
 done
+[ "$found" -eq 1 ] || echo "       (none found)"
 
 # ── 2. ~/.claude/agents/  (Claude Code global — available across all projects) ─
 GLOBAL_AGENTS="$HOME/.claude/agents"
@@ -38,20 +42,24 @@ cp "$AGENTS_SRC/verifier/agent.md"       "$GLOBAL_AGENTS/ultrathink-verifier-age
 cp "$AGENTS_SRC/crystallizer/agent.md"   "$GLOBAL_AGENTS/ultrathink-crystallizer-agent.md"
 ok "~/.claude/agents/ultrathink-*.md  (Claude Code global subagents)"
 
+# Copy the contents of bin/, so that a second run updates in place (no bin/ inside the target)
+# and files the user added there stay.
+install_network() {
+  mkdir -p "$1"
+  cp -R "$REPO_ROOT/bin/." "$1/"
+}
+
 # ── 3. Platform-specific paths ────────────────────────────────────────────────
 if [ -d "$HOME/.clawdbot" ]; then
-  mkdir -p "$HOME/.clawdbot/agents"
-  cp -r "$REPO_ROOT/bin" "$HOME/.clawdbot/agents/ultrathink-network"
+  install_network "$HOME/.clawdbot/agents/ultrathink-network"
   ok "~/.clawdbot/agents/ultrathink-network/  (Clawdbot)"
 fi
 if [ -d "$HOME/.moltbot" ]; then
-  mkdir -p "$HOME/.moltbot/agents"
-  cp -r "$REPO_ROOT/bin" "$HOME/.moltbot/agents/ultrathink-network"
+  install_network "$HOME/.moltbot/agents/ultrathink-network"
   ok "~/.moltbot/agents/ultrathink-network/  (MoltBot)"
 fi
 if [ -d "$HOME/.openclaw" ]; then
-  mkdir -p "$HOME/.openclaw/agents"
-  cp -r "$REPO_ROOT/bin" "$HOME/.openclaw/agents/ultrathink-network"
+  install_network "$HOME/.openclaw/agents/ultrathink-network"
   ok "~/.openclaw/agents/ultrathink-network/  (OpenClaw)"
 fi
 
@@ -72,16 +80,16 @@ echo -e "${BOLD}✅ Multi-agent network installed.${RESET}"
 echo ""
 echo "  Runtime path summary (Claude Code native):"
 echo "  ──────────────────────────────────────────────────────────────────────"
-echo "  .claude/agents/ultrathink-orchestrator.md    ← spawned by Mode 3 router"
-echo "  .claude/agents/ultrathink-context-agent.md"
-echo "  .claude/agents/ultrathink-architect-agent.md"
-echo "  .claude/agents/ultrathink-refiner-agent.md"
-echo "  .claude/agents/ultrathink-executor-agent.md"
-echo "  .claude/agents/ultrathink-verifier-agent.md"
-echo "  .claude/agents/ultrathink-crystallizer-agent.md"
+echo "  ~/.claude/agents/ultrathink-orchestrator.md    ← spawned by Mode 3 router"
+echo "  ~/.claude/agents/ultrathink-context-agent.md"
+echo "  ~/.claude/agents/ultrathink-architect-agent.md"
+echo "  ~/.claude/agents/ultrathink-refiner-agent.md"
+echo "  ~/.claude/agents/ultrathink-executor-agent.md"
+echo "  ~/.claude/agents/ultrathink-verifier-agent.md"
+echo "  ~/.claude/agents/ultrathink-crystallizer-agent.md"
 echo ""
 echo "  MCP server (for Clawdbot/OpenClaw orchestration):"
-echo "  python bin/mcp_servers/ultrathink_orchestration_server.py"
+echo "  python bin/mcp_servers/oramasys_orchestration_server.py"
 echo ""
 echo "  Claude Code .claude/settings.json MCP block:"
 cat << JSON
@@ -89,7 +97,7 @@ cat << JSON
     "mcpServers": {
       "ultrathink": {
         "command": "python",
-        "args": ["$REPO_ROOT/bin/mcp_servers/ultrathink_orchestration_server.py"]
+        "args": ["$REPO_ROOT/bin/mcp_servers/oramasys_orchestration_server.py"]
       }
     }
   }

@@ -128,6 +128,8 @@ def _find_cline() -> Optional[str]:
 
 def cline_available() -> Dict[str, Any]:
     """Return whether the cline CLI is available, with its path and a reason."""
+    if os.getenv("ORAMASYS_OFFLINE") == "1":  # ClinePass is the cloud tier; local tiers are unaffected
+        return {"available": False, "bin": None, "reason": "ORAMASYS_OFFLINE=1: ClinePass is a cloud tier"}
     cline_bin = _find_cline()
     if not cline_bin:
         return {"available": False, "bin": None, "reason": "cline CLI not found on PATH or known install dirs"}

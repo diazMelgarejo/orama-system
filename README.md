@@ -121,11 +121,26 @@ orama-system/
 | ECC Tools | `~/.claude/skills/orama-system/` |
 | everything-claude-code | Drop into skills dir |
 
+Opt-in extras, from a local checkout only (not `curl | bash`):
+
+```bash
+./install.sh --multi-agent --mcp-stack --openclaw --skills
+```
+
+| Flag | Runs |
+|------|------|
+| `--multi-agent` | `scripts/install-multi-agent.sh` |
+| `--mcp-stack` | `bin/orama-system/scripts/install-mcp-stack.sh` (`scripts/install-mcp-stack.sh` is a symlink to it) |
+| `--openclaw` | `scripts/install-openclaw-skills.sh` |
+| `--skills` | `scripts/install-skills.sh` |
+
+A failing sub-installer makes `install.sh` fail.
+
 ### Multi-Agent Network (Distributed / Parallel)
 
 ```bash
 scripts/install-multi-agent.sh
-python bin/mcp_servers/ultrathink_orchestration_server.py
+python bin/mcp_servers/oramasys_orchestration_server.py
 ```
 
 ### LAN Helpers

@@ -962,3 +962,54 @@ def test_wide_text_with_a_byte_order_mark_is_scanned(
     result = _cli(repo, mode)
     assert result.returncode == 1, result.stderr
     assert "private verboten literal in wide.txt:2" in result.stderr
+
+
+# --- symbolic links ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("target", [f"../{WORD}/file.md", "doc.md"])
+def test_tracked_scans_the_text_of_a_symlink(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str) -> None:
+    """The target text is what the repository publishes; the file behind the link is not read."""
+    _registry(tmp_path, monkeypatch)
+    repo = _staged_repo(tmp_path, {"doc.md": "clean\n"})
+    _symlink(repo, "link.md", target)
+    result = _cli(repo, "--tracked")
+    assert result.returncode == (WORD in target), result.stderr
+    assert ("private verboten literal in link.md:1" in result.stderr) is (WORD in target)
+
+
+def test_tracked_yields_the_index_text_where_the_worktree_holds_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Same rule on a system that cannot create a link: the path is made to look like one."""
+    repo = _staged_repo(tmp_path, {"doc.md": "clean\n"})
+    _index_entry(repo, "link.md", b"doc.md", "120000")
+    (repo / "link.md").write_bytes(b"content behind the link\n")
+    monkeypatch.setattr(gate.os.path, "islink", lambda path: Path(path).name == "link.md")
+    assert dict(gate.tracked_blobs(repo))["link.md"] == b"doc.md"
+
+
+@pytest.mark.parametrize(("indexed", "worktree"), [(WORD, "clean"), ("clean", WORD)])
+def test_tracked_scans_both_texts_of_a_link_checked_out_as_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, indexed: str, worktree: str
+) -> None:
+    """Git for Windows checks a link out as a plain file; an edit there hides nothing in the index."""
+    _registry(tmp_path, monkeypatch)
+    repo = _staged_repo(tmp_path, {"doc.md": "clean\n"})
+    _index_entry(repo, "link.md", indexed.encode(), "120000")
+    (repo / "link.md").write_bytes(worktree.encode())
+    result = _cli(repo, "--tracked")
+    assert result.returncode == 1, result.stderr
+    assert result.stderr.count("private verboten literal in link.md:1") == 1
+
+
+@pytest.mark.parametrize("mode", ["--staged", "--tracked"])
+def test_a_link_target_is_never_taken_for_a_binary_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """Git stores any bytes as a target, also a NUL that no system can check out."""
+    _registry(tmp_path, monkeypatch)
+    repo = _staged_repo(tmp_path, {"doc.md": "clean\n"})
+    _index_entry(repo, "link.md", f"\0/{WORD}/x".encode(), "120000")
+    result = _cli(repo, mode)
+    assert result.returncode == 1, result.stderr

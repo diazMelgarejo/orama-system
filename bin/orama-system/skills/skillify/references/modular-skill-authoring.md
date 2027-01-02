@@ -205,6 +205,7 @@ For orama-system sub-skills only:
 3. Check whether the skill is already registered.
 4. Ask before editing.
 5. Append the smallest entry that matches the existing path convention.
+6. Give it `load: trigger` (only `afrp`, `cidf` and `gstack-gbrain` are `load: always`) and a `trigger:` line.
 
 ## CLAUDE.md Pointer
 

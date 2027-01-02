@@ -18,6 +18,13 @@
 #
 # Usage:
 #   bash bin/orama-system/scripts/sync-cursor-mcp.sh [--profile readonly|elevated] [--also-user] [--include-gemini] [--dry-run]
+#   bash bin/orama-system/scripts/sync-cursor-mcp.sh --generate [--dry-run]
+#   bash bin/orama-system/scripts/sync-cursor-mcp.sh --check
+#
+# Source of truth: bin/orama-system/config/mcp-servers.source.json lists each server
+# once, with the tracked files that include it. --generate rewrites the files that
+# differ from it. --check writes nothing and exits 1 on drift (2 on a bad source).
+# Both compare JSON meaning, so layout and key order are not drift.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -26,6 +33,9 @@ source "$SCRIPT_DIR/lib/openclaw-env.sh"
 
 STACK_ELEVATED="$SCRIPT_DIR/../config/cursor-mcp.stack.json"
 STACK_READONLY="$SCRIPT_DIR/../config/cursor-mcp.stack.readonly.json"
+SOURCE_JSON="$SCRIPT_DIR/../config/mcp-servers.source.json"
+SOURCE_MODE=""
+SYNC_ONLY_ARG=""
 MCP_PROFILE="${ORAMA_MCP_PROFILE:-readonly}"
 ALSO_USER=false
 INCLUDE_GEMINI=false
@@ -33,6 +43,9 @@ DRY_RUN=false
 next_is_profile=false
 
 for arg in "$@"; do
+  case "$arg" in
+    --profile|--also-user|--include-gemini) SYNC_ONLY_ARG="$arg" ;;
+  esac
   if $next_is_profile; then
     MCP_PROFILE="$arg"
     next_is_profile=false
@@ -45,8 +58,15 @@ for arg in "$@"; do
     --also-user) ALSO_USER=true ;;
     --include-gemini) INCLUDE_GEMINI=true ;;
     --dry-run) DRY_RUN=true ;;
+    --check|--generate)
+      if [ -n "$SOURCE_MODE" ] && [ "$SOURCE_MODE" != "${arg#--}" ]; then
+        echo "Error: --check and --generate cannot be combined" >&2
+        exit 2
+      fi
+      SOURCE_MODE="${arg#--}"
+      ;;
     -h|--help)
-      sed -n '2,24p' "$0"
+      sed -n '2,27p' "$0"
       exit 0
       ;;
     *)
@@ -145,7 +165,67 @@ _sync_file() {
   jq -r '.mcpServers | keys[]' "$target" | sed 's/^/    /'
 }
 
+# What the source says one tracked file should hold. tr: jq on Windows emits CRLF.
+_render_file() {
+  jq --arg f "$1" '
+    { mcpServers: (reduce (.servers | to_entries[]) as $s ({};
+        if ($s.value.files | index($f))
+        then .[$s.key] = ($s.value.definition * ($s.value.overrides[$f] // {}))
+        else . end)) }
+  ' "$SOURCE_JSON" | tr -d '\r'
+}
+
+# --check / --generate over the files the source lists, in this checkout.
+_from_source() {
+  local root rel target files want want_sorted have_sorted drift=0
+  root="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+  [ -d "$root/bin/orama-system/config" ] || { echo "Error: --$SOURCE_MODE needs an orama-system checkout" >&2; exit 2; }
+  jq -e '.files as $all | (.files | length > 0) and ([.servers[]
+      | (.files - $all | length == 0)
+        and ((((.overrides // {}) | keys) - .files) | length == 0)] | all)' \
+    "$SOURCE_JSON" >/dev/null || { echo "Error: invalid MCP source: $SOURCE_JSON" >&2; exit 2; }
+  files="$(jq -r '.files[]' "$SOURCE_JSON" | tr -d '\r')"
+  while IFS= read -r rel; do
+    target="$root/$rel"
+    want="$(_render_file "$rel")"
+    want_sorted="$(printf '%s\n' "$want" | jq -S . | tr -d '\r')"
+    have_sorted=""
+    if [ -f "$target" ]; then
+      have_sorted="$(jq -S . "$target" 2>/dev/null | tr -d '\r')" || have_sorted=""
+    fi
+    [ "$have_sorted" = "$want_sorted" ] && continue
+    drift=1
+    if [ "$SOURCE_MODE" = "check" ]; then
+      echo "drift: $rel"
+    elif $DRY_RUN; then
+      _log "[dry-run] would write $rel"
+    else
+      mkdir -p "$(dirname "$target")"
+      printf '%s\n' "$want" > "${target}.sync-cursor.tmp"
+      mv "${target}.sync-cursor.tmp" "$target"
+      _log "✓ generated $rel"
+    fi
+  done <<EOF
+$files
+EOF
+  if [ "$SOURCE_MODE" = "check" ]; then
+    if [ "$drift" -ne 0 ]; then
+      echo "Edit $SOURCE_JSON, then run this script with --generate." >&2
+      exit 1
+    fi
+    _log "✓ MCP config files match the source"
+  fi
+}
+
 _require_jq
+if [ -n "$SOURCE_MODE" ]; then
+  if [ -n "$SYNC_ONLY_ARG" ]; then
+    echo "Error: $SYNC_ONLY_ARG does not apply to --$SOURCE_MODE" >&2
+    exit 2
+  fi
+  _from_source
+  exit 0
+fi
 [ -f "$STACK_JSON" ] || { echo "Missing stack: $STACK_JSON" >&2; exit 1; }
 
 ORAMA_ROOT="$(orama_git_root)" || { echo "Not in orama-system repo (set ORAMA_REPO_ROOT)" >&2; exit 1; }

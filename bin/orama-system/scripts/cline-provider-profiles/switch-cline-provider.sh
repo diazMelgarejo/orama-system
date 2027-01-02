@@ -94,6 +94,15 @@ fi
 PROFILE="$1"
 shift
 EXTRA_FLAGS=("$@")
+# The live checks call the provider; refuse them before any key file is sourced.
+if [ "${ORAMASYS_OFFLINE:-}" = "1" ]; then
+  case " $* " in
+    *" --resolve "* | *" --verify-effort "*)
+      echo "ORAMASYS_OFFLINE=1: --resolve and --verify-effort call the provider; nothing changed." >&2
+      exit 1
+      ;;
+  esac
+fi
 # Legacy alias: the BigModel profile was renamed once its model name was
 # corrected from glm52 to glm-5.3-flash. Old callers keep working.
 if [ "$PROFILE" = "bigmodel-glm52" ]; then

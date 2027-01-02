@@ -34,6 +34,10 @@ _SRC_ROOT = Path(__file__).resolve().parents[4] / "src"
 if _SRC_ROOT.is_dir() and str(_SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(_SRC_ROOT))
 
+from utils.model_endpoint_url import (  # noqa: E402
+    ModelEndpointPolicyError,
+    validate_model_endpoint_url,
+)
 from utils.win_exec import (  # noqa: E402
     CONTAINMENT_SCOPE_NOTE,
     LaunchError,
@@ -183,8 +187,18 @@ def _lm_completion_timeout(model_id: str, base_timeout: int) -> int:
     return max(base_timeout, 60)
 
 
+def _offline() -> bool:
+    """True when ORAMASYS_OFFLINE is exactly "1": nothing may reach the cloud."""
+    return os.environ.get("ORAMASYS_OFFLINE") == "1"
+
+
 def check_lm_studio(base_url: str, timeout: int) -> Result:
     """Check that LM Studio serves exactly one loaded chat model."""
+    if _offline():
+        try:
+            validate_model_endpoint_url(base_url, allow_public=False)
+        except ModelEndpointPolicyError:
+            return Result("LM Studio", Status.SKIPPED, "ORAMASYS_OFFLINE=1: not a local URL; not contacted")
     base = base_url.rstrip("/").removesuffix("/v1")
     model_id, count = _loaded_lmstudio_chat_model(base, timeout)
     if not model_id:
@@ -239,6 +253,8 @@ def check_lm_studio(base_url: str, timeout: int) -> Result:
 
 def check_hermes(timeout: int) -> Result:
     """Check that the Hermes CLI is on PATH and answers a canary prompt."""
+    if _offline():
+        return Result("Hermes", Status.SKIPPED, "ORAMASYS_OFFLINE=1: its provider is in the cloud")
     if not _resolve_partner_cli("hermes"):
         return Result("Hermes", Status.UNAVAILABLE, "hermes not on PATH", required=True)
     rc, out, err = _run_partner(
@@ -267,6 +283,8 @@ def check_hermes(timeout: int) -> Result:
 
 def check_agy(timeout: int) -> Result:
     """Check that the AGY CLI is on PATH and answers a canary prompt (optional partner)."""
+    if _offline():
+        return Result("AGY", Status.SKIPPED, "ORAMASYS_OFFLINE=1: AGY is a cloud service", required=False)
     if not _resolve_partner_cli("agy"):
         return Result("AGY", Status.UNAVAILABLE, "agy not on PATH", required=False)
     rc, out, err = _run_partner("agy", ["--print", "Reply with exactly: AGY_READY"], timeout=max(timeout, 120))

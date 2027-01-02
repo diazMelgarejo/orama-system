@@ -109,6 +109,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    if os.environ.get("ORAMASYS_OFFLINE") == "1":
+        print("ORAMASYS_OFFLINE=1: W&B Inference is a cloud service; nothing sent", file=sys.stderr)
+        return 2
+
     key = os.environ.get("DEEPSEEK_V4_FLASH_WANDB", "")
     project = os.environ.get("DEEPSEEK_V4_FLASH_WANDB_PROJECT", "")
     if not key or not project:
