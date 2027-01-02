@@ -25,6 +25,9 @@ if str(_GIT_SCRIPTS) not in sys.path:
 import audit_engine  # noqa: E402
 import private_literal_gate  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import stale_plan_check  # noqa: E402
+
 
 def repo_relative(path: Path, root: Path) -> str:
     """Return repo-relative paths with POSIX separators for stable messages."""
@@ -2043,6 +2046,12 @@ def main() -> int:
         )
     )
     warnings = check_markdown_size_warnings(root, files, redactor=redactor)
+    stale_warnings, stale_note = stale_plan_check.check_stale_plans(
+        root, args.address_diff_base, args.address_diff_head, redactor=redactor
+    )
+    warnings = [*warnings, *stale_warnings]
+    if stale_note:
+        print(f"INFO: {stale_note}")
     active_legacy, historical_legacy = classify_legacy_name_refs(root, files)
 
     try:
