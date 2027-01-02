@@ -28,6 +28,7 @@ class PTPipelineResult:
     output: str
     models_used: Mapping[str, str]
     replay: bool = False
+    requested_tokens: int | None = None
 
 
 @lru_cache(maxsize=16)
@@ -135,6 +136,9 @@ class PTPipelineClient:
         output = body.get("output") if isinstance(body, dict) else None
         models_used = body.get("models_used") if isinstance(body, dict) else None
         replay = body.get("replay") is True if isinstance(body, dict) else False
+        requested_tokens = body.get("requested_tokens") if isinstance(body, dict) else None
+        if type(requested_tokens) is not int or requested_tokens < 0:
+            requested_tokens = None
         if (
             not isinstance(output, str)
             or (not replay and not output.strip())
@@ -149,4 +153,5 @@ class PTPipelineClient:
                 if str(stage).strip() and str(model).strip()
             },
             replay=replay,
+            requested_tokens=requested_tokens,
         )

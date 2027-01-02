@@ -173,6 +173,35 @@ release. New clients should use `/oramasys`.
 
 **Stateless**: no Redis dependency. Durable state owned by Perpetua-Tools (Repo #1).
 
+### Pipeline steps
+
+After an approved PT pipeline run (`pipeline_trace_id` and `pipeline_idempotency_key`), the reply
+also carries the stages that ran and PT's one requested-token total for the whole run:
+
+```json
+{
+  "pipeline_steps": [{"name": "classify", "model": "<model>"}, {"name": "generate", "model": "<model>"}],
+  "requested_tokens": 4256
+}
+```
+
+Without a pipeline run, and on an idempotent replay, both keys are absent.
+
+### Subagent reports (off by default)
+
+With `ORAMA_SUBAGENT_REPORTING=1`, `scripts/spawn_agents.py` sends PT one record per finished worker
+(`POST /v1/subagents/calls`): names, estimated token counts and a status, never a prompt, output or
+path. `ORAMA_SUBAGENT_PARENT_ID` sets `parent_id`; the default is one id per process. The PT address
+is the pipeline client's (`PT_PIPELINE_BASE_URL`), with the same loopback-or-TLS rule. A refused or
+failed report never fails the work. PT records it only with `PT_SUBAGENT_REPORTING=1`.
+
+### Stale-plan warning
+
+When `scripts/review/repo_hygiene.py` gets `--address-diff-base` and `--address-diff-head` (as CI
+does), it warns about plans added or changed in that range (`docs/plans/`, `docs/next/`, or `plan`
+in a `docs/` file name) that cite a missing repository path in backticks or a link. Write `(new)`
+beside a planned path. It never fails the gate.
+
 ## Portal Notification Stream (G7)
 
 Default-off (`PORTAL_NOTIFICATIONS=1`), authenticated, portal-local SSE stream
