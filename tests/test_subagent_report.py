@@ -5,6 +5,7 @@ import asyncio
 import importlib.util
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -26,7 +27,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PT_CONTROL_PLANE_TOKEN", "pt-test-token")
 
 
-def _send(handler, **overrides) -> bool:
+def _send(handler: Callable[[httpx.Request], httpx.Response], **overrides: object) -> bool:
     values = {"call_id": "c1", "agent_type": "codex", "model": "provider-default", "tier": 4,
               "escalation_reason": "explicit agent dispatch", "status": "succeeded"}
     values.update(overrides)

@@ -11,7 +11,10 @@ import ipaddress
 import subprocess
 import sys
 import urllib.request
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from types import ModuleType
+from typing import Any, NoReturn
 
 import pytest
 
@@ -24,7 +27,7 @@ class _Blocked(Exception):
     pass
 
 
-def _blocked(*args, **kwargs):
+def _blocked(*args: object, **kwargs: object) -> NoReturn:
     raise _Blocked("a test tried to start a process or open a URL")
 
 
@@ -46,7 +49,7 @@ def _sealed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(urllib.request, "urlopen", _blocked)
 
 
-def _load(path: Path, name: str, monkeypatch: pytest.MonkeyPatch):
+def _load(path: Path, name: str, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, name, module)
@@ -60,7 +63,7 @@ def _offline(monkeypatch: pytest.MonkeyPatch, flag: str | None) -> None:
 
 
 @pytest.mark.parametrize("flag", [None, "true", "1"])
-def test_codex_partner(monkeypatch: pytest.MonkeyPatch, capsys, flag) -> None:
+def test_codex_partner(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], flag: str | None) -> None:
     module = _load(HARNESS / "dispatch_codex_partner.py", "offline_codex_partner", monkeypatch)
     monkeypatch.setattr(module.canaries, "_ensure_windows_partner_path", lambda: None)
     monkeypatch.setattr(module.canaries, "_resolve_partner_cli", lambda _: "codex")
@@ -76,11 +79,11 @@ def test_codex_partner(monkeypatch: pytest.MonkeyPatch, capsys, flag) -> None:
 
 
 @pytest.mark.parametrize("flag", [None, "1"])
-def test_dual_path_runs_only_local_candidates(monkeypatch: pytest.MonkeyPatch, tmp_path, flag) -> None:
+def test_dual_path_runs_only_local_candidates(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, flag: str | None) -> None:
     module = _load(HARNESS / "dual_path_dispatch.py", "offline_dual_path", monkeypatch)
     started: list[str] = []
 
-    def launch(argv, **kwargs):
+    def launch(argv: list[str], **kwargs: object) -> NoReturn:
         started.append(Path(argv[0]).stem)
         raise module.LaunchError("stub")
 
@@ -98,7 +101,7 @@ def test_dual_path_runs_only_local_candidates(monkeypatch: pytest.MonkeyPatch, t
 
 @pytest.mark.parametrize("check", ["check_hermes", "check_agy"])
 @pytest.mark.parametrize("flag", [None, "1"])
-def test_canaries_send_no_cloud_prompt(monkeypatch: pytest.MonkeyPatch, check, flag) -> None:
+def test_canaries_send_no_cloud_prompt(monkeypatch: pytest.MonkeyPatch, check: str, flag: str | None) -> None:
     module = _load(HARNESS / "verify_partner_canaries.py", "offline_canaries", monkeypatch)
     ran: list[str] = []
     monkeypatch.setattr(module, "_resolve_partner_cli", lambda name: name)
@@ -112,7 +115,7 @@ def test_canaries_send_no_cloud_prompt(monkeypatch: pytest.MonkeyPatch, check, f
 
 
 @pytest.mark.parametrize("url,local", [("http://localhost:1234/v1", True), ("https://api.example.com/v1", False)])
-def test_canary_lm_studio_stays_local(monkeypatch: pytest.MonkeyPatch, url, local) -> None:
+def test_canary_lm_studio_stays_local(monkeypatch: pytest.MonkeyPatch, url: str, local: bool) -> None:
     module = _load(HARNESS / "verify_partner_canaries.py", "offline_canaries_lm", monkeypatch)
     asked: list[str] = []
     monkeypatch.setattr(module, "_loaded_lmstudio_chat_model", lambda base, t: (asked.append(base), ("", 0))[1])
@@ -123,7 +126,7 @@ def test_canary_lm_studio_stays_local(monkeypatch: pytest.MonkeyPatch, url, loca
 
 
 @pytest.mark.parametrize("flag", [None, "1"])
-def test_autoresearcher_cloud_tier(monkeypatch: pytest.MonkeyPatch, flag) -> None:
+def test_autoresearcher_cloud_tier(monkeypatch: pytest.MonkeyPatch, flag: str | None) -> None:
     monkeypatch.syspath_prepend(str(ROOT / "scripts"))
     module = _load(ROOT / "scripts" / "cline_autoresearcher.py", "offline_autoresearcher", monkeypatch)
     looked: list[bool] = []
@@ -144,17 +147,17 @@ def test_autoresearcher_cloud_tier(monkeypatch: pytest.MonkeyPatch, flag) -> Non
 class _Guard:
     """Stands in for PT's durable guard: it only runs the effect."""
 
-    async def execute(self, request, effect):
+    async def execute(self, request: object, effect: Callable[[], Awaitable[Any]]) -> Any:
         return await effect()
 
 
-def _spawn(monkeypatch: pytest.MonkeyPatch, ran: list[str]):
+def _spawn(monkeypatch: pytest.MonkeyPatch, ran: list[str]) -> ModuleType:
     module = _load(ROOT / "scripts" / "spawn_agents.py", "offline_spawn", monkeypatch)
     monkeypatch.setattr(module, "_pt_dispatch_authority",
                         lambda: (lambda state: _Guard(), lambda **k: k, lambda: None))
 
-    def leg(name: str, ok: bool = True):
-        async def run(*args, **kwargs):
+    def leg(name: str, ok: bool = True) -> Callable[..., Awaitable[Any]]:
+        async def run(*args: object, **kwargs: object) -> Any:
             ran.append(name)
             return {"ok": ok, "output": name, "elapsed": 0}
         return run
@@ -165,11 +168,11 @@ def _spawn(monkeypatch: pytest.MonkeyPatch, ran: list[str]):
         monkeypatch.setattr(module, attr, leg(name))
     monkeypatch.setattr(module, "_dispatch_hermes_lmstudio_win", leg("hermes", ok=False))
 
-    async def lmstudio(endpoint, model, task, **kwargs):
+    async def lmstudio(endpoint: str, model: str, task: str, **kwargs: object) -> Any:
         ran.append("lmstudio")
         return {"ok": True, "output": "lmstudio", "elapsed": 0}
 
-    async def model_name(endpoint):
+    async def model_name(endpoint: str) -> str:
         return "local-model"
 
     monkeypatch.setattr(module, "_dispatch_lmstudio", lmstudio)
@@ -179,7 +182,7 @@ def _spawn(monkeypatch: pytest.MonkeyPatch, ran: list[str]):
 
 
 @pytest.mark.parametrize("agent", ["codex", "gemini", "gemini-review", "cursor"])
-def test_spawn_refuses_cloud_agents_before_the_guard(monkeypatch: pytest.MonkeyPatch, agent) -> None:
+def test_spawn_refuses_cloud_agents_before_the_guard(monkeypatch: pytest.MonkeyPatch, agent: str) -> None:
     ran: list[str] = []
     module = _spawn(monkeypatch, ran)
     monkeypatch.setattr(module, "_pt_dispatch_authority", _blocked)
@@ -189,7 +192,7 @@ def test_spawn_refuses_cloud_agents_before_the_guard(monkeypatch: pytest.MonkeyP
 
 
 @pytest.mark.parametrize("agent", ["lmstudio-mac", "lmstudio-win", "ollama-mac", "hermes-lmstudio-win"])
-def test_spawn_local_workers_still_run_offline(monkeypatch: pytest.MonkeyPatch, agent) -> None:
+def test_spawn_local_workers_still_run_offline(monkeypatch: pytest.MonkeyPatch, agent: str) -> None:
     ran: list[str] = []
     module = _spawn(monkeypatch, ran)
     _offline(monkeypatch, "1")
@@ -198,7 +201,7 @@ def test_spawn_local_workers_still_run_offline(monkeypatch: pytest.MonkeyPatch, 
 
 
 @pytest.mark.parametrize("flag", [None, "1"])
-def test_spawn_race_and_all_drop_cloud_legs(monkeypatch: pytest.MonkeyPatch, flag) -> None:
+def test_spawn_race_and_all_drop_cloud_legs(monkeypatch: pytest.MonkeyPatch, flag: str | None) -> None:
     ran: list[str] = []
     module = _spawn(monkeypatch, ran)
     _offline(monkeypatch, flag)
@@ -213,7 +216,7 @@ def test_spawn_race_and_all_drop_cloud_legs(monkeypatch: pytest.MonkeyPatch, fla
 
 
 @pytest.mark.parametrize("flag", [None, "1"])
-def test_api_server_never_selects_a_cloud_backend(monkeypatch: pytest.MonkeyPatch, flag) -> None:
+def test_api_server_never_selects_a_cloud_backend(monkeypatch: pytest.MonkeyPatch, flag: str | None) -> None:
     from orama_system import api_server
 
     def entry(name: str, url: str) -> None:
@@ -242,7 +245,7 @@ _NEAR = ("http://localhost:1234", f"http://{_LOOPBACK}:11434/", f"http://{_LAN}:
 
 @pytest.mark.parametrize("url", _PUBLIC)
 @pytest.mark.parametrize("agent,attribute", _LOCAL_WORKERS.items())
-def test_spawn_refuses_a_public_endpoint_offline(monkeypatch: pytest.MonkeyPatch, agent, attribute, url) -> None:
+def test_spawn_refuses_a_public_endpoint_offline(monkeypatch: pytest.MonkeyPatch, agent: str, attribute: str, url: str) -> None:
     ran: list[str] = []
     module = _spawn(monkeypatch, ran)
     monkeypatch.delenv("LM_STUDIO_WIN_ENDPOINTS", raising=False)
@@ -257,7 +260,7 @@ def test_spawn_refuses_a_public_endpoint_offline(monkeypatch: pytest.MonkeyPatch
 
 @pytest.mark.parametrize("url", _NEAR)
 @pytest.mark.parametrize("agent,attribute", _LOCAL_WORKERS.items())
-def test_spawn_keeps_loopback_and_lan_endpoints(monkeypatch: pytest.MonkeyPatch, agent, attribute, url) -> None:
+def test_spawn_keeps_loopback_and_lan_endpoints(monkeypatch: pytest.MonkeyPatch, agent: str, attribute: str, url: str) -> None:
     ran: list[str] = []
     module = _spawn(monkeypatch, ran)
     monkeypatch.delenv("LM_STUDIO_WIN_ENDPOINTS", raising=False)
@@ -276,7 +279,7 @@ def test_spawn_checks_every_endpoint_hermes_is_given(monkeypatch: pytest.MonkeyP
 
 
 @pytest.mark.parametrize("flag", [None, "1"])
-def test_spawn_status_probes_no_public_endpoint_offline(monkeypatch: pytest.MonkeyPatch, flag) -> None:
+def test_spawn_status_probes_no_public_endpoint_offline(monkeypatch: pytest.MonkeyPatch, flag: str | None) -> None:
     import httpx
 
     asked: list[str] = []
@@ -287,11 +290,11 @@ def test_spawn_status_probes_no_public_endpoint_offline(monkeypatch: pytest.Monk
             return self
         async def __aexit__(self, *exc):
             return False
-        async def get(self, url):
+        async def get(self, url: str) -> Any:
             asked.append(url)
             raise OSError("stub")
 
-    def get(url, **kwargs):
+    def get(url: str, **kwargs: object) -> Any:
         asked.append(url)
         raise OSError("stub")
 

@@ -15,7 +15,9 @@ from orama_system._version import __version__
 
 @pytest.mark.parametrize("route", ["/oramasys", "/ultrathink"])
 def test_route_reaches_the_handler(monkeypatch: pytest.MonkeyPatch, route: str) -> None:
-    async def fake_call_with_fallback(prompt, model, max_tokens, temperature):
+    async def fake_call_with_fallback(
+        prompt: str, model: str, max_tokens: int, temperature: float
+    ) -> tuple[str, str]:
         return "routed", "http://redacted"
 
     monkeypatch.setattr(api_server, "_call_with_fallback", fake_call_with_fallback)

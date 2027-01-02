@@ -83,3 +83,8 @@ async def test_client_reads_requested_tokens(sent: Any, expected: int | None) ->
         idempotency_key=_REFS["pipeline_idempotency_key"],
     )
     assert result.requested_tokens == expected
+
+
+def test_published_schema_still_lists_the_reply_fields() -> None:
+    schema = api_server.app.openapi()["components"]["schemas"]["OramasysResponse"]
+    assert {"status", "result", "pipeline_steps", "requested_tokens"} <= set(schema["properties"])

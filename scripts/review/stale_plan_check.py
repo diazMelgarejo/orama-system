@@ -11,6 +11,10 @@ import posixpath
 import re
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from private_literal_gate import PathRedactor
 
 _PLAN_DIRS = ("docs/plans/", "docs/next/")
 _SPAN = re.compile(r"`([^`\n]+)`|\]\(<?([^)<>\s]+)>?(?:\s+\"[^\"]*\")?\)")
@@ -64,7 +68,7 @@ def _missing_lines(root: Path, doc: str, text: str) -> list[int]:
     return sorted({number for ref, number in missing.items() if ref not in planned})
 
 
-def check_stale_plans(root: Path, base: str | None, head: str | None, *, redactor) -> tuple[list[str], str | None]:
+def check_stale_plans(root: Path, base: str | None, head: str | None, *, redactor: PathRedactor) -> tuple[list[str], str | None]:
     """Return ``(warnings, skip_note)`` for plans added or changed between ``base`` and ``head``."""
     if not base or not head or base.startswith("-") or head.startswith("-"):
         return [], "stale-plan check skipped: no PR base ref"

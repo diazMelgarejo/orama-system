@@ -34,7 +34,9 @@ from utils.control_plane_auth import (
     redact_runtime_section,
 )
 from utils.model_endpoint_url import ModelEndpointPolicyError, validate_model_endpoint_url
-from pydantic import BaseModel, ConfigDict, field_validator, model_serializer, model_validator, Field
+from pydantic import (
+    BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, field_validator, model_serializer, model_validator,
+)
 import httpx
 from orama_system.pt_pipeline_client import (
     CONTROL_PLANE_DEPTH_HEADER,
@@ -673,7 +675,8 @@ class OramasysResponse(BaseModel):
     )
 
     @model_serializer(mode="wrap")
-    def omit_absent_pipeline_fields(self, handler):
+    # No return annotation: Pydantic would publish it as the reply schema and hide every field.
+    def omit_absent_pipeline_fields(self, handler: SerializerFunctionWrapHandler):  # noqa: ANN201
         """Keep the reply unchanged when no pipeline stage ran."""
         data = handler(self)
         for key in ("pipeline_steps", "requested_tokens"):

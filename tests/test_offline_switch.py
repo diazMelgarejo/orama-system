@@ -12,6 +12,8 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
+from typing import NoReturn
 
 import pytest
 
@@ -47,7 +49,7 @@ def _env(tmp_path: Path, offline: str | None, **extra: str) -> dict[str, str]:
     return env
 
 
-def _load(path: Path, name: str):
+def _load(path: Path, name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
@@ -55,7 +57,8 @@ def _load(path: Path, name: str):
     return module
 
 
-def _bash(tmp_path: Path, script: Path, *args: str, offline: str | None, **extra: str):
+def _bash(tmp_path: Path, script: Path, *args: str, offline: str | None,
+          **extra: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     """Run a shell script with recording fakes first on PATH; return (process, recorded calls)."""
     fakes = tmp_path / "fakes"
     fakes.mkdir(exist_ok=True)
@@ -90,7 +93,7 @@ SHELL_CASES = [
 
 
 @pytest.mark.parametrize("script,args,extra", SHELL_CASES)
-def test_shell_script_refuses_offline_before_any_call(tmp_path: Path, script, args, extra) -> None:
+def test_shell_script_refuses_offline_before_any_call(tmp_path: Path, script: Path, args: tuple[str, ...], extra: dict[str, str]) -> None:
     done, calls = _bash(tmp_path, script, *args, offline="1", **extra)
     assert done.returncode != 0
     assert MESSAGE in done.stderr
@@ -104,7 +107,7 @@ def test_shell_script_refuses_offline_before_any_call(tmp_path: Path, script, ar
     (SKILLS / "glm52-fallback" / "setup-glm52.sh", (), {"GLM52_API_KEY": "synthetic"}, "curl"),
     (EXA / "setup-exa.sh", (), {}, "pip3"),
 ])
-def test_shell_script_still_calls_out_when_not_offline(tmp_path: Path, flag, script, args, extra, expected) -> None:
+def test_shell_script_still_calls_out_when_not_offline(tmp_path: Path, flag: str | None, script: Path, args: tuple[str, ...], extra: dict[str, str], expected: str) -> None:
     done, calls = _bash(tmp_path, script, *args, offline=flag, **extra)
     assert MESSAGE not in done.stderr
     assert expected in calls, done.stdout + done.stderr
@@ -136,7 +139,7 @@ def _fake_exa(tmp_path: Path) -> Path:
 
 
 @pytest.mark.parametrize("flag", [None, "0", "1"])
-def test_exa_search(tmp_path: Path, flag) -> None:
+def test_exa_search(tmp_path: Path, flag: str | None) -> None:
     site = _fake_exa(tmp_path)
     env = _env(tmp_path, flag, PYTHONPATH=str(site), EXA_API_KEY="synthetic")
     done = subprocess.run([sys.executable, str(EXA / "exa_search.py"), "query"], env=env,
@@ -165,7 +168,7 @@ def test_exa_daemon_refuses_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.parametrize("flag", [None, "1"])
-def test_wanda_chat(tmp_path: Path, flag) -> None:
+def test_wanda_chat(tmp_path: Path, flag: str | None) -> None:
     site = tmp_path / "site"
     site.mkdir()
     (site / "weave.py").write_text("def init(project): pass\n", encoding="utf-8")
@@ -196,7 +199,7 @@ class _KeyRead(Exception):
 
 
 @pytest.mark.parametrize("flag", [None, "1"])
-def test_cline_launcher_refuses_before_the_key(monkeypatch: pytest.MonkeyPatch, flag) -> None:
+def test_cline_launcher_refuses_before_the_key(monkeypatch: pytest.MonkeyPatch, flag: str | None) -> None:
     launcher = _load(SKILLS / "cline-wandb" / "scripts" / "launch_cline_wandb.py", "offline_launcher")
 
     def read_key() -> str:
@@ -223,10 +226,10 @@ def test_cline_launcher_refuses_before_the_key(monkeypatch: pytest.MonkeyPatch, 
 
 
 @pytest.mark.parametrize("flag,reason", [(None, "gate-closed"), ("1", "offline")])
-def test_biafra_live_cycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag, reason) -> None:
+def test_biafra_live_cycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str | None, reason: str) -> None:
     cycle = _load(ROOT / "bin" / "agents" / "biafra_cycle.py", "offline_biafra_cycle")
 
-    def no_launch(*args, **kwargs):
+    def no_launch(*args: object, **kwargs: object) -> NoReturn:
         raise AssertionError("no launcher may start")
 
     monkeypatch.setattr(cycle, "_start_launcher", no_launch)
@@ -239,12 +242,12 @@ def test_biafra_live_cycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag
 
 
 @pytest.mark.parametrize("flag,flags", [("1", ["--resolve"]), ("1", ["--verify-effort"]), ("1", []), (None, ["--resolve"])])
-def test_switch_provider_live_checks(monkeypatch: pytest.MonkeyPatch, flag, flags) -> None:
+def test_switch_provider_live_checks(monkeypatch: pytest.MonkeyPatch, flag: str | None, flags: list[str]) -> None:
     folder = SCRIPTS / "cline-provider-profiles"
     switch = _load(folder / "switch_cline_provider.py", "offline_switch_provider")
     seen: list[object] = []
 
-    def urlopen(*args, **kwargs):
+    def urlopen(*args: object, **kwargs: object) -> NoReturn:
         seen.append(args)
         raise OSError("blocked by test")
 
