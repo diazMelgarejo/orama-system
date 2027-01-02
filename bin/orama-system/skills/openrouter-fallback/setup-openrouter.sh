@@ -20,6 +20,12 @@ LOG_DIR="$HOME/.openclaw/logs"
 OPENROUTER_ENDPOINT="https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_MODEL="${OPENROUTER_MODEL:-openai/gpt-4o}"
 
+# Offline, only --status runs: setup sends a test request to OpenRouter.
+if [ "${ORAMASYS_OFFLINE:-}" = "1" ] && [ "${1:-}" != "--status" ]; then
+  echo "ORAMASYS_OFFLINE=1: OpenRouter is a cloud service; setup not run." >&2
+  exit 1
+fi
+
 # Create directories
 mkdir -p "$SECRETS_DIR" "$LOG_DIR"
 

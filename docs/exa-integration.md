@@ -1,8 +1,9 @@
 # Exa.ai Integration
 
-**Canonical API reference:** https://docs.exa.ai/reference/search-api-guide-for-coding-agents
+**Canonical API reference:** <https://docs.exa.ai/reference/search-api-guide-for-coding-agents>
 
-Exa gives orama-system and Perpetua agents real-time web research: library docs, GitHub patterns, ecosystem monitoring. Key integration assets live in `scripts/exa/`.
+Exa gives orama-system and Perpetua agents real-time web research: library docs, GitHub
+patterns, ecosystem monitoring. Key integration assets live in `scripts/exa/`.
 
 ---
 
@@ -21,11 +22,30 @@ cp .env.local.example .env.local
 ```
 
 Key resolution order (automatic, no code changes needed):
+
 1. `EXA_API_KEY` env var
 2. `~/.openclaw/openclaw.json` → `.env.EXA_API_KEY`
 3. macOS Keychain (`openclaw.exa.api_key`)
 
 ---
+
+## Offline switch
+
+`ORAMASYS_OFFLINE=1` (exactly `1`) stops the direct cloud scripts before any key
+lookup or request: the Exa CLI, MCP wrapper, daemon and setup; OpenRouter setup
+and verification; BigModel (`setup-glm52.sh`); the live checks of
+`switch-cline-provider.sh`; the cloud legs
+of `spawn_agents.py`, the Hermes partner scripts and the AutoResearcher; the
+`cloud` backend of the orama API; Wanda; the Cline W&B launcher; and Biafra live cycles.
+
+```bash
+eval "$(bash bin/orama-system/scripts/orama-offline-mode on)"   # off: same with "off"
+bash bin/orama-system/scripts/orama-offline-mode list            # hosted MCP entries
+```
+
+A JSON config cannot read the variable. Run `sync-kimi-mcp.sh` or
+`sync-windsurf-mcp.sh` again with it set to leave hosted entries out. A daemon or
+MCP client that is already running keeps running until you restart it.
 
 ## Python Usage
 
@@ -89,7 +109,8 @@ python3 scripts/exa/exa_search.py --json "Claude MCP tool calling" | jq '.[0].ur
 | `deep` | Research, enrichment, multi-source | 4–15 s |
 | `deep-reasoning` | Complex multi-step synthesis | 12–40 s |
 
-**Rule of thumb:** start with `auto`. Add `deep` only when you need synthesis across many sources or `output_schema` quality matters.
+**Rule of thumb:** start with `auto`. Add `deep` only when you need synthesis across many
+sources or `output_schema` quality matters.
 
 ---
 
@@ -107,7 +128,8 @@ Never combine modes at the start of a project — pick one.
 
 ## Structured Output Pattern
 
-Add `output_schema` to get grounded JSON back instead of free text. Works on every search type; `deep`/`deep-reasoning` give higher synthesis quality.
+Add `output_schema` to get grounded JSON back instead of free text. Works on every search type;
+`deep`/`deep-reasoning` give higher synthesis quality.
 
 ```python
 results = search(
@@ -124,7 +146,8 @@ results = search(
 )
 ```
 
-Schema constraints: max nesting depth 2, max 10 properties. Don't add citation fields — grounding is returned automatically.
+Schema constraints: max nesting depth 2, max 10 properties. Don't add citation fields —
+grounding is returned automatically.
 
 ---
 
@@ -142,6 +165,7 @@ Schema constraints: max nesting depth 2, max 10 properties. Don't add citation f
 ## MCP Integration (Claude Code / Claude Desktop)
 
 After `setup-exa.sh`, the `exa` MCP server is registered in:
+
 - `~/.claude/claude_desktop_config.json` (restart Claude Desktop)
 - `orama-system/.mcp.json`
 - `Perpetua-Tools/.mcp.json`

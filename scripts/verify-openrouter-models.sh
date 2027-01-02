@@ -14,6 +14,11 @@
 
 set -euo pipefail
 
+if [ "${ORAMASYS_OFFLINE:-}" = "1" ]; then
+  echo "ORAMASYS_OFFLINE=1: OpenRouter is a cloud service; nothing verified." >&2
+  exit 1
+fi
+
 CONFIG="${1:-${HOME}/.openclaw/openclaw.json}"
 EXIT_CODE=0
 

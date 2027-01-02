@@ -147,6 +147,19 @@ _EP = {
 }
 
 
+def _allowed_offline(endpoint: dict) -> bool:
+    """True for a backend that stays on this machine or LAN (an unconfigured URL contacts nothing)."""
+    if endpoint.get("tier") == "cloud":
+        return False
+    if not endpoint["url"]:
+        return True
+    try:
+        validate_model_endpoint_url(endpoint["url"], allow_public=False)
+    except ModelEndpointPolicyError:
+        return False
+    return True
+
+
 class BackendRouter:
     """
     Resolves the ordered backend dispatch list for a single request.
@@ -187,7 +200,17 @@ class BackendRouter:
                 self.priority = BackendPriority.LOCAL
 
     def ordered_endpoints(self) -> list[dict]:
-        """Return backend list in dispatch order, most-preferred first."""
+        """Return backend list in dispatch order, most-preferred first.
+
+        ORAMASYS_OFFLINE=1 drops the cloud tier and any configured URL that is not local.
+        """
+        ordered = self._priority_order()
+        if os.getenv("ORAMASYS_OFFLINE") != "1":
+            return ordered
+        return [ep for ep in ordered if _allowed_offline(ep)]
+
+    def _priority_order(self) -> list[dict]:
+        """The dispatch order before the offline rule."""
         is_code = self.task_type == "code"
 
         # Explicit override: priority token dictates first endpoint
@@ -866,7 +889,8 @@ async def run_oramasys(req: OramasysRequest, http_request: Request) -> OramasysR
     
     # Resolve backend dispatch order: request field > env var > platform-default
     backend_router = BackendRouter(override=req.backend_priority, task_type=req.task_type)
-    backend_attempted = backend_router.ordered_endpoints()[0]["name"]
+    # Offline, every configured backend can be refused.
+    backend_attempted = next((ep["name"] for ep in backend_router.ordered_endpoints()), "none")
 
     logger.info(
         "task_id=%s depth=%s model=%s backend=%s",

@@ -443,6 +443,8 @@ def _resolve_for_main(tmpl_path: str, flags: Sequence[str]) -> tuple[str, str] |
     wants_list = "--resolve" in flags or "--verify-effort" in flags
     if not wants_list:
         return None
+    if os.environ.get("ORAMASYS_OFFLINE") == "1":
+        raise SystemExit("ERROR: ORAMASYS_OFFLINE=1: live checks call the provider; providers.json left unchanged")
     settings = resolve_template(tmpl_path)
     resolution = read_resolution(tmpl_path)
     models = resolution.get("models") or [settings["model"]]

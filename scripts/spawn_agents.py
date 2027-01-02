@@ -268,8 +268,42 @@ def _probe_cli(cmd: List[str]) -> tuple[bool, str]:
         return False, ""
 
 
+def _offline() -> bool:
+    return os.getenv("ORAMASYS_OFFLINE") == "1"
+
+
+def _refused_offline(url: str) -> bool:
+    """True when ORAMASYS_OFFLINE=1 and *url* is not a loopback or private LAN endpoint.
+
+    ALLOW_PUBLIC_MODEL_ENDPOINTS does not apply offline.
+    """
+    if not _offline():
+        return False
+    # Loaded by path: PT's authority loading rearranges sys.path and may own the name ``utils``.
+    spec = importlib.util.spec_from_file_location(
+        "orama_model_endpoint_url", REPO_ROOT / "src" / "utils" / "model_endpoint_url.py")
+    policy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(policy)
+    try:
+        policy.validate_model_endpoint_url(url, allow_public=False)
+    except policy.ModelEndpointPolicyError:
+        return True
+    return False
+
+
+def _worker_endpoints(provider: str) -> list[str]:
+    """The model server URLs a local worker would contact; empty for any other worker."""
+    if provider == "hermes-lmstudio-win":
+        return os.environ.get("LM_STUDIO_WIN_ENDPOINTS", WIN_CODER_ENDPOINT).split(",")
+    single = {"lmstudio-mac": LMS_MAC_ENDPOINT, "lmstudio-win": LMS_WIN_ENDPOINT,
+              "ollama-mac": OLLAMA_MAC_ENDPOINT}.get(provider)
+    return [] if single is None else [single]
+
+
 async def _probe_http_async(url: str) -> bool:
     """Async probe for an HTTP endpoint (non-blocking)."""
+    if _refused_offline(url):
+        return False
     try:
         import httpx
         async with httpx.AsyncClient(timeout=3.0) as client:
@@ -320,8 +354,10 @@ def discover_agents() -> Dict[str, AgentInfo]:
     ol_mac_ver = ""
     try:
         import httpx as _httpx_probe
-        r = _httpx_probe.get(f"{OLLAMA_MAC_ENDPOINT}/api/tags", timeout=3.0)
-        ol_mac_ok = r.status_code < 400
+        r = None
+        if not _refused_offline(OLLAMA_MAC_ENDPOINT):
+            r = _httpx_probe.get(f"{OLLAMA_MAC_ENDPOINT}/api/tags", timeout=3.0)
+        ol_mac_ok = r is not None and r.status_code < 400
         if ol_mac_ok:
             models = r.json().get("models", [])
             ol_mac_ver = f"{len(models)} models" if models else "reachable"
@@ -406,7 +442,7 @@ async def _dispatch_codex(task: str, context_file: Optional[Path] = None) -> Dic
         context = context_file.read_text()[:8000]  # limit context size
         task_with_ctx = f"Context:\n{context}\n\nTask:\n{task}"
 
-    cmd = [codex_bin, "--full-auto", task_with_ctx]
+    cmd = [codex_bin, "exec", "--sandbox", "workspace-write", "--", task_with_ctx]
     t0 = time.time()
 
     if os.name == "nt":
@@ -768,6 +804,8 @@ async def _dispatch_race(task: str) -> Dict[str, Any]:
             "cursor": asyncio.create_task(dispatch("cursor", task)),
             "hermes-lmstudio-win": asyncio.create_task(dispatch("hermes-lmstudio-win", task)),
         }
+        if _offline():
+            racers.pop("cursor").cancel()  # not started yet: the loop has not run
     pending = set(racers.values())
     failures: Dict[str, str] = {}
     winner: tuple[str, Dict[str, Any]] | None = None
@@ -837,6 +875,10 @@ async def dispatch_race(task: str, *, scope: Optional[str] = None) -> Dict[str, 
 
 # ── Orchestration ─────────────────────────────────────────────────────────────
 
+# Workers that answer from a vendor's cloud; ORAMASYS_OFFLINE=1 refuses them.
+_CLOUD_AGENTS = frozenset({"codex", "gemini", "gemini-review", "cursor"})
+
+
 async def dispatch(agent_name: str, task: str, model: Optional[str] = None, *, scope: Optional[str] = None) -> Dict[str, Any]:
     """Use PT's durable policy authority before starting a legacy dispatch.
 
@@ -845,6 +887,13 @@ async def dispatch(agent_name: str, task: str, model: Optional[str] = None, *, s
     inferred from the prompt, environment or caller flags. PT must be installed
     or discoverable through PERPETUATOOLSROOT; missing authority fails closed.
     """
+    if _offline() and agent_name.lower().strip() in _CLOUD_AGENTS:
+        # Refused before the guard, so the same goal can still be dispatched online.
+        return {"ok": False, "output": f"ORAMASYS_OFFLINE=1: {agent_name} is a cloud service; not started",
+                "elapsed": 0}
+    if any(_refused_offline(url) for url in _worker_endpoints(agent_name.lower().strip())):
+        return {"ok": False, "output": f"ORAMASYS_OFFLINE=1: {agent_name} endpoint is not local; not contacted",
+                "elapsed": 0}
     DispatchGuard, DispatchRequest, resolve_default_state_dir = _pt_dispatch_authority()
 
     provider = agent_name.lower().strip()
@@ -959,16 +1008,15 @@ async def _dispatch_unchecked(agent_name: str, task: str, model: Optional[str] =
     elif agent_name == "all":
         # Parallel: Codex + Gemini + Ollama Mac + LM Studio Mac (non-GPU-bound)
         # Sequential: LM Studio Win (GPU-bound, serialized by lock)
+        legs = {"codex": None, "gemini": None, "ollama-mac": None, "lmstudio-mac": model, "lmstudio-win": model}
+        if _offline():
+            legs = {name: m for name, m in legs.items() if name not in _CLOUD_AGENTS}
         results = await asyncio.gather(
-            dispatch("codex", task),
-            dispatch("gemini", task),
-            dispatch("ollama-mac", task),
-            dispatch("lmstudio-mac", task, model),
-            dispatch("lmstudio-win", task, model),
+            *(dispatch(name, task, m) for name, m in legs.items()),
             return_exceptions=True,
         )
         agents_out = {}
-        for name, res in zip(["codex", "gemini", "ollama-mac", "lmstudio-mac", "lmstudio-win"], results):
+        for name, res in zip(legs, results):
             if isinstance(res, Exception):
                 agents_out[name] = {"ok": False, "output": str(res), "elapsed": 0}
             else:

@@ -112,6 +112,12 @@ def _terminate(process: subprocess.Popen[str]) -> str:
 
 def run_candidates(candidates: list[Candidate], log_dir: Path, timeout: int) -> dict[str, Any]:
     """Run candidates in parallel, keep the first success and tree-kill the rest, reporting containment."""
+    if os.environ.get("ORAMASYS_OFFLINE") == "1":
+        # Both partner CLIs answer from the cloud (OpenClaw's agent model cannot be proven local).
+        candidates = [c for c in candidates if c.name not in ("cursor-agent", "openclaw")]
+        if not candidates:
+            return {"status": "error", "reason": "ORAMASYS_OFFLINE=1: no local dispatch candidate",
+                    "winner": None, "attempts": []}
     if not candidates:
         return {"status": "error", "reason": "no dispatch candidates available", "winner": None, "attempts": []}
 
