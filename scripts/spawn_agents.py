@@ -41,6 +41,7 @@ import platform
 import subprocess
 import sys
 import time
+import uuid
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 from dataclasses import dataclass, field
@@ -871,10 +872,55 @@ async def dispatch(agent_name: str, task: str, model: Optional[str] = None, *, s
     token = _DISPATCH_SCOPE.set(effective_scope)
     try:
         return await DispatchGuard(resolve_default_state_dir()).execute(
-            request, lambda: _dispatch_unchecked(agent_name, task, effective_model)
+            request, lambda: _dispatch_reported(agent_name, task, effective_model)
         )
     finally:
         _DISPATCH_SCOPE.reset(token)
+
+
+# PT route tier per worker: 1 = local model server, 4 = signed-in proprietary CLI.
+_REPORT_TIERS = {
+    "lmstudio-mac": 1, "lmstudio-win": 1, "ollama-mac": 1, "hermes-lmstudio-win": 1,
+    "codex": 4, "gemini": 4, "gemini-review": 4, "cursor": 4,
+}
+
+
+async def _report_dispatch(agent: str, model: Optional[str], task: str, output: str, ok: bool) -> None:
+    """Send PT one record for a finished worker. Sizes only, never text. Never raises."""
+    try:
+        src = str(REPO_ROOT / "src")
+        if src not in sys.path:
+            sys.path.append(src)
+        from orama_system import subagent_report
+
+        tier = _REPORT_TIERS[agent]
+        await subagent_report.report_subagent_call(
+            call_id=str(uuid.uuid4()),
+            agent_type=agent,
+            model=model or "provider-default",
+            tier=tier,
+            escalation_reason="explicit agent dispatch" if tier >= 3 else None,
+            est_input_tokens=len(task) // 4,
+            est_output_tokens=len(output) // 4,
+            status="succeeded" if ok else "failed",
+        )
+    except Exception:  # reporting is optional and must never fail the dispatch
+        pass
+
+
+async def _dispatch_reported(agent_name: str, task: str, model: Optional[str] = None) -> Dict[str, Any]:
+    """Run one worker; with ORAMA_SUBAGENT_REPORTING=1 also report it to PT."""
+    agent = agent_name.lower().strip()
+    # "race" and "all" report nothing themselves: each leg comes back through dispatch().
+    if os.getenv("ORAMA_SUBAGENT_REPORTING", "").strip() != "1" or agent not in _REPORT_TIERS:
+        return await _dispatch_unchecked(agent_name, task, model)
+    try:
+        result = await _dispatch_unchecked(agent_name, task, model)
+    except Exception:
+        await _report_dispatch(agent, model, task, "", False)
+        raise
+    await _report_dispatch(agent, model, task, str(result.get("output", "")), bool(result.get("ok")))
+    return result
 
 
 async def _dispatch_unchecked(agent_name: str, task: str, model: Optional[str] = None) -> Dict[str, Any]:
